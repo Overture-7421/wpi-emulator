@@ -315,6 +315,41 @@ TEST_CASE("hub: encoder / digital / analog / IMU writes land on the canonical si
     CHECK(value(DeviceId{2}, 0) == 1.0);
 }
 
+TEST_CASE("hub: built-in hal/imu is auto-fed alongside a mapped third-party gyro") {
+    DeviceHub hub;
+    hub.onAnnounce(pigeon2Announce(1, 13, ""));
+    proto::DeviceAnnounce onboard;
+    onboard.id = DeviceId{2};
+    onboard.descriptor = {"hal", "imu", "wpilib", 0, "rio", -1, {}, "", ""};
+    onboard.descriptor.capabilities = Capability::Imu;
+    onboard.signalSpecs = {
+        doubleSignal(signal::kAccelX, SignalDirection::Input),
+        doubleSignal(signal::kAccelY, SignalDirection::Input),
+        doubleSignal(signal::kAccelZ, SignalDirection::Input),
+        doubleSignal(signal::kYaw, SignalDirection::Input),
+    };
+    hub.onAnnounce(onboard);
+    REQUIRE(hub.bind({"robot", "imu"}, DeviceKey{"phoenix6", "pigeon2", 13, "", -1}).ok());
+
+    ImuFeedback imu;
+    imu.yawRad = 0.75;
+    imu.accelerationMps2 = {3.2f, -1.1f, 9.81f};
+    hub.writeImu({"robot", "imu"}, imu);
+
+    proto::SensorFrame out;
+    hub.buildSensorFrame(out, false);
+    auto value = [&](DeviceId d, std::uint16_t s) {
+        for (const auto& x : out.samples)
+            if (x.device == d && x.signal == s) return x.value;
+        return -999.0;
+    };
+    CHECK(value(DeviceId{1}, 0) == doctest::Approx(0.75));
+    CHECK(value(DeviceId{2}, 0) == doctest::Approx(3.2));
+    CHECK(value(DeviceId{2}, 1) == doctest::Approx(-1.1));
+    CHECK(value(DeviceId{2}, 2) == doctest::Approx(9.81));
+    CHECK(value(DeviceId{2}, 3) == doctest::Approx(0.75));
+}
+
 TEST_CASE("hub: distance slots accept CANrange and deliver metres rather than voltage") {
     DeviceHub hub;
     proto::DeviceAnnounce range;

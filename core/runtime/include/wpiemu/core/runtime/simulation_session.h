@@ -207,6 +207,8 @@ private:
 
     std::vector<sdk::WheelCommand> wheelCommands_;
     sdk::Vec3 lastVelocity_;
+    double lastDrivetrainCurrentA_ = 0.0;
+    double lastMechanismCurrentA_ = 0.0;
     bool brownoutWarned_ = false;
     const sdk::MechanismFactory* factory_ = nullptr;
     std::vector<sdk::MotionAxisBinding> motionAxes_;

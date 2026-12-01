@@ -17,6 +17,9 @@ inline sdk::WheelSample makeWheelSample(const sdk::WheelSpec& spec, const sdk::W
     w.slipRatio = state.slipRatio;
     w.slipAngleTan = state.slipAngleTan;
     w.airborne = state.airborne;
+    w.driveMotorCurrentA = state.driveMotorCurrentA;
+    w.steerMotorCurrentA = state.steerMotorCurrentA;
+    w.force = state.force;
     return w;
 }
 

@@ -231,17 +231,29 @@ void DeviceHub::writeDistance(const SlotAddress& slot, double metres) {
 }
 
 void DeviceHub::writeImu(const SlotAddress& slot, const ImuFeedback& f) {
-    const auto i = usable(slot);
-    if (!i) return;
-    setInput(*i, signal::kYaw, f.yawRad);
-    setInput(*i, signal::kPitch, f.pitchRad);
-    setInput(*i, signal::kRoll, f.rollRad);
-    setInput(*i, signal::kAngularVelX, f.angularVelocityRadPerSec.x);
-    setInput(*i, signal::kAngularVelY, f.angularVelocityRadPerSec.y);
-    setInput(*i, signal::kAngularVelZ, f.angularVelocityRadPerSec.z);
-    setInput(*i, signal::kAccelX, f.accelerationMps2.x);
-    setInput(*i, signal::kAccelY, f.accelerationMps2.y);
-    setInput(*i, signal::kAccelZ, f.accelerationMps2.z);
+    auto writeOne = [&](std::size_t idx) {
+        setInput(idx, signal::kYaw, f.yawRad);
+        setInput(idx, signal::kPitch, f.pitchRad);
+        setInput(idx, signal::kRoll, f.rollRad);
+        setInput(idx, signal::kAngularVelX, f.angularVelocityRadPerSec.x);
+        setInput(idx, signal::kAngularVelY, f.angularVelocityRadPerSec.y);
+        setInput(idx, signal::kAngularVelZ, f.angularVelocityRadPerSec.z);
+        setInput(idx, signal::kAccelX, f.accelerationMps2.x);
+        setInput(idx, signal::kAccelY, f.accelerationMps2.y);
+        setInput(idx, signal::kAccelZ, f.accelerationMps2.z);
+    };
+    const auto mapped = usable(slot);
+    if (mapped) writeOne(*mapped);
+    // Also auto-feed the built-in onboard IMU (hal/imu) when present so robots with a third-party
+    // gyro (e.g. Pigeon 2, whose sim has no acceleration inputs) still receive plant acceleration.
+    for (std::size_t i = 0; i < infos_.size(); ++i) {
+        if (mapped && i == *mapped) continue;
+        const auto& d = infos_[i];
+        if (d.live && d.descriptor.family == "hal" && d.descriptor.type == "imu" &&
+            d.aliasState != AliasState::Conflict) {
+            writeOne(i);
+        }
+    }
 }
 
 // ---- ingress ----------------------------------------------------------------------------------------------
@@ -309,7 +321,10 @@ void DeviceHub::buildSensorFrame(proto::SensorFrame& out, bool full) {
     out.full = full;
     out.batteryVoltageV = battery_;
     for (std::size_t i = 0; i < infos_.size(); ++i) {
-        if (!infos_[i].live || !infos_[i].mapped) continue;
+        const bool autoFedOnboardImu =
+            infos_[i].descriptor.family == "hal" && infos_[i].descriptor.type == "imu" &&
+            infos_[i].aliasState != AliasState::Conflict;
+        if (!infos_[i].live || (!infos_[i].mapped && !autoFedOnboardImu)) continue;
         Extra& e = extras_[i];
         for (std::size_t s = 0; s < e.value.size(); ++s) {
             if (!isInputDirection(infos_[i].signalSpecs[s].direction) || !e.written[s]) continue;

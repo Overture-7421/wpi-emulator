@@ -10,6 +10,22 @@ target_include_directories(wpiemu_app_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/.
 target_link_libraries(wpiemu_app_host PUBLIC wpiemu_core wpiemu_match wpiemu_ipc wpiemu_net wpiemu_sdk Threads::Threads)
 wpiemu_target_defaults(wpiemu_app_host)
 
+# Headless CLI match / driveability stress-test runner (Qt-free).
+add_executable(wpiemu_matchrunner match_runner.cpp)
+target_link_libraries(wpiemu_matchrunner PRIVATE wpiemu_app_host wpiemu_plugins_builtin wpiemu_seasons_builtin)
+wpiemu_target_defaults(wpiemu_matchrunner)
+target_compile_definitions(wpiemu_matchrunner PRIVATE
+    "WPIEMU_VERSION=\"${PROJECT_VERSION}\""
+    "WPIEMU_RUNNER_BIN_DIR=\"$<TARGET_FILE_DIR:wpiemu_matchrunner>\""
+    "WPIEMU_RUNNER_BUILD_EXTENSION_YEAR=${WPIEMU_WPILIB_SEASON}")
+if(TARGET halsim_wpiemu)
+    add_dependencies(wpiemu_matchrunner halsim_wpiemu)
+    target_compile_definitions(wpiemu_matchrunner PRIVATE
+        "WPIEMU_RUNNER_BUILD_EXTENSION_PATH=\"$<TARGET_FILE:halsim_wpiemu>\"")
+else()
+    target_compile_definitions(wpiemu_matchrunner PRIVATE "WPIEMU_RUNNER_BUILD_EXTENSION_PATH=\"\"")
+endif()
+
 if(WPIEMU_BUILD_TESTS)
     # Opt-in end-to-end tests with samples/swerve_robot and samples/vision_robot (label e2e).
     add_executable(wpiemu_e2e_tests
