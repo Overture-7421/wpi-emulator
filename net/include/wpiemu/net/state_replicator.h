@@ -18,8 +18,8 @@
 namespace wpiemu::net {
 
 struct SnapshotBroadcasterOptions {
-    std::size_t maxChunksPerTick = 6;        // up to 6 * 60 = 360 pieces per 20 Hz tick (full field in <= 100 ms)
-    std::size_t sleepSweepPerTick = 45;      // sleeping pieces refreshed per tick (full 408-piece sweep < 0.5 s)
+    std::size_t maxChunksPerTick = 3;        // up to 3 * 60 = 180 pieces per 50 Hz tick (full field in <= 60 ms, <= 200 pkt/s)
+    std::size_t sleepSweepPerTick = 20;      // sleeping pieces refreshed per 50 Hz tick (full 408-piece sweep ~0.4 s)
     float dirtyMoveThresholdM = 0.01f;       // > 1 cm since last broadcast = high priority
 };
 
@@ -54,7 +54,7 @@ private:
 // Client/spectator-side interpolation buffer & entity mirror.
 class SnapshotInterpolator {
 public:
-    explicit SnapshotInterpolator(sdk::SimTimeUs interpolationDelayUs = 75'000);
+    explicit SnapshotInterpolator(sdk::SimTimeUs interpolationDelayUs = 40'000);
 
     void setInterpolationDelayUs(sdk::SimTimeUs delayUs) { delayUs_ = delayUs; }
     sdk::SimTimeUs interpolationDelayUs() const { return delayUs_; }

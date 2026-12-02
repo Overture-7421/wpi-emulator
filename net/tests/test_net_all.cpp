@@ -545,7 +545,7 @@ TEST_CASE("InviteLink::parseCodeOrUri resolves plain room codes, direct shorthan
     CHECK_FALSE(InviteLink::parseCodeOrUri("not-a-valid-code", "relay.example.test", 7777).ok());
 }
 
-TEST_CASE("SnapshotBroadcaster never marks budget-truncated entities as sent and delivers all 408 pieces in 2 ticks") {
+TEST_CASE("SnapshotBroadcaster never marks budget-truncated entities as sent and delivers all 408 pieces in 3 ticks (60 ms at 50 Hz)") {
     SnapshotBroadcaster broadcaster;
     SnapshotInterpolator interp;
 
@@ -555,16 +555,22 @@ TEST_CASE("SnapshotBroadcaster never marks budget-truncated entities as sent and
         live.push_back({i, 0, {1.f + 0.02f * static_cast<float>(i), 2.f, 0.075f}, {0.f, 0.f, 0.f}, true});
     }
 
-    // Tick 1 delivers up to 360 entities; tick 2 MUST immediately deliver the remaining 48 (not drop them!).
-    const auto c1 = broadcaster.buildEntityChunks(1, 50'000, live);
+    // 50 Hz ticks (20 ms each): 180 -> 360 -> 408 (full field delivered in 60 ms without dropping truncated entities!)
+    const auto c1 = broadcaster.buildEntityChunks(1, 20'000, live);
     for (const auto& ch : c1) interp.pushEntityChunk(ch);
     std::vector<sdk::ReplicatedEntity> seen1;
     interp.latestEntities(seen1);
-    CHECK(seen1.size() == 360);
+    CHECK(seen1.size() == 180);
 
-    const auto c2 = broadcaster.buildEntityChunks(2, 100'000, live);
+    const auto c2 = broadcaster.buildEntityChunks(2, 40'000, live);
     for (const auto& ch : c2) interp.pushEntityChunk(ch);
     std::vector<sdk::ReplicatedEntity> seen2;
     interp.latestEntities(seen2);
-    CHECK(seen2.size() == 408);
+    CHECK(seen2.size() == 360);
+
+    const auto c3 = broadcaster.buildEntityChunks(3, 60'000, live);
+    for (const auto& ch : c3) interp.pushEntityChunk(ch);
+    std::vector<sdk::ReplicatedEntity> seen3;
+    interp.latestEntities(seen3);
+    CHECK(seen3.size() == 408);
 }

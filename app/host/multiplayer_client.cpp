@@ -408,7 +408,7 @@ void MultiplayerClient::handleEntityChunk(const WorldEntityChunkMsg& chunk) {
     }
 
     // Forward-extrapolate moving game pieces by estimated one-way latency so client physics is never
-    // yanked backwards in time on every 20 Hz snapshot.
+    // yanked backwards in time on every 50 Hz snapshot.
     const float extrapS = static_cast<float>(std::clamp<std::int64_t>(clockSync_.oneWayLatencyUs(), 0, 80'000)) * 1e-6f;
     constexpr float kGravityMps2 = 9.81f;
     constexpr float kFloorMinZM = 0.075f;
@@ -565,7 +565,7 @@ void MultiplayerClient::publishClientSnapshotLocked() {
         d.robots.assign(base->robots().begin(), base->robots().end());
 
         // Smoothly interpolate OTHER (remote) robots from the jitter-buffered SnapshotInterpolator so they
-        // glide at 144-200 FPS between 20 Hz network packets with zero tire-friction stair-stepping!
+        // glide at 144-200 FPS between 50 Hz network packets with zero tire-friction stair-stepping!
         if (interpolator_.hasSnapshot()) {
             const auto nowWallUs = std::chrono::duration_cast<std::chrono::microseconds>(
                                        wallClock_.now().time_since_epoch())
@@ -698,7 +698,7 @@ void MultiplayerClient::stepOnce(bool advanceSim) {
 
     if (replica_ && assignedRobotId_.valid()) {
         // Keep remote robot physics bodies tracking the smooth interpolated trajectory so they don't brake
-        // via tire friction between 20 Hz network packets (preserving smooth robot-vs-robot contact too).
+        // via tire friction between 50 Hz network packets (preserving smooth robot-vs-robot contact too).
         if (interpolator_.hasSnapshot()) {
             const auto nowWallUs = std::chrono::duration_cast<std::chrono::microseconds>(
                                        wallClock_.now().time_since_epoch())

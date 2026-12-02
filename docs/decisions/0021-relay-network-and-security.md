@@ -7,7 +7,7 @@ Prerequisite: [Architecture](../ARCHITECTURE.md) and [0020](0020-multiplayer-mat
 Accepted.
 
 ## Rationale
-Real-time 20 Hz match snapshots and actuator streams suffer head-of-line blocking over TCP/WebSocket, while players behind NAT need an internet relay without exposing match traffic or requiring cloud physics compute.
+Real-time 50 Hz match snapshots and actuator streams suffer head-of-line blocking over TCP/WebSocket, while players behind NAT need an internet relay without exposing match traffic or requiring cloud physics compute.
 
 ## Decision
 Add a Qt-free `net` module in C++20 owning Winsock2/POSIX UDP sockets, a bounded reliable-ordered control channel (with fragmentation) plus unreliable-sequenced state/input channels, and all cryptography via Monocypher (CC0/BSD-2). Direct host-IP and relayed connections share one link abstraction over the same packet layer.

@@ -31,7 +31,7 @@ is required to join (no compatibility shims).
   `SoundCueEvent`.
 - **Unreliable-sequenced client upstream (RUDP Ch 1, 50 Hz):** `ClientInputFrame`,
   `ClientActuatorFrame`, `ClockPing` / `ClockPong`.
-- **Unreliable host-to-room broadcast (20 Hz, MTU-bounded ≤ 1200 B):**
+- **Unreliable host-to-room broadcast (50 Hz, MTU-bounded ≤ 1200 B):**
   - `WorldCoreSnapshot`: sequence, host sim time, match phase/remaining time, red/blue scores, FMS
     game message, up to 6 quantized robot poses/velocities/wheels/mechanisms, and numeric HUD summary.
   - `WorldEntityChunk`: priority dirty/moving game pieces first, plus round-robin sleeping-field
@@ -55,7 +55,7 @@ Implemented privately in `net/src/crypto.cpp` using Monocypher (CC0 / BSD-2) and
 ## Hybrid prediction and reconciliation
 
 Every playing client simulates the full world locally (0 ms local input response) and reconciles
-each incoming 20 Hz host snapshot forward-extrapolated by half the median-filtered RTT (`ClockSync`):
+each incoming 50 Hz host snapshot forward-extrapolated by half the median-filtered RTT (`ClockSync`):
 
 - **Own robot (`ReconcileParams`):** deadband `< 0.015 m` / `< 1°`; smooth blend (`alpha = 0.35`
   pose, `0.18` velocity) below `0.45 m` / `25°`; hard snap above threshold.

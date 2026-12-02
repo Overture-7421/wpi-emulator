@@ -8,8 +8,8 @@ public sealed class RelayOptions
     public int MaxPeersPerRoom { get; init; } = 12;
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(30);
     public TimeSpan CookieBucket { get; init; } = TimeSpan.FromSeconds(15);
-    public double MaxPacketsPerSecondPerIp { get; init; } = 600.0;
-    public double MaxPacketsPerSecondPerPeer { get; init; } = 300.0;
+    public double MaxPacketsPerSecondPerIp { get; init; } = 1200.0;
+    public double MaxPacketsPerSecondPerPeer { get; init; } = 500.0;
     public double MaxPacketsPerSecondGlobal { get; init; } = 50_000.0;
 
     public static RelayOptions FromEnvironment()

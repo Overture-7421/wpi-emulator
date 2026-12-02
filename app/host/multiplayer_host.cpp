@@ -808,7 +808,7 @@ void MultiplayerHost::stepOnce(bool advanceSim) {
 
     ++ticksSinceBroadcast_;
     ++ticksSinceUiSnapshot_;
-    if (ticksSinceBroadcast_ >= 10) {  // 20 Hz network broadcast at 200 Hz sim tick
+    if (ticksSinceBroadcast_ >= 4) {  // 50 Hz network broadcast at 200 Hz sim tick
         ticksSinceBroadcast_ = 0;
         publishWorldBroadcastLocked();
     } else if (ticksSinceUiSnapshot_ >= 1) {  // 200 Hz local UI snapshot for 144+ FPS display smoothness
