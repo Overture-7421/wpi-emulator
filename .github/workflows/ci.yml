@@ -3,10 +3,21 @@ name: CI
 on:
   push:
     branches: [main, feature/multiplayer-3v3]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "relay/**"
+      - "infra/**"
+      - ".dockerignore"
+      - ".github/workflows/relay-*.yml"
   pull_request:
     paths-ignore:
       - "**/*.md"
       - "docs/**"
+      - "relay/**"
+      - "infra/**"
+      - ".dockerignore"
+      - ".github/workflows/relay-*.yml"
   workflow_dispatch:
     inputs:
       platforms:

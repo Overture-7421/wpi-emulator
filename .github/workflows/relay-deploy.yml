@@ -1,0 +1,187 @@
+name: Relay Deploy
+
+# Independent of app CI and app releases.
+# - Push to main, users/**, or feature/multiplayer-3v3 touching relay/infra auto-deploys Dev (relay-dev).
+# - Manual workflow_dispatch can deploy Dev from any branch or promote/rollback Prod from main only (relay-prod).
+
+on:
+  push:
+    branches:
+      - main
+      - "users/**"
+      - feature/multiplayer-3v3
+    paths:
+      - "relay/**"
+      - "infra/relay/**"
+      - ".dockerignore"
+      - ".github/workflows/relay-deploy.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target relay environment"
+        type: choice
+        options: [dev, prod]
+        default: dev
+      image_digest:
+        description: "Optional existing sha256:... digest to deploy/rollback instead of building a new image"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+concurrency:
+  # Queue deploys per target environment; never cancel an in-progress Azure deployment.
+  group: relay-deploy-${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Resolve deployment target
+    runs-on: ubuntu-latest
+    outputs:
+      env: ${{ steps.resolve.outputs.env }}
+      github_env: ${{ steps.resolve.outputs.github_env }}
+      image_repo: ${{ steps.resolve.outputs.image_repo }}
+    steps:
+      - id: resolve
+        run: |
+          target="${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }}"
+          if [ "$target" = "prod" ] && [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "::error::Production relay deployments are allowed from main only (ref=${{ github.ref }})."
+            exit 1
+          fi
+          repo_lc="$(echo "${{ github.repository_owner }}/wpiemu-relay" | tr '[:upper:]' '[:lower:]')"
+          echo "env=$target" >> "$GITHUB_OUTPUT"
+          echo "github_env=relay-$target" >> "$GITHUB_OUTPUT"
+          echo "image_repo=ghcr.io/$repo_lc" >> "$GITHUB_OUTPUT"
+
+  build-image:
+    name: Build and push relay image
+    needs: plan
+    runs-on: ubuntu-24.04
+    outputs:
+      image_ref: ${{ steps.pin.outputs.image_ref }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        if: inputs.image_digest == ''
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Run .NET relay tests before pushing image
+        if: inputs.image_digest == ''
+        run: dotnet test relay/WpiEmu.Relay.sln -c Release
+
+      - uses: docker/setup-buildx-action@v3
+        if: inputs.image_digest == ''
+
+      - uses: docker/login-action@v3
+        if: inputs.image_digest == ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: build
+        if: inputs.image_digest == ''
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: relay/Dockerfile
+          push: true
+          tags: |
+            ${{ needs.plan.outputs.image_repo }}:${{ needs.plan.outputs.env }}
+            ${{ needs.plan.outputs.image_repo }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - id: pin
+        run: |
+          if [ -n "${{ inputs.image_digest }}" ]; then
+            digest="${{ inputs.image_digest }}"
+          else
+            digest="${{ steps.build.outputs.digest }}"
+          fi
+          echo "image_ref=${{ needs.plan.outputs.image_repo }}@$digest" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy ${{ needs.plan.outputs.github_env }}
+    needs: [plan, build-image]
+    runs-on: ubuntu-24.04
+    environment:
+      name: ${{ needs.plan.outputs.github_env }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Azure OIDC login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Ensure resource group exists
+        run: |
+          location="${{ vars.AZURE_LOCATION || 'southcentralus' }}"
+          az group create --name "${{ vars.RELAY_RESOURCE_GROUP }}" --location "$location" --output none
+
+      - name: Preview Bicep changes (what-if)
+        run: |
+          az deployment group what-if \
+            --resource-group "${{ vars.RELAY_RESOURCE_GROUP }}" \
+            --template-file infra/relay/main.bicep \
+            --parameters "infra/relay/params.${{ needs.plan.outputs.env }}.bicepparam" \
+            --parameters \
+              dnsLabelSuffix="${{ vars.RELAY_DNS_SUFFIX }}" \
+              containerImage="${{ needs.build-image.outputs.image_ref }}" \
+              gitSha="${{ github.sha }}"
+
+      - id: deploy
+        name: Deploy Bicep template
+        run: |
+          out="$(az deployment group create \
+            --name "relay-${{ needs.plan.outputs.env }}-${{ github.run_number }}" \
+            --resource-group "${{ vars.RELAY_RESOURCE_GROUP }}" \
+            --template-file infra/relay/main.bicep \
+            --parameters "infra/relay/params.${{ needs.plan.outputs.env }}.bicepparam" \
+            --parameters \
+              dnsLabelSuffix="${{ vars.RELAY_DNS_SUFFIX }}" \
+              containerImage="${{ needs.build-image.outputs.image_ref }}" \
+              gitSha="${{ github.sha }}" \
+            --query properties.outputs -o json)"
+          fqdn="$(echo "$out" | jq -r '.relayFqdn.value')"
+          port="$(echo "$out" | jq -r '.relayUdpPort.value')"
+          echo "fqdn=$fqdn" >> "$GITHUB_OUTPUT"
+          echo "port=$port" >> "$GITHUB_OUTPUT"
+
+      - name: Live UDP probe smoke test
+        run: |
+          dotnet build relay/src/WpiEmu.Relay.Probe/WpiEmu.Relay.Probe.csproj -c Release --nologo
+          for attempt in 1 2 3 4 5 6; do
+            if dotnet relay/src/WpiEmu.Relay.Probe/bin/Release/net9.0/WpiEmu.Relay.Probe.dll \
+                "${{ steps.deploy.outputs.fqdn }}" "${{ steps.deploy.outputs.port }}" 5000; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Relay probe did not succeed after deployment."
+          exit 1
+
+      - name: Deployment summary
+        run: |
+          {
+            echo "## Relay deployed (${{ needs.plan.outputs.github_env }})"
+            echo "- **Branch:** \`${{ github.ref_name }}\`"
+            echo "- **Commit:** \`${{ github.sha }}\`"
+            echo "- **Image:** \`${{ needs.build-image.outputs.image_ref }}\`"
+            echo "- **Endpoint:** \`${{ steps.deploy.outputs.fqdn }}:${{ steps.deploy.outputs.port }}\` (UDP)"
+          } >> "$GITHUB_STEP_SUMMARY"
