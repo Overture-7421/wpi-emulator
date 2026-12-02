@@ -42,9 +42,16 @@ struct Registries {
 };
 
 struct Options {
+    struct ExtensionSearch {
+        std::filesystem::path applicationDir;     // executable folder for packaged / portable layouts
+        std::filesystem::path buildTreeLibrary;   // baked build-tree target path, used only when season matches buildTreeSeason
+        int buildTreeSeason = 0;
+    };
+
     sdk::SessionMode mode = sdk::SessionMode::Run;
     std::filesystem::path projectDir;
-    std::filesystem::path extensionLibrary;               // halsim_wpiemu.{dll,so,dylib}
+    std::filesystem::path extensionLibrary;               // explicit override path of halsim_wpiemu.{dll,so}; empty = locate via extensionSearch
+    ExtensionSearch extensionSearch;
     bool allowWpilibYearMismatch = false;                 // explicitly selected extension; otherwise project and extension years must match
     core::launcher::LaunchMode launchMode = core::launcher::LaunchMode::GradleInitScript;
     bool release = true;                                  // ExternalDirect: Release vs Debug variant
@@ -100,6 +107,7 @@ public:
     core::runtime::SessionRunner& runner() { return *runner_; }
     const sdk::IGameModule* gameModule() const { return module_; }
     const std::string& endpoint() const { return endpoint_; }
+    int wpilibYear() const { return wpilibYear_; }
     bool coreOnly() const { return module_ == nullptr; }
     const std::vector<sdk::Issue>& configIssues() const { return issues_; }
 
@@ -128,6 +136,7 @@ private:
     sdk::SoundCueQueue cues_;   // outlives session_: the game state posts into it from the sim thread
     std::unique_ptr<core::runtime::SimulationSession> session_;
     const sdk::IGameModule* module_ = nullptr;
+    int wpilibYear_ = 0;
     std::vector<sdk::Issue> issues_;
     std::string endpoint_;
 

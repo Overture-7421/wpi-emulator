@@ -20,7 +20,7 @@ namespace wpiemu::app {
 // A pinned download from versions.json (the SHA-256 is the only trust anchor).
 struct JavaAsset {
     int major = 0;      // the Java major this download is (17, 25...)
-    QString platform;   // "windows-x64", "macos-arm64", ...
+    QString platform;   // "windows-x64", "linux-x64", ...
     QString version;    // "17.0.20.1"
     QUrl url;
     QString sha256;
@@ -52,7 +52,7 @@ public:
                          QString toolchainsDir, QString appDir, std::vector<JavaAsset> assets, QObject* parent = nullptr);
     ~ToolchainProvisioner() override;
 
-    // The pins for this computer ("windows-x64", "macos-arm64", "linux-x64"...) from the generated versions.json table.
+    // The pins for this computer ("windows-x64", "linux-x64"...) from the generated versions.json table.
     static std::vector<JavaAsset> pinnedAssetsFor(HostOs os, const QString& cpuArchitecture);
     // The Java major a WPILib season builds with (versions.json jdk.seasons); nullopt for a season the pins do not know, in which
     // case nothing is downloaded: guessing would install a Java the project cannot compile with.

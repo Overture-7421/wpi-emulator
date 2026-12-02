@@ -8,7 +8,7 @@ target_sources(wpiemu_core PRIVATE ${WPIEMU_PHYSICS_SOURCES})
 target_include_directories(wpiemu_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(wpiemu_core PUBLIC wpiemu_sdk PRIVATE $<BUILD_INTERFACE:box3d>)
 
-# Determinism (docs/reference/physics.md): our own float code must not be contracted into FMAs (Apple Clang / GCC do by default);
+# Determinism (docs/reference/physics.md): our own float code must not be contracted into FMAs (GCC / Clang do by default);
 # MSVC's default /fp:precise already forbids it. Never add -ffast-math here.
 if(MSVC)
     target_compile_options(wpiemu_core PRIVATE /fp:precise)

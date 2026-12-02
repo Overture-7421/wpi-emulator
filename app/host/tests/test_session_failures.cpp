@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "test_support.h"
+#include "wpiemu/core/launcher/extension_locator.h"
 #include "wpiemu/ipc/binary_codec.h"
 #include "wpiemu/ipc/local_ipc.h"
 #include "wpiemu/sdk/game/default_field.h"
@@ -146,6 +147,75 @@ TEST_CASE("start refuses a missing project folder and a missing extension") {
         auto r = RobotSession::start(reg.view(), p.config(), o);
         REQUIRE_FALSE(r.ok());
         CHECK(r.error().message.find("HALSim extension") != std::string::npos);
+    }
+    {
+        Options o = p.options();
+        o.extensionLibrary.clear();
+        o.extensionSearch.applicationDir = p.root / "empty-app" / "bin";
+        fs::create_directories(o.extensionSearch.applicationDir);
+        std::ofstream(p.dir() / "build.gradle") << "plugins { id 'edu.wpi.first.GradleRIO' version '2026.2.1' }\n";
+        auto r = RobotSession::start(reg.view(), p.config(), o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().code == sdk::ErrorCode::NotFound);
+        CHECK(r.error().message.find("No HALSim extension for WPILib 2026 is installed") != std::string::npos);
+    }
+}
+
+TEST_CASE("start locates the extension from the inspected project season, honours an explicit override, and falls back to the default season") {
+    TestRegistries reg;
+    SyntheticProject p(kWaitScript);
+    const std::string libName = core::launcher::halsimExtensionFileName();
+    const fs::path appBin = p.root / "app" / "bin";
+    fs::create_directories(appBin / "2026");
+    fs::create_directories(appBin / "2027");
+    const fs::path ext2026 = appBin / "2026" / libName;
+    const fs::path ext2027 = appBin / "2027" / libName;
+    std::ofstream(ext2026).put('a');
+    std::ofstream(ext2027).put('b');
+
+    // 1. Live project year (2027) wins over stale config year (2026) when locating the extension.
+    {
+        std::ofstream(p.dir() / "build.gradle") << "plugins { id 'org.wpilib.GradleRIO' version '2027.0.0-alpha-7' }\n";
+        fs::remove(ext2026);
+        Options o = p.options();
+        o.extensionLibrary.clear();
+        o.extensionSearch.applicationDir = appBin;
+        auto r = RobotSession::start(reg.view(), p.config(2026), o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().message));
+        r.value()->requestStop();
+        r.value()->waitUntilFinished();
+    }
+
+    // 2. Explicit extensionLibrary override wins even when no packaged layout exists for that season.
+    {
+        Options o = p.options();
+        o.extensionSearch.applicationDir = p.root / "empty-bin";
+        auto r = RobotSession::start(reg.view(), p.config(2026), o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().message));
+        r.value()->requestStop();
+        r.value()->waitUntilFinished();
+    }
+
+    // 3. Unknown WPILib year and uninspectable build.gradle both fall back to the default season with a warning.
+    std::ofstream(ext2026).put('a');
+    fs::remove(ext2027);
+    for (const char* gradleContent : {"plugins { id 'edu.wpi.first.GradleRIO' version '2099.1.0' }\n", ""}) {
+        if (gradleContent[0] != '\0')
+            std::ofstream(p.dir() / "build.gradle") << gradleContent;
+        else
+            fs::remove(p.dir() / "build.gradle");
+        Options o = p.options();
+        o.extensionLibrary.clear();
+        o.extensionSearch.applicationDir = appBin;
+        auto r = RobotSession::start(reg.view(), p.config(2099), o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().message));
+        const auto logs = r.value()->takeLogs(500);
+        const bool warned = std::any_of(logs.begin(), logs.end(), [](const sdk::SessionLogEntry& e) {
+            return e.level == sdk::LogLevel::Warn && e.text.find("default season") != std::string::npos;
+        });
+        CHECK(warned);
+        r.value()->requestStop();
+        r.value()->waitUntilFinished();
     }
 }
 

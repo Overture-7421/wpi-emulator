@@ -18,7 +18,8 @@ public:
 
     sdk::RobotConfig config() const override;
     editor::EditorCatalog catalog() const override;
-    std::vector<sdk::DiscoveredDevice> devices() const override { return devices_; }
+    std::vector<sdk::DiscoveredDevice> initialDevices() const override;
+    std::uint64_t initialRunGeneration() const override;
     std::vector<sdk::Issue> validate(const sdk::RobotConfig& config) const override;
     bool detecting() const override;
 
@@ -32,7 +33,6 @@ private:
     void onSnapshot();
     void onStatus();
     void onLog(const HostLogLine& line);
-    static bool sameDevice(const sdk::DiscoveredDevice& a, const sdk::DiscoveredDevice& b);
 
     AppServices& services_;
     std::optional<sdk::RobotConfig> pending_;   // last config submitted by the editor (unsaved edits)
@@ -41,8 +41,6 @@ private:
     std::uint64_t lastRunGeneration_ = 0;
     QString lastProject_;
     QString pendingProject_;
-    std::vector<sdk::DiscoveredDevice> devices_;
-    std::vector<sdk::Issue> lastIssues_;
 };
 
 }  // namespace wpiemu::app

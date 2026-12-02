@@ -28,8 +28,6 @@ namespace fs = std::filesystem;
 Platform currentPlatform() {
 #if defined(_WIN32)
     return Platform::Windows;
-#elif defined(__APPLE__)
-    return Platform::MacOS;
 #else
     return Platform::Linux;
 #endif
@@ -42,10 +40,6 @@ Result<fs::path> appDataRoot(Platform platform, const EnvLookup& env) {
             if (const auto appData = get("APPDATA")) return fs::path(*appData) / "WpiEmulator";
             if (const auto profile = get("USERPROFILE")) return fs::path(*profile) / "AppData" / "Roaming" / "WpiEmulator";
             if (const auto local = get("LOCALAPPDATA")) return fs::path(*local) / "WpiEmulator";
-            break;
-        }
-        case Platform::MacOS: {
-            if (const auto home = get("HOME")) return fs::path(*home) / "Library" / "Application Support" / "WpiEmulator";
             break;
         }
         case Platform::Linux: {

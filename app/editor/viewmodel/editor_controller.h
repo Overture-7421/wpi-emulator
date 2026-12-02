@@ -13,6 +13,7 @@
 #include "editor_backend.h"
 #include "model/device_directory.h"
 #include "model/editor_document.h"
+#include "model/editor_runtime_reconciler.h"
 #include "model/slot_status.h"
 #include "viewmodel/selection_state.h"
 
@@ -73,6 +74,7 @@ public:
 Q_SIGNALS:
     void issuesUpdated();
     void devicesUpdated();
+    void deviceDiscovered(const wpiemu::sdk::DiscoveredDevice& device);
     void deviceToast(const QString& title, const QString& detail);
     void statusMessage(const QString& text, int severity);
     void logLine(wpiemu::sdk::Severity severity, const QString& text);
@@ -83,6 +85,7 @@ Q_SIGNALS:
     void configEdited();
 
 private:
+    void applyReconciliation(ReconciliationDelta delta, bool announceNewDevices = true);
     void reloadFromBackend();
     void scheduleValidation();
     void runValidation();
@@ -94,6 +97,7 @@ private:
     EditorDocument document_;
     SelectionState selection_;
     EditorSettings settings_;
+    EditorRuntimeReconciler reconciler_;
     DeviceDirectory devices_;
     std::vector<sdk::Issue> issues_;
     std::vector<sdk::Issue> pushedIssues_;

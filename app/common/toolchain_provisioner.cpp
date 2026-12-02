@@ -85,7 +85,7 @@ private:
     std::unique_ptr<QProcess> process_;
 };
 
-// The folder holding bin/java(.exe), `root` itself or up to three levels below (macOS: jdk-17/Contents/Home).
+// The folder holding bin/java(.exe), `root` itself or up to three levels below.
 QString findJdkRoot(const QString& root, bool windows) {
     const QString java = windows ? QStringLiteral("bin/java.exe") : QStringLiteral("bin/java");
     if (QFileInfo(join(root, java)).isFile()) return root;
@@ -104,12 +104,10 @@ std::unique_ptr<IToolchainEffects> createQtToolchainEffects() { return std::make
 
 std::vector<JavaAsset> ToolchainProvisioner::pinnedAssetsFor(HostOs os, const QString& cpu) {
     const bool x64 = cpu == QLatin1String("x86_64") || cpu == QLatin1String("amd64");
-    const bool arm64 = cpu == QLatin1String("arm64") || cpu == QLatin1String("aarch64");
     QString key;
     switch (os) {
         case HostOs::Windows: key = x64 ? QStringLiteral("windows-x64") : QString(); break;
         case HostOs::Linux: key = x64 ? QStringLiteral("linux-x64") : QString(); break;
-        case HostOs::MacOs: key = x64 ? QStringLiteral("macos-x64") : arm64 ? QStringLiteral("macos-arm64") : QString(); break;
     }
     std::vector<JavaAsset> found;
     if (key.isEmpty()) return found;

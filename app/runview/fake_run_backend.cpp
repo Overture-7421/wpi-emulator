@@ -238,6 +238,11 @@ void FakeRunBackend::emitLog(sdk::LogLevel level, sdk::LogStream stream, const Q
     emit logLine({QDateTime::currentMSecsSinceEpoch(), level, stream, source, text});
 }
 
+void FakeRunBackend::triggerSoundCue(const QString& cueId) {
+    if (!simulating_ || cueId.isEmpty()) return;
+    emit soundCue(cueId);
+}
+
 void FakeRunBackend::launch() {
     if (status_.process == sdk::ProcessState::Starting || status_.process == sdk::ProcessState::Running) return;
     ++startCount_;
@@ -324,7 +329,7 @@ void FakeRunBackend::stepTicks(int ticks) {
     if (paused_) pendingSteps_ += std::max(1, ticks);
 }
 
-void FakeRunBackend::setTimeScale(double scale) { timeScale_ = std::clamp(scale, 0.05, 16.0); }
+void FakeRunBackend::setTimeScale(double scale) { timeScale_ = clampTimeScale(scale); }
 
 void FakeRunBackend::setDriverStation(const sdk::proto::DsState& state) {
     if (state.enabled != ds_.enabled)
@@ -608,7 +613,7 @@ void FakeRunBackend::publish() {
         d.hud.push_back({demo::kMessage, ds_.gameSpecificMessage.empty() ? std::string("—") : ds_.gameSpecificMessage});
     }
     // Like a game plugin, the scripted game asks for the end-game whistle when the teleop clock reaches 0:30.
-    if (ds_.enabled && ds_.mode == sdk::proto::RobotMode::Teleop && ds_.matchTimeS >= 0.0 && lastMatchTimeS_ > 30.0 &&
+    if (simulating_ && ds_.enabled && ds_.mode == sdk::proto::RobotMode::Teleop && ds_.matchTimeS >= 0.0 && lastMatchTimeS_ > 30.0 &&
         ds_.matchTimeS <= 30.0)
         emit soundCue(QString::fromUtf8(sdk::sound_cue::kEndGame.data(), static_cast<qsizetype>(sdk::sound_cue::kEndGame.size())));
     lastMatchTimeS_ = ds_.matchTimeS;

@@ -204,8 +204,8 @@ Status SimulationSession::build(SessionParts& parts) {
         if (!s.id.empty()) hub_.declareSlots(s.id, {sensorSlotSpec(s.kind)});
     for (MechanismConfig& m : config_.mechanisms)
         if (const MechanismTemplateInfo* info = factory_->templateInfo(m.type)) {
-            hub_.declareSlots(m.id, info->slotSpecs);
             applyDefaults(info->properties, m.properties);
+            hub_.declareSlots(m.id, factory_->slotSpecsFor(m.type, m.properties));
         }
     if (Status s = hub_.loadMappings(config_.allMappings()); !s)
         logger_->warn("session", "some slot mappings could not be applied: " + s.error().message);
@@ -291,20 +291,18 @@ void SimulationSession::stepDrivetrain(double dt, double& currentA) {
         currentA += std::abs(st.driveMotorCurrentA) + std::abs(st.steerMotorCurrentA);
 
         MotorFeedback drive;
-        drive.rotorPositionRot = radToRot(st.driveWheelAngleRad) * w.driveGearRatio;
-        drive.rotorVelocityRps = radToRot(st.driveWheelOmegaRadPerSec) * w.driveGearRatio;
-        drive.motorFamily = motorFamilyOf(w.driveMotor);
+        drive.shaftPositionRad = st.driveWheelAngleRad;
+        drive.shaftVelocityRadPerS = st.driveWheelOmegaRadPerSec;
         for (int m = 0; m < std::clamp(w.driveMotorCount, 1, kMaxMotorsPerAxis); ++m)
             hub_.writeMotorFeedback({slot_owner::kDrivetrain, driveSlotName(w.name, m)}, drive);
         const SlotAddress steerSlot{slot_owner::kDrivetrain, steerSlotName(w.name)};
         if (hub_.isDeclared(steerSlot)) {   // only what the drivetrain declared: tank and mecanum have no steer slots
             MotorFeedback steer;
-            steer.rotorPositionRot = radToRot(st.steerAngleRad) * w.steerGearRatio;
-            steer.rotorVelocityRps = radToRot(st.steerOmegaRadPerSec) * w.steerGearRatio;
-            steer.motorFamily = motorFamilyOf(w.steerMotor);
+            steer.shaftPositionRad = st.steerAngleRad;
+            steer.shaftVelocityRadPerS = st.steerOmegaRadPerSec;
             hub_.writeMotorFeedback(steerSlot, steer);
             hub_.writeEncoder({slot_owner::kDrivetrain, steerEncoderSlotName(w.name)},
-                              {radToRot(st.steerAngleRad), radToRot(st.steerOmegaRadPerSec)});
+                              {st.steerAngleRad, st.steerOmegaRadPerSec});
         }
     }
 }

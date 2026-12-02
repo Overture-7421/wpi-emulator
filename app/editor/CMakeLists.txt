@@ -21,6 +21,7 @@ set(WPIEMU_EDITOR_SOURCES
     model/config_ops_volumes.cpp
     model/config_ops_zones.cpp
     model/editor_document.cpp
+    model/editor_runtime_reconciler.cpp
     model/motion_links.cpp
     model/property_groups.cpp
     model/scene_builder.cpp

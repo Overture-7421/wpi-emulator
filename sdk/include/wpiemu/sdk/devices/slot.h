@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "wpiemu/sdk/devices/device_descriptor.h"
+#include "wpiemu/sdk/dynamics/motor_model.h"
 
 namespace wpiemu::sdk {
 
@@ -55,6 +56,17 @@ inline constexpr CapabilitySet requiredCapabilities(SlotType t) { return slotTyp
 // Most motors one gearbox (a mechanism axis or a drivetrain wheel) can have.
 inline constexpr int kMaxMotorsPerAxis = 8;
 
+// Static calibration declared for a motor or encoder slot so IDeviceHub converts output-shaft SI state
+// into device-frame rotations once.
+struct SlotFeedbackSpec {
+    double ratio = 1.0;                       // rotor or sensor rotations per output-shaft rotation
+    bool inverted = false;                    // encoder mounting inversion (motor reversal comes from SlotMapping::reversed)
+    double offsetRot = 0.0;                   // encoder mounting offset (rotations)
+    MotorFamily family = MotorFamily::Unknown;  // attached motor family for firmware sim metadata
+
+    bool operator==(const SlotFeedbackSpec&) const = default;
+};
+
 struct SlotSpec {
     std::string name;         // unique within the owner, e.g. "motor", "encoder", "forwardLimit"
     std::string label;        // UI text
@@ -65,6 +77,7 @@ struct SlotSpec {
     // (1-based motor number). Empty `countKey` = always present.
     std::string countKey;
     int ordinal = 0;
+    SlotFeedbackSpec feedback{};
 };
 
 // Where a slot lives. `owner` is a mechanism instance id, or one of the reserved owners below.

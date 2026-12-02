@@ -34,8 +34,6 @@ TEST_CASE("extension locator: every documented layout is found relative to the e
         {"portable archive", "bin", "bin/2026/"},
         {"windows install", "inst/bin", "inst/extensions/2026/"},
         {"linux prefix / AppImage", "usr/bin", "usr/lib/wpiemu/2026/"},
-        {"macOS bundle", "App.app/Contents/MacOS", "App.app/Contents/PlugIns/wpiemu/2026/"},
-        {"macOS build tree", "out/bin/Release/App.app/Contents/MacOS", "out/bin/Release/2026/"},
     };
     for (const Layout& l : layouts) {
         CAPTURE(l.name);
@@ -53,14 +51,12 @@ TEST_CASE("extension locator: every documented layout is found relative to the e
 
 TEST_CASE("extension locator: priority order and the fallback") {
     ScratchDir dir;
-    const fs::path appDir = dir.path() / "app" / "Contents" / "MacOS";
+    const fs::path appDir = dir.path() / "app" / "bin";
     fs::create_directories(appDir);
     const fs::path build = dir.write("build/" + kLib, "build");
-    const fs::path macTree = dir.write("2026/" + kLib, "mac-tree");   // appDir/../../.. == dir
-    const fs::path macBundle = dir.write("app/Contents/PlugIns/wpiemu/2026/" + kLib, "bundle");
-    const fs::path linux = dir.write("app/Contents/lib/wpiemu/2026/" + kLib, "linux");
-    const fs::path windows = dir.write("app/Contents/extensions/2026/" + kLib, "windows");
-    const fs::path beside = dir.write("app/Contents/MacOS/2026/" + kLib, "beside");
+    const fs::path linux = dir.write("app/lib/wpiemu/2026/" + kLib, "linux");
+    const fs::path windows = dir.write("app/extensions/2026/" + kLib, "windows");
+    const fs::path beside = dir.write("app/bin/2026/" + kLib, "beside");
     const fs::path extDir = dir.write("extdir/2026/" + kLib, "extdir");
     const fs::path explicitFile = dir.write("explicit/custom.dll", "explicit");
 
@@ -71,15 +67,11 @@ TEST_CASE("extension locator: priority order and the fallback") {
     fs::remove(windows);
     CHECK(sameFile(locateHalsimExtension(appDir, envOf({}), 2026, build), linux));
     fs::remove(linux);
-    CHECK(sameFile(locateHalsimExtension(appDir, envOf({}), 2026, build), macBundle));
-    fs::remove(macBundle);
-    CHECK(sameFile(locateHalsimExtension(appDir, envOf({}), 2026, build), macTree));
-    fs::remove(macTree);
     CHECK(sameFile(locateHalsimExtension(appDir, envOf({}), 2026, build), build));
     CHECK(locateHalsimExtension(appDir, envOf({}), 2026).empty());  // no fallback given, nothing left
 
     // environment wins over everything; a missing file is skipped, not an error
-    dir.write("app/Contents/MacOS/2026/" + kLib, "beside");
+    dir.write("app/bin/2026/" + kLib, "beside");
     CHECK(sameFile(locateHalsimExtension(appDir, envOf({{"WPIEMU_EXTENSION_DIR", (dir.path() / "extdir").string()}}), 2026, build), extDir));
     CHECK(sameFile(locateHalsimExtension(appDir, envOf({{"WPIEMU_EXTENSION", explicitFile.string()},
                                                          {"WPIEMU_EXTENSION_DIR", (dir.path() / "extdir").string()}}), 2026, build), explicitFile));

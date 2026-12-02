@@ -21,7 +21,7 @@ import common
 
 RELEASE = re.compile(r"^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z][0-9A-Za-z.-]*))?$")
 PROJECT_VERSION = re.compile(r"(^project\([^)]*?\bVERSION\s+)(\d+(?:\.\d+){0,3})", re.MULTILINE)
-INSTALLER_SUFFIXES = {".exe", ".zip", ".dmg", ".AppImage"}
+INSTALLER_SUFFIXES = {".exe", ".zip", ".AppImage"}
 DEVELOPMENT_VERSION = "0.0.0"
 
 

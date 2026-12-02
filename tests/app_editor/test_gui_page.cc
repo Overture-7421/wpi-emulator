@@ -559,7 +559,7 @@ TEST_CASE("page: backend signals reach the editor (config, catalog, issues, log,
     f.backend.log(sdk::Severity::Error, "gradle failed");
     CHECK(f.page.bottomPanel()->console()->toPlainText().contains("gradle failed"));
 
-    f.backend.pushIssues({{sdk::Severity::Error, "chassis.massKg", "pushed problem", "x"}});
+    f.backend.pushWarnings({{sdk::Severity::Error, sdk::DeviceId{1}, "x", "pushed problem"}});
     pumpEvents(250);
     bool seen = false;
     for (int r = 0; r < f.page.bottomPanel()->issueTable()->model()->rowCount(); ++r)

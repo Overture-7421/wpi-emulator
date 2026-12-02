@@ -107,8 +107,8 @@ class SeasonPackTests(unittest.TestCase):
     def test_workflow_helper_lists_every_extension_in_year_order(self):
         self.assertEqual(SEASON_TOOL.extensions(self.root, "windows"),
                          ["extensions/3001/halsim_wpiemu.dll", "extensions/3002/halsim_wpiemu.dll"])
-        self.assertEqual(SEASON_TOOL.extensions(self.root, "macos-bundle")[0],
-                         "Contents/PlugIns/wpiemu/3001/libhalsim_wpiemu.dylib")
+        self.assertEqual(SEASON_TOOL.extensions(self.root, "linux")[0],
+                         "lib/wpiemu/3001/libhalsim_wpiemu.so")
 
     def test_the_repository_itself_is_consistent(self):
         self.assertEqual(SEASONS.check(REPO), [])

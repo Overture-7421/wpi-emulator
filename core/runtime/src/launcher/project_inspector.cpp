@@ -204,12 +204,15 @@ Result<ProjectReport> ProjectInspector::inspect(const fs::path& dir) const {
 
 std::vector<fs::path> wpilibRootCandidates(config::Platform platform, const fs::path& publicDir, const fs::path& homeDir) {
     std::vector<fs::path> roots;
-    if (platform == config::Platform::Windows) {
-        if (!publicDir.empty()) roots.push_back(publicDir / "wpilib");
-        roots.push_back(fs::path("C:\\Users\\Public") / "wpilib");
-        if (!homeDir.empty()) roots.push_back(homeDir / "wpilib");   // "install for this user only"
-    } else if (!homeDir.empty()) {
-        roots.push_back(homeDir / "wpilib");
+    switch (platform) {
+        case config::Platform::Windows:
+            if (!publicDir.empty()) roots.push_back(publicDir / "wpilib");
+            roots.push_back(fs::path("C:\\Users\\Public") / "wpilib");
+            if (!homeDir.empty()) roots.push_back(homeDir / "wpilib");   // "install for this user only"
+            break;
+        case config::Platform::Linux:
+            if (!homeDir.empty()) roots.push_back(homeDir / "wpilib");
+            break;
     }
     std::vector<fs::path> unique;
     for (const fs::path& p : roots)

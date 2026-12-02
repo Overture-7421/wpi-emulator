@@ -168,6 +168,12 @@ inline HostScene makeHostScene(const HostProject& project) {
 class IRuntimeHost : public QObject {
     Q_OBJECT
 public:
+    static constexpr double kMinTimeScale = 0.05;
+    static constexpr double kMaxTimeScale = 8.0;
+    static constexpr double clampTimeScale(double scale) {
+        return scale < kMinTimeScale ? kMinTimeScale : (scale > kMaxTimeScale ? kMaxTimeScale : scale);
+    }
+
     // Registers the metatypes of the queued signals, so every implementation is covered.
     explicit IRuntimeHost(QObject* parent = nullptr);
 
@@ -195,6 +201,7 @@ public slots:
     virtual void setStartPosition(const QString& id) = 0;
     virtual void setPaused(bool paused) = 0;
     virtual void stepTicks(int ticks) = 0;
+    // Clamped to [kMinTimeScale, kMaxTimeScale] by every host implementation.
     virtual void setTimeScale(double scale) = 0;
     virtual void setDriverStation(const wpiemu::sdk::proto::DsState& state) = 0;
 

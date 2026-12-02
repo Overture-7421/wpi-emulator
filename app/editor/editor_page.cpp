@@ -246,7 +246,7 @@ void EditorPage::connectTree() {
     connect(&c, &EditorController::issuesUpdated, this, [this] { d->treeModel.setIssues(d->controller.issues()); });
     d->treeModel.setIssues(c.issues());
     connect(&c, &EditorController::devicesUpdated, this, refreshTree);
-    connect(&s.backend, &IEditorBackend::deviceDiscovered, this, [this](const sdk::DiscoveredDevice& dev) { d->deviceModel.markRecent(dev); });
+    connect(&c, &EditorController::deviceDiscovered, this, [this](const sdk::DiscoveredDevice& dev) { d->deviceModel.markRecent(dev); });
     connect(&c.selection(), &SelectionState::changed, this, [this](const SelectionRef& ref) {
         d->tree->selectRef(ref.kind == SelKind::Device ? SelectionRef{} : ref);
     });

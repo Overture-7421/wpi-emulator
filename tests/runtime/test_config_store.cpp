@@ -26,8 +26,6 @@ TEST_CASE("app data root per OS") {
           fs::path("C:\\Users\\a\\AppData\\Roaming") / "WpiEmulator");
     CHECK(appDataRoot(Platform::Windows, envOf({{"USERPROFILE", "C:\\Users\\a"}})).value() ==
           fs::path("C:\\Users\\a") / "AppData" / "Roaming" / "WpiEmulator");
-    CHECK(appDataRoot(Platform::MacOS, envOf({{"HOME", "/Users/a"}})).value() ==
-          fs::path("/Users/a") / "Library" / "Application Support" / "WpiEmulator");
     CHECK(appDataRoot(Platform::Linux, envOf({{"XDG_DATA_HOME", "/x/share"}, {"HOME", "/home/a"}})).value() ==
           fs::path("/x/share") / "wpi-emulator");
     CHECK(appDataRoot(Platform::Linux, envOf({{"HOME", "/home/a"}})).value() == fs::path("/home/a") / ".local" / "share" / "wpi-emulator");

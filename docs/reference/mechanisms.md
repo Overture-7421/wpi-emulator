@@ -105,17 +105,22 @@ also warns.
 
 ## Feedback units
 
-For angular output position `q`, `qRot = q / (2*pi)`. For linear travel,
-`qRot = q / (2*pi*drumRadiusM)`. Rotor feedback is `gearRatio * qRot`, before any
-controller-side sensor gearing; the same conversion applies to velocity and
-acceleration.
+Mechanisms and drivetrains publish output-shaft angular state in SI units (`rad`, `rad/s`,
+`rad/s^2`) across `ISensorWriter`; linear stages divide travel by `drumRadiusM` first to
+obtain the drum shaft angle. Static per-slot calibration (`SlotFeedbackSpec`) is declared
+with `SlotSpec` when slots are registered on `DeviceHub`.
+
+`DeviceHub` owns the single conversion to device rotations (`qRot = qRad / (2*pi)`):
+rotor feedback is `(reversed ? -1 : 1) * gearRatio * qRot`, before any controller-side
+sensor gearing; the same conversion applies to velocity and acceleration, and the slot's
+declared `MotorFamily` is forwarded to devices that announce `motorFamily`.
 
 Output-sensor position is
-`sign * sensorRatio * qRot + sensorOffsetRot`, where `sign` is -1 when inverted and
-+1 otherwise. Velocity uses the same sign and ratio but no offset. These sensor
-properties do not change rotor feedback. Firmware calibration belongs to a bridge;
-drivetrain azimuth feedback is documented in
-[Runtime](runtime.md#device-feedback-and-game-fed-sensors).
+`sign * sensorRatio * qRot + sensorOffsetRot`, where `sign` is -1 when `sensorInverted`
+is true and +1 otherwise (`SlotMapping::reversed` does not reverse encoders). Velocity uses
+the same sign and ratio without offset. These sensor properties do not change rotor
+feedback. Firmware calibration belongs to a bridge; drivetrain azimuth feedback is
+documented in [Runtime](runtime.md#device-feedback-and-game-fed-sensors).
 
 ## Geometry attachments
 

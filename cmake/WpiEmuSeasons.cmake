@@ -27,14 +27,14 @@ foreach(_season IN LISTS WPIEMU_SEASONS)
     # Extracted artifacts cannot be shared across seasons. An optional root is specific to the extra season.
     set(WPIEMU_WPILIB_ROOT_${_season} "" CACHE PATH "WPILib artifacts for the ${_season} extension sub-build")
     list(APPEND _args "-DWPIEMU_WPILIB_ROOT:PATH=${WPIEMU_WPILIB_ROOT_${_season}}")
-    foreach(_setting IN ITEMS CMAKE_OSX_ARCHITECTURES CMAKE_OSX_DEPLOYMENT_TARGET CMAKE_TOOLCHAIN_FILE)
+    foreach(_setting IN ITEMS CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER CMAKE_TOOLCHAIN_FILE)
         if(DEFINED ${_setting} AND NOT "${${_setting}}" STREQUAL "")
             string(REPLACE ";" "|" _value "${${_setting}}")
             list(APPEND _args "-D${_setting}:STRING=${_value}")
         endif()
     endforeach()
     if(WPIEMU_BUILD_TESTS)
-        set(_targets wpiemu_halsim_ext_hal_tests)
+        set(_targets halsim_wpiemu wpiemu_halsim_ext_hal_tests)
     else()
         set(_targets halsim_wpiemu)
     endif()
@@ -43,7 +43,7 @@ foreach(_season IN LISTS WPIEMU_SEASONS)
         BINARY_DIR "${_build}"
         LIST_SEPARATOR |
         CMAKE_ARGS ${_args}
-        BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config $<CONFIG> --target ${_targets}
+        BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config $<CONFIG> --parallel --target ${_targets}
         INSTALL_COMMAND "${CMAKE_COMMAND}" --install <BINARY_DIR> --config $<CONFIG> --component Runtime
         BUILD_ALWAYS TRUE)
     if(TARGET wpiemu_season_e2e_tests)
@@ -55,9 +55,7 @@ foreach(_season IN LISTS WPIEMU_SEASONS)
                 -R "^halsim_ext.hal_integration$" --output-on-failure)
         set_tests_properties(halsim_ext.season_${_season} PROPERTIES TIMEOUT 150)
     endif()
-    if(APPLE)
-        set(_layout "wpiemu_app.app/Contents/PlugIns/wpiemu/${_season}")
-    elseif(WIN32)
+    if(WIN32)
         set(_layout "extensions/${_season}")
     else()
         set(_layout "lib/wpiemu/${_season}")

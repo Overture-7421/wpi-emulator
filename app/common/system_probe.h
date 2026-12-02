@@ -12,7 +12,7 @@ struct ProcessResult {
     QString output;   // stdout and stderr merged
 };
 
-enum class HostOs { Windows, MacOs, Linux };
+enum class HostOs { Windows, Linux };
 
 // Everything the toolchain checks need from the machine. Faked in tests so the check logic is
 // exercised on any host.

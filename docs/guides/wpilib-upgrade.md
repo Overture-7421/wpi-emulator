@@ -116,7 +116,7 @@ available, run the opt-in robot-project integration tests from
 [Building](../BUILDING.md#opt-in-robot-project-tests); a skipped test does not validate the robot
 process.
 
-On Linux/macOS use the `Ninja` generator in `check_wpilib_configure.py` and the platform build/test
+On Linux use the `Ninja` generator in `check_wpilib_configure.py` and the `linux` build/test
 presets. A successful configure or fake-based test does not establish vendor firmware behavior or
 native robot loading.
 

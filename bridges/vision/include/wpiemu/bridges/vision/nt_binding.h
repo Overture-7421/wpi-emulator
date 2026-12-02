@@ -16,7 +16,7 @@
 // 2026.2.1), so timestamps ntcore stamps itself and the explicit ones written here share one clock.
 // Without a loaded HAL (unit tests) NT_Now() is used.
 //
-// Verified on Windows (ntcore 2026.2.1). Linux/macOS use dlopen(RTLD_NOLOAD) by soname and are untested.
+// Verified on Windows (ntcore 2026.2.1). Linux uses dlopen(RTLD_NOLOAD) by soname.
 
 #include <memory>
 #include <string>
@@ -30,7 +30,7 @@ struct NtcoreBackendOptions {
     // Load the ntcore module when the process has not loaded it yet. Tools and tests only: the robot process
     // must always be attached to, never loaded into.
     bool loadIfAbsent = false;
-    // Module file names; empty = the platform default (ntcore.dll / libntcore.so / libntcore.dylib).
+    // Module file names; empty = the platform default (ntcore.dll / libntcore.so).
     std::string ntcoreModule;
     std::string halModule;
 };

@@ -13,9 +13,6 @@
 #else
 #include <dlfcn.h>
 #include <unistd.h>
-#if defined(__APPLE__)
-#include <mach-o/dyld.h>
-#endif
 #endif
 
 namespace wpiemu::halsim {
@@ -34,14 +31,12 @@ std::string executableName() {
     char buffer[MAX_PATH * 4] = {};
     const DWORD n = ::GetModuleFileNameA(nullptr, buffer, static_cast<DWORD>(sizeof(buffer)));
     if (n > 0 && n < sizeof(buffer)) path.assign(buffer, n);
-#elif defined(__APPLE__)
-    char buffer[4096] = {};
-    std::uint32_t size = sizeof(buffer);
-    if (_NSGetExecutablePath(buffer, &size) == 0) path = buffer;
-#else
+#elif defined(__linux__)
     char buffer[4096] = {};
     const ssize_t n = ::readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
     if (n > 0) path.assign(buffer, static_cast<std::size_t>(n));
+#else
+#error "Unsupported host platform; only Windows and Linux are supported."
 #endif
     const std::size_t slash = path.find_last_of("/\\");
     return slash == std::string::npos ? path : path.substr(slash + 1);

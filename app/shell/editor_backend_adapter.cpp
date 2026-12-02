@@ -27,12 +27,23 @@ EditorBackendAdapter::EditorBackendAdapter(AppServices& services, QObject* paren
     connect(&services_.runtime(), &IRuntimeHost::statusChanged, this, &EditorBackendAdapter::onStatus);
     connect(&services_.runtime(), &IRuntimeHost::logLine, this, &EditorBackendAdapter::onLog);
     lastProject_ = services_.session().path();
+    lastRunGeneration_ = services_.runtime().status().runGeneration;
 }
 
 sdk::RobotConfig EditorBackendAdapter::config() const {
     if (pending_) return *pending_;
     if (const auto stored = services_.session().config()) return *stored;
     return {};
+}
+
+std::vector<sdk::DiscoveredDevice> EditorBackendAdapter::initialDevices() const {
+    const auto snapshot = services_.runtime().latestSnapshot();
+    if (!snapshot) return {};
+    return std::vector<sdk::DiscoveredDevice>(snapshot->devices().begin(), snapshot->devices().end());
+}
+
+std::uint64_t EditorBackendAdapter::initialRunGeneration() const {
+    return services_.runtime().status().runGeneration;
 }
 
 editor::EditorCatalog EditorBackendAdapter::catalog() const {
@@ -92,63 +103,22 @@ void EditorBackendAdapter::onSessionChanged() {
     const QString project = services_.session().path();
     if (project != lastProject_) {
         lastProject_ = project;
-        devices_.clear();
-        lastIssues_.clear();
-        emit devicesChanged();
-        emit issuesChanged({});
+        lastRunGeneration_ = services_.runtime().status().runGeneration;
+        emit projectSwitched();
     }
     pending_.reset();
     emit catalogChanged();
     emit configReplaced();
 }
 
-bool EditorBackendAdapter::sameDevice(const sdk::DiscoveredDevice& a, const sdk::DiscoveredDevice& b) {
-    return a.id == b.id && a.live == b.live && a.mapped == b.mapped && a.aliasState == b.aliasState && a.observedBus == b.observedBus &&
-           a.aliases == b.aliases && a.descriptor == b.descriptor;
-}
-
 void EditorBackendAdapter::onSnapshot() {
     const auto snapshot = services_.runtime().latestSnapshot();
     if (!snapshot) return;
-
-    auto reconciled = devices_;
-    for (auto& d : reconciled) {
-        d.live = false;
-        d.mapped = false;
-    }
-    std::vector<sdk::DiscoveredDevice> newDevices;
-    for (const sdk::DiscoveredDevice& d : snapshot->devices()) {
-        const auto it = std::find_if(reconciled.begin(), reconciled.end(), [&d](const auto& known) {
-            return known.descriptor.physicalId() == d.descriptor.physicalId();
-        });
-        if (it == reconciled.end()) {
-            reconciled.push_back(d);
-            newDevices.push_back(d);
-        } else {
-            *it = d;
-        }
-    }
-    if (devices_.size() != reconciled.size() ||
-        !std::equal(devices_.begin(), devices_.end(), reconciled.begin(), sameDevice)) {
-        devices_ = std::move(reconciled);
-        for (const auto& d : newDevices) emit deviceDiscovered(d);
-        emit devicesChanged();
-    }
-
-    std::vector<sdk::Issue> issues;
-    for (const sdk::HubWarning& w : snapshot->warnings()) {
-        sdk::Issue issue;
-        issue.severity = w.severity;
-        issue.path = w.device.valid() ? "devices[" + std::to_string(w.device.value) + "]" : std::string();
-        issue.message = w.message;
-        issue.code = w.code;
-        issues.push_back(std::move(issue));
-    }
-    const auto same = [](const sdk::Issue& a, const sdk::Issue& b) { return a.code == b.code && a.path == b.path && a.message == b.message && a.severity == b.severity; };
-    if (issues.size() != lastIssues_.size() || !std::equal(issues.begin(), issues.end(), lastIssues_.begin(), same)) {
-        lastIssues_ = issues;
-        emit issuesChanged(std::move(issues));
-    }
+    const auto generation = services_.runtime().status().runGeneration;
+    lastRunGeneration_ = generation;
+    std::vector<sdk::DiscoveredDevice> devices(snapshot->devices().begin(), snapshot->devices().end());
+    std::vector<sdk::HubWarning> warnings(snapshot->warnings().begin(), snapshot->warnings().end());
+    emit runtimeObserved(generation, std::move(devices), std::move(warnings));
     emit snapshotChanged(snapshot);
 }
 
@@ -156,13 +126,7 @@ void EditorBackendAdapter::onStatus() {
     const auto generation = services_.runtime().status().runGeneration;
     if (generation != lastRunGeneration_) {
         lastRunGeneration_ = generation;
-        for (auto& d : devices_) {
-            d.live = false;
-            d.mapped = false;
-        }
-        lastIssues_.clear();
-        emit devicesChanged();
-        emit issuesChanged({});
+        emit runGenerationChanged(generation);
     }
     const bool now = detecting();
     if (now == lastDetecting_) return;

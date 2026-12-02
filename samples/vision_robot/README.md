@@ -90,7 +90,7 @@ wrapper, extension, or JDK prerequisites can return **Skipped** (77), not a pass
 
 The check demonstrates geometric camera results and robot-code integration for these sample
 projects. It does not use real cameras or images, test image processing, or establish native
-Linux/macOS execution. Windows is the documented execution environment. See
+Linux execution. Windows is the documented execution environment. See
 [bridge limits](../../docs/reference/bridges.md).
 
 Retain FIRST/WPILib notices and helper attributions; see the shared

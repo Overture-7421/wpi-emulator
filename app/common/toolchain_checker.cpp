@@ -27,8 +27,7 @@ constexpr int kFirstSeasonYear = 2024;   // season-literal-ok: oldest WPILib sea
 core::config::Platform platformOf(HostOs os) {
     switch (os) {
         case HostOs::Windows: return core::config::Platform::Windows;
-        case HostOs::MacOs: return core::config::Platform::MacOS;
-        case HostOs::Linux: break;
+        case HostOs::Linux: return core::config::Platform::Linux;
     }
     return core::config::Platform::Linux;
 }
@@ -330,18 +329,6 @@ ToolchainCheck ToolchainChecker::checkCppToolchain(const ToolchainInput& input) 
                 check.fixAction = FixAction::InstallBuildTools;
                 check.fixHint += tr(" WPI Emulator can start that install for you (several GB; Windows asks for administrator permission).");
             }
-            return check;
-        }
-        case HostOs::MacOs: {
-            const QString clang = probe_.findInPath(QStringLiteral("clang++"));
-            if (!clang.isEmpty()) {
-                check.status = CheckStatus::Ok;
-                check.detail = display(clang);
-                return check;
-            }
-            check.status = CheckStatus::Missing;
-            check.detail = tr("No clang++ was found.");
-            check.fixHint = tr("Run \"xcode-select --install\" to install the Xcode command line tools.");
             return check;
         }
         case HostOs::Linux: break;

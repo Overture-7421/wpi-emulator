@@ -95,19 +95,21 @@ override it. The wizard's Java result and the launch must agree; if no candidate
 not start Gradle.
 
 The live GradleRIO version selects the [season pack](seasons.md), and with it the HAL extension, launch
-profile, Java and default game module, rather than the saved setup's year. Extensions are installed in
-year-qualified directories. Known handshake year mismatches are refused; an explicit `WPIEMU_EXTENSION`
-permits them with a warning. A missing matching extension is `no_extension_for_season` in the Toolchain
-report. A project year with no pack warns and tries the default season; an unverified WPILib version of a
-known season warns and continues.
+profile, Java and default game module, rather than the saved setup's year. `RobotSession::start` performs
+the single launch-time project inspection and resolves the season's extension through the locator unless
+an explicit extension path was supplied. Extensions are installed in year-qualified directories. Known
+handshake year mismatches are refused; an explicit `WPIEMU_EXTENSION` permits them with a warning. A
+missing matching extension is `no_extension_for_season` in the Toolchain report. A project year with no
+pack, or an uninspectable project at launch, warns and tries the default season; an unverified WPILib
+version of a known season warns and continues.
 
 Core names Gradle behavior by launch profile (`LaunchProfile`, chosen by the pack's `platform.launch`),
 never by year. `gradlerio-classic` runs `simulateJava` and a fat jar; `gradlerio-modern` runs the project's
 `run` task (JavaExec) and `simulateExternalJava`, launching from a classpath descriptor
 (`{classpath[], mainClassName, jvmArgs[]}`). The generated init script also covers the `org.wpilib`
 native simulation task package. The season pack also supplies the Java major and the WPILib install
-folder, searched under Windows public WPILib, Linux XDG data (`~/.local/share` by default), and macOS
-`~/.wpilib`; a newer `<year>_*` folder is found even when the pack does not name it yet.
+folder, searched under Windows public WPILib and `~/wpilib` on Linux; a newer `<year>_*` folder is found
+even when the pack does not name it yet.
 
 The host requests protocol Stop before cleanup. Cancellation stays active through startup
 and escalates to terminating the process tree after its grace period. Shutdown joins the
@@ -158,10 +160,11 @@ reset does not restart robot code or reset its odometry.
 
 ## Device feedback and game-fed sensors
 
-[`DeviceHub`](../../core/runtime/src/runtime/device_hub.cpp) resolves mappings on the
-simulation thread. Missing or unusable motor outputs are neutral; writes to unresolved slots
-are ignored. Unmapped live devices remain in extension-side loopback and discovery never
-auto-binds them. Fixing a mapping removes warnings derived from the old state.
+[`DeviceHub`](../../core/runtime/src/runtime/device_hub.cpp) resolves mappings and converts
+output-shaft SI feedback into rotor and encoder rotations on the simulation thread using each
+slot's declared `SlotFeedbackSpec`. Missing or unusable motor outputs are neutral; writes to
+unresolved slots are ignored. Unmapped live devices remain in extension-side loopback and
+discovery never auto-binds them. Fixing a mapping removes warnings derived from the old state.
 
 Mechanism and drivetrain feedback units, motor orientation and steering slots belong to
 [Mechanisms](mechanisms.md). Vendor calibration and current normalization belong to

@@ -118,6 +118,7 @@ struct DrivetrainInfo {
 inline std::vector<SlotSpec> tractionSlotSpecs(const DrivetrainSpec& spec, bool steerable) {
     std::vector<SlotSpec> out;
     for (const WheelSpec& w : spec.wheels) {
+        const SlotFeedbackSpec driveFeedback{static_cast<double>(w.driveGearRatio), false, 0.0, motorFamilyOf(w.driveMotor)};
         for (int i = 0; i < std::clamp(w.driveMotorCount, 1, kMaxMotorsPerAxis); ++i) {
             SlotSpec drive;
             drive.name = driveSlotName(w.name, i);
@@ -128,6 +129,7 @@ inline std::vector<SlotSpec> tractionSlotSpecs(const DrivetrainSpec& spec, bool 
                                        : "Additional motor controller on the gearbox of wheel '" + w.name + "'.";
             drive.countKey = w.name + ".driveMotorCount";
             drive.ordinal = i + 1;
+            drive.feedback = driveFeedback;
             out.push_back(std::move(drive));
         }
         if (steerable && isSteered(w)) {
@@ -136,6 +138,7 @@ inline std::vector<SlotSpec> tractionSlotSpecs(const DrivetrainSpec& spec, bool 
             steer.label = w.name + " steer";
             steer.type = SlotType::Motor;
             steer.description = "Motor controller steering module '" + w.name + "'.";
+            steer.feedback = {static_cast<double>(w.steerGearRatio), false, 0.0, motorFamilyOf(w.steerMotor)};
             out.push_back(std::move(steer));
             SlotSpec encoder;
             encoder.name = steerEncoderSlotName(w.name);

@@ -55,7 +55,6 @@ std::optional<QString> installerFileName(const QVersionNumber& version, HostOs o
         case HostOs::Windows:
             if (!isX64(cpuArchitecture)) return std::nullopt;
             return prefix + QStringLiteral("-windows-x64.exe");
-        case HostOs::MacOs: return prefix + QStringLiteral("-macos-arm64-x64.dmg");
         case HostOs::Linux:
             if (!isX64(cpuArchitecture)) return std::nullopt;
             return prefix + QStringLiteral("-linux-x86_64.AppImage");

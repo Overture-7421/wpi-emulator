@@ -2,10 +2,8 @@ cmake_minimum_required(VERSION 3.25)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/WpiEmuVersions.cmake")
 
-# Set before project()/compiler initialization; presets, releases and the bundle share this default.
-if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
-    wpiemu_pinned_version(_wpiemu_macos_deployment macosDeployment)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "${_wpiemu_macos_deployment}" CACHE STRING "Minimum supported macOS version")
+if(CMAKE_HOST_APPLE)
+    message(FATAL_ERROR "macOS is not a supported host platform; WPI Emulator supports Windows and Linux.")
 endif()
 
 # Qt otherwise forces the deprecated OLD behavior of CMP0156 and warns about it.

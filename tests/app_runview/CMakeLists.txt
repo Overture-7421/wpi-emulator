@@ -4,6 +4,7 @@ file(GLOB WPIEMU_RUNVIEW_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_
 find_package(Qt6 REQUIRED COMPONENTS Test)
 add_executable(wpiemu_runview_tests ${WPIEMU_RUNVIEW_TEST_SOURCES})
 target_link_libraries(wpiemu_runview_tests PRIVATE wpiemu_app_runview Qt6::Test)
+target_include_directories(wpiemu_runview_tests PRIVATE "${CMAKE_SOURCE_DIR}/tests/support")
 wpiemu_doctest_target(wpiemu_runview_tests)
 
 add_test(NAME runview.ui_tests COMMAND wpiemu_runview_tests)

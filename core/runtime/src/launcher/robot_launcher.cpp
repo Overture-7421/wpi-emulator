@@ -39,7 +39,7 @@ std::string join(const std::vector<std::string>& parts, char sep) {
     return out;
 }
 
-const char* libraryPathVariable(bool windows, bool macos) { return windows ? "PATH" : macos ? "DYLD_LIBRARY_PATH" : "LD_LIBRARY_PATH"; }
+const char* libraryPathVariable(bool windows) { return windows ? "PATH" : "LD_LIBRARY_PATH"; }
 
 const sdk::EnvLookup& effectiveHostEnv(const LaunchRequest& r) {
     static const sdk::EnvLookup system = &sdk::readEnvironment;
@@ -241,7 +241,7 @@ std::optional<fs::path> pickJar(const fs::path& libsDir) {
 }  // namespace
 
 Result<ProcessSpec> planExternalLaunch(const LaunchRequest& r, std::string_view descriptorJson, const IValueTextCodec& json,
-                                       const sdk::EnvLookup& hostEnv, bool windows, bool macos) {
+                                       const sdk::EnvLookup& hostEnv, bool windows) {
     if (Status s = validateCommon(r); !s) return s.error();
     const Result<Value> parsed = json.parse(descriptorJson);
     if (!parsed) return makeError(ErrorCode::ParseError, "simulateExternal descriptor: " + parsed.error().message);
@@ -286,8 +286,6 @@ Result<ProcessSpec> planExternalLaunch(const LaunchRequest& r, std::string_view 
                 }
             }
         }
-        if (macos && std::find(spec.args.begin(), spec.args.end(), "-XstartOnFirstThread") == spec.args.end())
-            spec.args.emplace_back("-XstartOnFirstThread");
         spec.args.push_back("-Djava.library.path=" + libraryDir);
         if (profileOf(r).javaClasspathLaunch) {
             const std::string mainClass = getString(d, "mainClassName");
@@ -327,7 +325,7 @@ Result<ProcessSpec> planExternalLaunch(const LaunchRequest& r, std::string_view 
     spec.env[env_var::kHalExtensions] = halExtensionsValue(r, windows);
 
     if (!libDirs.empty()) {
-        const char* var = libraryPathVariable(windows, macos);
+        const char* var = libraryPathVariable(windows);
         std::vector<std::string> parts = libDirs;
         std::string existing;
         if (const auto it = spec.env.find(var); it != spec.env.end()) existing = it->second;
@@ -461,13 +459,8 @@ void RobotLauncher::work(LaunchRequest request, ProcessSpec first, ILogSink* out
     const fs::path descriptor = externalDescriptorPath(request);
     const Result<std::string> text = config::readTextFile(descriptor);
     if (!text) return finish(LaunchPhase::Failed, "Gradle did not produce " + descriptor.string(), std::nullopt);
-#if defined(__APPLE__)
-    constexpr bool kMacOs = true;
-#else
-    constexpr bool kMacOs = false;
-#endif
     constexpr bool kWindows = fs::path::preferred_separator == '\\';
-    const Result<ProcessSpec> direct = planExternalLaunch(request, text.value(), json_, &sdk::readEnvironment, kWindows, kMacOs);
+    const Result<ProcessSpec> direct = planExternalLaunch(request, text.value(), json_, &sdk::readEnvironment, kWindows);
     if (!direct) return finish(LaunchPhase::Failed, "cannot plan the direct launch: " + direct.error().message, std::nullopt);
     const Status run = runStep(direct.value(), *output, LaunchPhase::Running, exit);
     outcome(run, exit, direct.value().label);

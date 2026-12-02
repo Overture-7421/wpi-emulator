@@ -21,7 +21,7 @@ def main() -> None:
     parser.add_argument("--verify", action="store_true", help="verify only, without rewriting sidecars")
     args = parser.parse_args()
     artifacts = sorted(path for path in args.directory.iterdir()
-                       if path.is_file() and path.suffix in {".exe", ".zip", ".dmg", ".AppImage"})
+                       if path.is_file() and path.suffix in {".exe", ".zip", ".AppImage"})
     if not artifacts:
         parser.error("no release artifacts found")
     for artifact in artifacts:

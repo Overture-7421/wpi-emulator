@@ -6,6 +6,7 @@
 #include <sstream>
 
 #include "wpiemu/core/config/config_validator.h"
+#include "wpiemu/core/launcher/extension_locator.h"
 #include "wpiemu/core/launcher/launch_diagnosis.h"
 #include "wpiemu/core/launcher/output_level.h"
 #include "wpiemu/core/launcher/project_inspector.h"
@@ -246,9 +247,6 @@ Result<std::unique_ptr<RobotSession>> RobotSession::start(const Registries& reg,
     if (!fs::exists(wrapper, ec))
         return makeError(ErrorCode::NotFound, "This project has no Gradle wrapper (" + wrapper.filename().string() +
                                                  "), so the emulator cannot launch it. Use a standard WPILib project (it contains gradlew and gradlew.bat).");
-    if (options.extensionLibrary.empty() || !fs::exists(options.extensionLibrary, ec))
-        return makeError(ErrorCode::NotFound, "The HALSim extension (" + options.extensionLibrary.string() +
-                                                 ") was not found. Reinstall the emulator, build the halsim_wpiemu target, or set WPIEMU_EXTENSION_PATH.");
     const auto projectReport = launcher::ProjectInspector(*reg.json).inspect(options.projectDir);
     const int expectedWpilibYear = projectReport ? projectReport.value().wpilibYear : 0;
     // The season pack of the project's year; an unknown year launches like the default season (its extension is the one tried).
@@ -258,7 +256,29 @@ Result<std::unique_ptr<RobotSession>> RobotSession::start(const Registries& reg,
         if (expectedWpilibYear > 0 && season != nullptr)
             log.warn("session", "WPILib " + std::to_string(expectedWpilibYear) + " has no season pack; launching like the default season " +
                                     std::to_string(season->year));
+        else if (expectedWpilibYear == 0 && season != nullptr)
+            log.warn("session", "The WPILib year could not be determined from the project; trying the default season " +
+                                    std::to_string(season->year));
     }
+
+    fs::path resolvedExtension = options.extensionLibrary;
+    if (!resolvedExtension.empty()) {
+        if (!fs::exists(resolvedExtension, ec))
+            return makeError(ErrorCode::NotFound, "The HALSim extension (" + resolvedExtension.string() +
+                                                     ") was not found. Reinstall the emulator, build the halsim_wpiemu target, or set WPIEMU_EXTENSION.");
+    } else {
+        const int extensionYear = season != nullptr ? season->year : (expectedWpilibYear > 0 ? expectedWpilibYear : config.project.wpilibYear);
+        const fs::path buildTree = (extensionYear > 0 && extensionYear == options.extensionSearch.buildTreeSeason)
+                                       ? options.extensionSearch.buildTreeLibrary
+                                       : fs::path();
+        resolvedExtension = launcher::locateHalsimExtension(options.extensionSearch.applicationDir, &sdk::readEnvironment,
+                                                            extensionYear, buildTree);
+        if (resolvedExtension.empty())
+            return makeError(ErrorCode::NotFound,
+                             "No HALSim extension for WPILib " + std::to_string(extensionYear) +
+                                 " is installed. Reinstall the emulator or set WPIEMU_EXTENSION.");
+    }
+    self->options_.extensionLibrary = resolvedExtension;
 
     // ---- config: defaults, validation ----
     if (expectedWpilibYear > 0) config.project.wpilibYear = expectedWpilibYear;
@@ -266,6 +286,7 @@ Result<std::unique_ptr<RobotSession>> RobotSession::start(const Registries& reg,
     if (!loaded) return makeError(loaded.error().code, "The robot configuration cannot be used: " + loaded.error().message);
     self->issues_ = loaded.value().issues;
     RobotConfig cfg = std::move(loaded.value().config);
+    self->wpilibYear_ = cfg.project.wpilibYear > 0 ? cfg.project.wpilibYear : (season != nullptr ? season->year : 0);
     cfg.sim.physics.workerCount = std::max(1, options.physicsWorkers);   // the machine's choice, not a model property
     log.info("session", "physics worker threads: " + std::to_string(cfg.sim.physics.workerCount));
     if (!loaded.value().valid()) {
@@ -336,7 +357,7 @@ Result<std::unique_ptr<RobotSession>> RobotSession::start(const Registries& reg,
     if (season != nullptr) req.launchProfile = season->launchProfile;
     req.mode = options.launchMode;
     req.release = options.release;
-    req.extensionLibrary = options.extensionLibrary;
+    req.extensionLibrary = resolvedExtension;
     req.ipcEndpoint = self->endpoint_;
     req.scratchDir = options.scratchDir.empty() ? fs::temp_directory_path() / "wpiemu" : options.scratchDir;
     req.javaHome = pickJdkHome(options, req.wpilibYear, season != nullptr ? std::string_view(season->installFolder) : std::string_view());

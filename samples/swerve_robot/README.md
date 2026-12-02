@@ -58,7 +58,7 @@ that is not a pass.
 
 This check demonstrates one robot project's integration with the emulator's real HALSim
 extension and Phoenix 6 simulation. It does not test physical hardware, every Phoenix device
-or control mode, or native Linux/macOS robot-process loading. Windows is the documented
+or control mode, or native Linux robot-process loading. Windows is the documented
 execution environment.
 
 Retain FIRST/WPILib notices and helper attributions; see the shared

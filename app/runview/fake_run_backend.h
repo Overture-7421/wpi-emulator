@@ -42,6 +42,8 @@ public:
     int startCount() const { return startCount_; }
     int resetCount() const { return resetCount_; }
     void emitLog(sdk::LogLevel level, sdk::LogStream stream, const QString& source, const QString& text);
+    // Requests a game sound cue; delivered once in order when simulating (ignored before startSimulation()).
+    void triggerSoundCue(const QString& cueId);
 
     void simulateCrash(int exitCode = 1, const QString& detail = {});
     void simulateHandshakeTimeout();

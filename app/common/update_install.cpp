@@ -25,10 +25,6 @@ InstallInfo detectInstall(const ISystemProbe& probe, const QString& appDir, cons
                 }
             }
             break;
-        case HostOs::MacOs:
-            // Running from a mounted disk image cannot be updated; an .app elsewhere can.
-            if (dir.endsWith(QLatin1String(".app/Contents/MacOS")) && !dir.startsWith(QLatin1String("/Volumes/"))) info.kind = InstallKind::MacBundle;
-            break;
         case HostOs::Linux: {
             const QString appImage = probe.env(QStringLiteral("APPIMAGE"));
             if (!appImage.isEmpty() && probe.fileExists(appImage)) {

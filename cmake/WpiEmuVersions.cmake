@@ -154,7 +154,7 @@ namespace wpiemu::app::pins {
 
 struct JdkAsset {
     int major;
-    const char* platform;   // \"<windows|macos|linux>-<x64|arm64>\"
+    const char* platform;   // \"<windows|linux>-<x64|arm64>\"
     const char* version;
     const char* url;
     const char* sha256;

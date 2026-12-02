@@ -6,7 +6,7 @@
 // robot with the environment variable WPIEMU_IPC_ENDPOINT=<address>; the HALSim extension (client)
 // reads it with ConnectionEndpoint::fromEnvironment() and connects. Addresses:
 //   named pipe    \\.\pipe\wpiemu-<random>            (Windows)
-//   unix socket   <runtime-dir>/wpiemu-<random>/ipc.sock  (Linux/macOS; the directory is 0700)
+//   unix socket   <runtime-dir>/wpiemu-<random>/ipc.sock  (Linux; the directory is 0700)
 //   in-process    inproc:<name>                       (tests / single-process embedding)
 
 #include <string>

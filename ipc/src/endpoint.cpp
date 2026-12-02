@@ -69,7 +69,7 @@ Result<ConnectionEndpoint> ConnectionEndpoint::parse(std::string address) {
             return makeError(ErrorCode::InvalidArgument, "invalid in-process endpoint: " + address);
         return ConnectionEndpoint(std::move(address), EndpointKind::InProcess);
     }
-    // sockaddr_un::sun_path is 104 bytes on macOS (108 on Linux), NUL included.
+    // Keep sockaddr_un::sun_path bounded well within the portable unix-socket path limit, NUL included.
     if (!address.empty() && address.front() == '/' && address.size() < 104 && address.find('\0') == std::string::npos)
         return ConnectionEndpoint(std::move(address), EndpointKind::UnixSocket);
     return makeError(ErrorCode::InvalidArgument, "unrecognised IPC endpoint: '" + address + "'");

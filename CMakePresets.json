@@ -36,13 +36,6 @@
       "inherits": "base",
       "generator": "Ninja Multi-Config",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
-    },
-    {
-      "name": "macos",
-      "displayName": "macOS (Ninja Multi-Config)",
-      "inherits": "base",
-      "generator": "Ninja Multi-Config",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
     }
   ],
   "buildPresets": [
@@ -51,9 +44,7 @@
     { "name": "windows-ninja-debug", "configurePreset": "windows-ninja", "configuration": "Debug" },
     { "name": "windows-ninja-release", "configurePreset": "windows-ninja", "configuration": "Release" },
     { "name": "linux-debug", "configurePreset": "linux", "configuration": "Debug" },
-    { "name": "linux-release", "configurePreset": "linux", "configuration": "Release" },
-    { "name": "macos-debug", "configurePreset": "macos", "configuration": "Debug" },
-    { "name": "macos-release", "configurePreset": "macos", "configuration": "Release" }
+    { "name": "linux-release", "configurePreset": "linux", "configuration": "Release" }
   ],
   "testPresets": [
     {
@@ -78,14 +69,6 @@
     },
     {
       "name": "linux-release", "configurePreset": "linux", "configuration": "Release",
-      "output": { "outputOnFailure": true }
-    },
-    {
-      "name": "macos-debug", "configurePreset": "macos", "configuration": "Debug",
-      "output": { "outputOnFailure": true }
-    },
-    {
-      "name": "macos-release", "configurePreset": "macos", "configuration": "Release",
       "output": { "outputOnFailure": true }
     }
   ]

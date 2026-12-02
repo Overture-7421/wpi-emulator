@@ -4,7 +4,7 @@
 CI, the release workflow and the packaging scripts call this instead of repeating season years:
   seasons.py years                          the season years, space separated
   seasons.py extensions --layout <layout>   the install-relative path of every season's HALSim extension, one per line
-      layouts: windows | linux | macos (relative to the install prefix) | macos-bundle (relative to wpiemu_app.app)
+      layouts: windows | linux (relative to the install prefix)
 Run:  seasons.py [--root DIR] <command>
 """
 from __future__ import annotations
@@ -17,8 +17,6 @@ import common
 LAYOUTS = {
     "windows": "extensions/{year}/halsim_wpiemu.dll",
     "linux": "lib/wpiemu/{year}/libhalsim_wpiemu.so",
-    "macos": "wpiemu_app.app/Contents/PlugIns/wpiemu/{year}/libhalsim_wpiemu.dylib",
-    "macos-bundle": "Contents/PlugIns/wpiemu/{year}/libhalsim_wpiemu.dylib",
 }
 
 

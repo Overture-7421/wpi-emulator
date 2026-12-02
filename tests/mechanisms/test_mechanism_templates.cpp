@@ -204,19 +204,19 @@ TEST_CASE("rotary spin-up matches the WPILib LinearSystemId solution and drives 
     CHECK(value(s, "voltage") == doctest::Approx(12.0));
     CHECK(s.active);
 
-    // rotor side = after the 3:1 gearbox; encoder on the output (ratio 1)
+    // FakeDeviceHub records output-shaft SI state directly; DeviceHub applies gear/sensor ratios and offsets.
     const auto fb = rig.env.hub.lastMotorFeedback({"r", "motor"});
     REQUIRE(fb.has_value());
-    CHECK(fb->rotorPositionRot == doctest::Approx(3.0 * x / sdk::kTwoPi).epsilon(1e-9));
-    CHECK(fb->rotorVelocityRps == doctest::Approx(3.0 * w / sdk::kTwoPi).epsilon(1e-9));
-    CHECK(fb->rotorAccelerationRps2 > 0.0);   // still accelerating
+    CHECK(fb->shaftPositionRad == doctest::Approx(x).epsilon(1e-9));
+    CHECK(fb->shaftVelocityRadPerS == doctest::Approx(w).epsilon(1e-9));
+    CHECK(fb->shaftAccelerationRadPerS2 > 0.0);   // still accelerating
     const auto enc = rig.env.hub.lastEncoder({"r", "encoder"});
     REQUIRE(enc.has_value());
-    CHECK(enc->positionRot == doctest::Approx(x / sdk::kTwoPi).epsilon(1e-9));
-    CHECK(enc->velocityRps == doctest::Approx(w / sdk::kTwoPi).epsilon(1e-9));
+    CHECK(enc->shaftPositionRad == doctest::Approx(x).epsilon(1e-9));
+    CHECK(enc->shaftVelocityRadPerS == doctest::Approx(w).epsilon(1e-9));
     const auto vel = rig.env.hub.lastEncoder({"r", "velocitySensor"});
     REQUIRE(vel.has_value());
-    CHECK(vel->velocityRps == doctest::Approx(w / sdk::kTwoPi).epsilon(1e-9));
+    CHECK(vel->shaftVelocityRadPerS == doctest::Approx(w).epsilon(1e-9));
 
     // the mover link rotates about the selected axis (+Y) by the wrapped position
     const sdk::LinkPose* l = link(s, "mover");
@@ -226,18 +226,29 @@ TEST_CASE("rotary spin-up matches the WPILib LinearSystemId solution and drives 
     CHECK(std::abs(2.0 * std::atan2(l->pose.rotation.y, l->pose.rotation.w) - std::remainder(x, sdk::kTwoPi)) < 1e-4);
 }
 
-TEST_CASE("sensor ratio, inversion and offset apply to position sensors only") {
+TEST_CASE("per-instance slotSpecsFor carries motor gear ratio, motor family and encoder calibration") {
     Rig rig;
-    rig.bind("r", "motor", sdk::SlotType::Motor);
-    rig.bind("r", "encoder", sdk::SlotType::PositionSensor);
-    auto m = rig.make(kType, "r", props({{"sensorRatio", 2.0}, {"sensorInverted", true}, {"sensorOffsetRot", 0.5}}));
-    rig.drive("r", "motor", 6.0);
-    rig.run(*m, 40);
-    const double pos = value(m->state(), "position");
-    const auto enc = rig.env.hub.lastEncoder({"r", "encoder"});
-    REQUIRE(enc.has_value());
-    CHECK(enc->positionRot == doctest::Approx(-2.0 * pos / sdk::kTwoPi + 0.5).epsilon(1e-9));
-    CHECK(enc->velocityRps < 0.0);
+    const auto specs = rig.factory.slotSpecsFor(
+        kType, props({{"gearRatio", 7.5}, {"motorModel", "falcon_500"}, {"sensorRatio", 2.0}, {"sensorInverted", true}, {"sensorOffsetRot", 0.5}}));
+    REQUIRE_FALSE(specs.empty());
+    auto findSpec = [&](std::string_view name) -> const sdk::SlotSpec* {
+        for (const auto& s : specs)
+            if (s.name == name) return &s;
+        return nullptr;
+    };
+    const auto* motor = findSpec("motor");
+    const auto* encoder = findSpec("encoder");
+    const auto* velocity = findSpec("velocitySensor");
+    REQUIRE(motor != nullptr);
+    REQUIRE(encoder != nullptr);
+    REQUIRE(velocity != nullptr);
+    CHECK(motor->feedback.ratio == doctest::Approx(7.5));
+    CHECK(motor->feedback.family == sdk::MotorFamily::Falcon500);
+    CHECK(encoder->feedback.ratio == doctest::Approx(2.0));
+    CHECK(encoder->feedback.inverted);
+    CHECK(encoder->feedback.offsetRot == doctest::Approx(0.5));
+    CHECK(velocity->feedback.ratio == doctest::Approx(2.0));
+    CHECK(velocity->feedback.inverted);
 }
 
 TEST_CASE("battery sag limits the applied voltage and the stator limit caps the current") {
@@ -408,8 +419,8 @@ TEST_CASE("linear: gravity, hard stops, limit switches and the mover link") {
     REQUIRE(mover != nullptr);
     CHECK(mover->pose.position.z == doctest::Approx(0.8f));
     CHECK(mover->pose.position.x == 0.0f);
-    // encoder on the drum: position / (2 pi r)
-    CHECK(rig.env.hub.lastEncoder({"e", "encoder"})->positionRot == doctest::Approx(0.8 / (sdk::kTwoPi * 0.0225)));
+    // drum shaft angle in radians: position / r
+    CHECK(rig.env.hub.lastEncoder({"e", "encoder"})->shaftPositionRad == doctest::Approx(0.8 / 0.0225));
 
     // stall current at the top
     CHECK(value(s, "current") == doctest::Approx(2.0 * 12.0 / MotorCatalog::builtin().spec("kraken_x60")->resistanceOhm()));

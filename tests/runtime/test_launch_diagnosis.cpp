@@ -41,8 +41,7 @@ TEST_CASE("launch diagnosis: network failures and unknown output") {
 
 TEST_CASE("launch diagnosis: emulator extension native loader failures, not other extensions or retry noise") {
     const std::string attempt = "HAL Extensions: Attempting to load: halsim_wpiemu\n";
-    for (const char* error : {"error #127", "libhalsim_wpiemu.so: undefined symbol: HAL_GetPort",
-                              "dlopen(libhalsim_wpiemu.dylib): Symbol not found: _HAL_GetPort"}) {
+    for (const char* error : {"error #127", "libhalsim_wpiemu.so: undefined symbol: HAL_GetPort"}) {
         const auto problem = diagnoseLaunchOutput(attempt + "HAL Extensions: Failed to load library: " + error + "\n");
         CHECK(problem.code == LaunchProblemCode::ExtensionLoadFailed);
         CHECK(problem.detail.find(error) != std::string::npos);

@@ -35,7 +35,7 @@ public:
     BuildToolsInstaller(const ISystemProbe& probe, std::unique_ptr<IBuildToolsEffects> effects, QObject* parent = nullptr);
     ~BuildToolsInstaller() override;
 
-    // Only Windows has a Visual Studio to install; macOS and Linux keep their one-line hints.
+    // Only Windows has a Visual Studio to install; Linux keeps its one-line hint.
     bool available() const { return probe_.hostOs() == HostOs::Windows; }
     BuildToolsState state() const { return state_; }
     bool busy() const { return state_ == BuildToolsState::Installing; }

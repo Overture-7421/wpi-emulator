@@ -21,7 +21,6 @@
 #include "wpiemu/core/config/config_validator.h"
 #include "wpiemu/core/config/json_codec.h"
 #include "wpiemu/core/config/robot_config_codec.h"
-#include "wpiemu/core/launcher/extension_locator.h"
 #include "wpiemu/core/mechanisms/mechanism_templates.h"
 #include "wpiemu/core/physics/chassis_simulator.h"
 #include "wpiemu/sdk/core/environment.h"
@@ -546,24 +545,15 @@ int main(int argc, char** argv) {
     }
     sdk::RobotConfig config = std::move(loaded.value());
     applyWorldOverrides(config, sc);
-    const int year = config.project.wpilibYear > 0 ? config.project.wpilibYear : WPIEMU_RUNNER_BUILD_EXTENSION_YEAR;
 
     const fs::path exeDir = resolveExecutableDir(argc > 0 ? argv[0] : nullptr);
-    const fs::path buildTreeFallback = (year == WPIEMU_RUNNER_BUILD_EXTENSION_YEAR)
-                                           ? fs::path(WPIEMU_RUNNER_BUILD_EXTENSION_PATH)
-                                           : fs::path();
-    std::vector<fs::path> searched;
-    const fs::path ext = core::launcher::locateHalsimExtension(
-        exeDir, &sdk::readEnvironment, year, buildTreeFallback, &searched);
-    if (ext.empty()) {
-        std::fprintf(stderr, "HALSim extension not found for WPILib %d (searched %zu paths)\n", year, searched.size());
-        return 4;
-    }
-
     const bool isRed = (sc.alliance == "red");
     app::host::Options opts;
     opts.projectDir = sc.projectDir;
-    opts.extensionLibrary = ext;
+    opts.extensionSearch.applicationDir = exeDir;
+    opts.extensionSearch.buildTreeLibrary = fs::path(WPIEMU_RUNNER_BUILD_EXTENSION_PATH);
+    opts.extensionSearch.buildTreeSeason = WPIEMU_RUNNER_BUILD_EXTENSION_YEAR;
+    opts.allowWpilibYearMismatch = !sdk::readEnvironment("WPIEMU_EXTENSION").value_or(std::string()).empty();
     opts.launchMode = (sc.launchMode == "gradle")
                           ? core::launcher::LaunchMode::GradleInitScript
                           : core::launcher::LaunchMode::ExternalDirect;
@@ -828,7 +818,7 @@ int main(int argc, char** argv) {
     m["mode"] = sdk::Value(sc.mode);
     m["alliance"] = sdk::Value(sc.alliance);
     m["seed"] = sdk::Value(static_cast<std::int64_t>(sc.seed));
-    m["year"] = sdk::Value(static_cast<std::int64_t>(year));
+    m["year"] = sdk::Value(static_cast<std::int64_t>(session.wpilibYear()));
     m["simDurationS"] = sdk::Value(totalDurationS);
     m["startupWallS"] = sdk::Value(startupWallS);
     m["runWallS"] = sdk::Value(runWallS);

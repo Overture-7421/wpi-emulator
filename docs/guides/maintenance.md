@@ -77,7 +77,7 @@ The [extension/IPC reference](../reference/extension-ipc.md) owns the lifecycle 
   owns prerequisites and commands.
 - Offscreen Qt tests do not prove Quick 3D rendering. Run a visual demo interactively for placement,
   lighting, picking or scene-conversion changes.
-- Windows results do not establish Linux/macOS behavior.
+- Windows results do not establish Linux behavior.
 
 Use shared [SDK fakes](../../sdk/include/wpiemu/sdk/testing), [runtime fixtures](../../tests/runtime),
 [vendor fixtures](../../tests/bridges_vendor/fakes.h) and

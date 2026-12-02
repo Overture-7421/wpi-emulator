@@ -10,6 +10,7 @@ add_executable(wpiemu_app_tests
     test_gui_wizard.cpp
     test_project_inspector.cpp
     test_real_host.cpp
+    test_runtime_host_contract.cpp
     test_robot_basics.cpp
     test_settings_models.cpp
     test_shell_controller.cpp

@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "wpiemu/core/runtime/device_hub.h"
+#include "wpiemu/sdk/core/units.h"
 #include "wpiemu/sdk/devices/signals.h"
 #include "wpiemu/sdk/testing/device_fixtures.h"
 
@@ -191,8 +192,8 @@ TEST_CASE("hub: sensor writes are delta-compressed, full frames resend everythin
     CHECK(out.batteryVoltageV == 11.5);
 
     MotorFeedback fb;
-    fb.rotorPositionRot = 1.5;
-    fb.rotorVelocityRps = 2.0;
+    fb.shaftPositionRad = 1.5 * kTwoPi;
+    fb.shaftVelocityRadPerS = 2.0 * kTwoPi;
     fb.forwardLimit = true;
     hub.writeMotorFeedback(kSlotA, fb);
     hub.buildSensorFrame(out, false);
@@ -202,15 +203,15 @@ TEST_CASE("hub: sensor writes are delta-compressed, full frames resend everythin
             if (s.signal == index) return s.value;
         return -999.0;
     };
-    CHECK(valueOf(3) == 1.5);
-    CHECK(valueOf(4) == 2.0);
+    CHECK(valueOf(3) == doctest::Approx(1.5));
+    CHECK(valueOf(4) == doctest::Approx(2.0));
     CHECK(valueOf(6) == 1.0);
     for (const auto& s : out.samples) CHECK(s.device == DeviceId{1});
 
     hub.buildSensorFrame(out, false);
     CHECK(out.samples.empty());  // nothing changed
 
-    fb.rotorPositionRot = 1.75;
+    fb.shaftPositionRad = 1.75 * kTwoPi;
     hub.writeMotorFeedback(kSlotA, fb);
     hub.buildSensorFrame(out, false);
     REQUIRE(out.samples.size() == 1);
@@ -219,7 +220,7 @@ TEST_CASE("hub: sensor writes are delta-compressed, full frames resend everythin
     hub.buildSensorFrame(out, true);
     CHECK(out.full);
     CHECK(out.samples.size() == 4);  // every signal ever written
-    CHECK(valueOf(3) == 1.75);
+    CHECK(valueOf(3) == doctest::Approx(1.75));
 }
 
 TEST_CASE("hub: writes to an unbound or undiscovered slot are ignored") {
@@ -244,8 +245,8 @@ TEST_CASE("hub: epoch reset invalidates outputs and sends neutral feedback in a 
     const auto mappings = hub.exportMappings();
     const auto revision = hub.mappingRevision();
     MotorFeedback feedback;
-    feedback.rotorPositionRot = 7.0;
-    feedback.rotorVelocityRps = 9.0;
+    feedback.shaftPositionRad = 7.0 * kTwoPi;
+    feedback.shaftVelocityRadPerS = 9.0 * kTwoPi;
     feedback.forwardLimit = true;
     hub.writeMotorFeedback(kSlotA, feedback);
     hub.writeDigital(digital, true);
@@ -357,14 +358,14 @@ TEST_CASE("hub: distance slots accept CANrange and deliver metres rather than vo
     range.descriptor = {"phoenix6", "canrange", "ctre", 33, kBusUnknown, -1, {}, "", ""};
     range.descriptor.capabilities = Capability::Distance;
     range.signalSpecs = {doubleSignal(signal::kDistance, SignalDirection::Input)};
-    const SlotSpec sensor{"sensor", "Distance", SlotType::DistanceSensor, false, "", "", 0};
+    const SlotSpec sensor{"sensor", "Distance", SlotType::DistanceSensor, false, "", "", 0, {}};
     hub.declareSlots("hopper", {sensor});
     hub.onAnnounce(range);
     CHECK(hasWarning(hub, "unmapped_loopback"));
     REQUIRE(hub.bind({"hopper", "sensor"}, range.descriptor.key()).ok());
     CHECK_FALSE(hasWarning(hub, "unmapped_loopback"));
     CHECK(isCompatible(sensor, range.descriptor));
-    CHECK_FALSE(isCompatible({"voltage", "", SlotType::AnalogSensor, true, "", "", 0}, range.descriptor));
+    CHECK_FALSE(isCompatible({"voltage", "", SlotType::AnalogSensor, true, "", "", 0, {}}, range.descriptor));
     hub.writeDistance({"hopper", "sensor"}, 0.12);
     proto::SensorFrame out;
     hub.buildSensorFrame(out, true);
@@ -551,9 +552,9 @@ TEST_CASE("hub: a reversed motor slot flips its command and its rotor feedback")
     CHECK(b.torqueCurrentA == -20.0);
 
     MotorFeedback fb;
-    fb.rotorPositionRot = 2.0;
-    fb.rotorVelocityRps = 3.0;
-    fb.rotorAccelerationRps2 = 4.0;
+    fb.shaftPositionRad = 2.0 * kTwoPi;
+    fb.shaftVelocityRadPerS = 3.0 * kTwoPi;
+    fb.shaftAccelerationRadPerS2 = 4.0 * kTwoPi;
     hub.writeMotorFeedback(kSlotA, fb);
     hub.writeMotorFeedback(second, fb);
     proto::SensorFrame out;
@@ -563,13 +564,74 @@ TEST_CASE("hub: a reversed motor slot flips its command and its rotor feedback")
             if (s.device == DeviceId{device} && s.signal == index) return s.value;
         return -999.0;
     };
-    CHECK(valueOf(1, 3) == 2.0);
-    CHECK(valueOf(2, 3) == -2.0);
-    CHECK(valueOf(2, 4) == -3.0);
-    CHECK(valueOf(2, 5) == -4.0);
+    CHECK(valueOf(1, 3) == doctest::Approx(2.0));
+    CHECK(valueOf(2, 3) == doctest::Approx(-2.0));
+    CHECK(valueOf(2, 4) == doctest::Approx(-3.0));
+    CHECK(valueOf(2, 5) == doctest::Approx(-4.0));
 
     const auto exported = hub.exportMappings();
     CHECK(std::find(exported.begin(), exported.end(), SlotMapping{second, talon2, true}) != exported.end());
     hub.unbind(second);
     CHECK_FALSE(hub.isReversed(second));
+}
+
+TEST_CASE("hub: declared slot feedback specs convert SI output-shaft state into rotor and encoder rotations") {
+    DeviceHub hub;
+    proto::DeviceAnnounce talon = talonFxAnnounce(1, 1);
+    talon.signalSpecs.push_back(doubleSignal(signal::kMotorFamily, SignalDirection::Input));  // index 7
+    proto::DeviceAnnounce cancoder;
+    cancoder.id = DeviceId{2};
+    cancoder.descriptor = {"phoenix6", "cancoder", "ctre", 21, kBusUnknown, -1, {}, "", ""};
+    cancoder.descriptor.capabilities = Capability::PositionSensor | Capability::VelocitySensor;
+    cancoder.signalSpecs = {
+        doubleSignal(signal::kPosition, SignalDirection::Input),
+        doubleSignal(signal::kVelocity, SignalDirection::Input),
+    };
+    hub.onAnnounce(talon);
+    hub.onAnnounce(cancoder);
+
+    SlotSpec motor{"motor", "Motor", SlotType::Motor, true, "", "", 0,
+                   SlotFeedbackSpec{12.0, false, 0.0, MotorFamily::KrakenX60}};
+    SlotSpec encoder{"encoder", "Encoder", SlotType::PositionSensor, false, "", "", 0,
+                     SlotFeedbackSpec{4.0, true, 0.25, MotorFamily::Unknown}};
+    hub.declareSlots("arm", {motor, encoder});
+    REQUIRE(hub.loadMappings(std::vector<SlotMapping>{
+                                 {kSlotA, kTalon1, true},  // reversed motor, encoder mapping is NOT reversed by flag
+                                 {kSlotB, cancoder.descriptor.key(), true}})
+                .ok());
+
+    MotorFeedback mfb;
+    mfb.shaftPositionRad = 0.1 * kTwoPi;
+    mfb.shaftVelocityRadPerS = 0.5 * kTwoPi;
+    mfb.shaftAccelerationRadPerS2 = 2.0 * kTwoPi;
+    hub.writeMotorFeedback(kSlotA, mfb);
+
+    EncoderFeedback efb;
+    efb.shaftPositionRad = 0.5 * kTwoPi;
+    efb.shaftVelocityRadPerS = 2.0 * kTwoPi;
+    hub.writeEncoder(kSlotB, efb);
+
+    proto::SensorFrame out;
+    hub.buildSensorFrame(out, false);
+    auto sample = [&](std::uint32_t dev, std::uint16_t sig) {
+        for (const auto& s : out.samples)
+            if (s.device == DeviceId{dev} && s.signal == sig) return s.value;
+        return -999.0;
+    };
+    // Motor: 0.1 rot * 12.0 ratio * (-1 reversed) = -1.2 rot; motorFamily forwarded once.
+    CHECK(sample(1, 3) == doctest::Approx(-1.2));
+    CHECK(sample(1, 4) == doctest::Approx(-6.0));
+    CHECK(sample(1, 5) == doctest::Approx(-24.0));
+    CHECK(sample(1, 7) == static_cast<double>(static_cast<int>(MotorFamily::KrakenX60)));
+
+    // Encoder: 0.5 rot * (-4.0 inverted sensorRatio) + 0.25 offset = -1.75 rot; mapping.reversed ignored on encoders.
+    CHECK(sample(2, 0) == doctest::Approx(-1.75));
+    CHECK(sample(2, 1) == doctest::Approx(-8.0));
+
+    // Unchanged motorFamily is not resent in subsequent delta frames.
+    mfb.shaftPositionRad = 0.2 * kTwoPi;
+    hub.writeMotorFeedback(kSlotA, mfb);
+    hub.buildSensorFrame(out, false);
+    CHECK(sample(1, 3) == doctest::Approx(-2.4));
+    CHECK(sample(1, 7) == -999.0);
 }

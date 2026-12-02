@@ -315,15 +315,8 @@ TEST_CASE("pinned Java downloads exist for the supported computers and only come
         return std::any_of(assets.begin(), assets.end(), [](const JavaAsset& asset) { return asset.major == 25; });
     };
     const auto linux = ToolchainProvisioner::pinnedAssetsFor(HostOs::Linux, QStringLiteral("x86_64"));
-    const auto macX64 = ToolchainProvisioner::pinnedAssetsFor(HostOs::MacOs, QStringLiteral("x86_64"));
-    const auto macArm64 = ToolchainProvisioner::pinnedAssetsFor(HostOs::MacOs, QStringLiteral("arm64"));
     REQUIRE(!linux.empty());
-    REQUIRE(!macX64.empty());
-    REQUIRE(!macArm64.empty());
     CHECK(hasJava25(linux));
-    CHECK(hasJava25(macX64));
-    CHECK(hasJava25(macArm64));
-    CHECK(macArm64[0].platform == QStringLiteral("macos-arm64"));
     CHECK(linux[0].platform == QStringLiteral("linux-x64"));
     CHECK(ToolchainProvisioner::pinnedAssetsFor(HostOs::Linux, QStringLiteral("arm64")).empty());
 }

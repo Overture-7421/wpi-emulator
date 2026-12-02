@@ -75,14 +75,48 @@ std::vector<sdk::SlotSpec> axisSlots() {
         out.push_back(std::move(s));
     }
     out.push_back({names.encoder, "Position sensor", sdk::SlotType::PositionSensor, false,
-                   "Encoder / CANcoder on the mechanism output (see the sensor ratio property).", {}, 0});
+                   "Encoder / CANcoder on the mechanism output (see the sensor ratio property).", {}, 0, {}});
     out.push_back({names.velocity, "Velocity sensor", sdk::SlotType::VelocitySensor, false,
-                   "Velocity-only sensor on the mechanism output.", {}, 0});
+                   "Velocity-only sensor on the mechanism output.", {}, 0, {}});
     out.push_back({names.reverseLimit, "Reverse limit switch", sdk::SlotType::LimitSwitch, false,
-                   "Closes at the lower (minimum position) stop.", {}, 0});
+                   "Closes at the lower (minimum position) stop.", {}, 0, {}});
     out.push_back({names.forwardLimit, "Forward limit switch", sdk::SlotType::LimitSwitch, false,
-                   "Closes at the upper (maximum position) stop.", {}, 0});
+                   "Closes at the upper (maximum position) stop.", {}, 0, {}});
     return out;
+}
+
+namespace {
+
+struct RawAxisFeedback {
+    double gearRatio = 1.0;
+    sdk::MotorFamily motorFamily = sdk::MotorFamily::Unknown;
+    sdk::SlotFeedbackSpec encoder;
+};
+
+RawAxisFeedback readAxisFeedbackProps(const AxisOptions& o, const sdk::Value& props, const MotorCatalog& motors) {
+    RawAxisFeedback f;
+    f.gearRatio = getDouble(props, "gearRatio", o.gearRatio);
+    if (const sdk::MotorSpec* motor = motors.spec(getString(props, "motorModel", o.motorModel)); motor != nullptr)
+        f.motorFamily = sdk::motorFamilyOf(*motor);
+    f.encoder.ratio = getDouble(props, "sensorRatio", 1.0);
+    f.encoder.inverted = getBool(props, "sensorInverted", false);
+    f.encoder.offsetRot = getDouble(props, "sensorOffsetRot", 0.0);
+    return f;
+}
+
+}  // namespace
+
+std::vector<sdk::SlotSpec> axisSlotsFor(const AxisOptions& o, const sdk::Value& props, const MotorCatalog& motors) {
+    std::vector<sdk::SlotSpec> specs = axisSlots();
+    const RawAxisFeedback fb = readAxisFeedbackProps(o, props, motors);
+    for (sdk::SlotSpec& s : specs) {
+        if (s.type == sdk::SlotType::Motor) {
+            s.feedback = {fb.gearRatio, false, 0.0, fb.motorFamily};
+        } else if (s.type == sdk::SlotType::PositionSensor || s.type == sdk::SlotType::VelocitySensor) {
+            s.feedback = fb.encoder;
+        }
+    }
+    return specs;
 }
 
 sdk::MotionAxisSpec axisMotionSpec() {
@@ -231,10 +265,9 @@ sdk::Result<AxisSettings> readAxisSettings(const AxisOptions& o, const sdk::Valu
     s.neutral = getString(props, "neutralMode", o.brake ? "brake" : "coast") == "brake" ? NeutralMode::Brake
                                                                                            : NeutralMode::Coast;
     s.reportMotorLimits = getBool(props, "reportMotorLimits", false);
-    s.encoder.sensorRatio = getDouble(props, "sensorRatio", 1.0);
-    s.encoder.inverted = getBool(props, "sensorInverted", false);
-    s.encoder.offsetRot = getDouble(props, "sensorOffsetRot", 0.0);
-    if (!(s.encoder.sensorRatio > 0.0)) return invalidProp("sensorRatio", "must be > 0");
+    const RawAxisFeedback fb = readAxisFeedbackProps(o, props, motors);
+    s.encoderFeedback = fb.encoder;
+    if (!(s.encoderFeedback.ratio > 0.0)) return invalidProp("sensorRatio", "must be > 0");
     return s;
 }
 
@@ -242,7 +275,6 @@ MechanismAxis::MechanismAxis(std::string owner, AxisSettings settings, std::uniq
     : owner_(std::move(owner)), settings_(std::move(settings)),
       slots_(axisSlotNames()), plant_(std::move(plant)), drive_(std::move(drive)) {
     if (!plant_) sdk::contractViolation("MechanismAxis: null plant");
-    rotor_ = {settings_.plant.gearRatio, false};  // per-motor reversal happens in the device hub
     reverseSwitch_ = {settings_.plant.minPosition, LimitSwitchModel::Side::AtOrBelow, settings_.limitMargin,
                       settings_.limitPressedValue};
     forwardSwitch_ = {settings_.plant.maxPosition, LimitSwitchModel::Side::AtOrAbove, settings_.limitMargin,
@@ -273,9 +305,8 @@ sdk::MotionAxisBinding MechanismAxis::motionBinding() {
             }};
 }
 
-double MechanismAxis::outputRotations(double position) const {
-    const double rad = position * (plant_->kind() == sdk::PlantKind::Linear ? 1.0 / settings_.plant.drumRadiusM : 1.0);
-    return rad / sdk::kTwoPi;
+double MechanismAxis::outputShaftRad(double position) const {
+    return position * (plant_->kind() == sdk::PlantKind::Linear ? 1.0 / settings_.plant.drumRadiusM : 1.0);
 }
 
 void MechanismAxis::tick(sdk::SimContext& ctx, double dt) {
@@ -315,12 +346,11 @@ void MechanismAxis::tick(sdk::SimContext& ctx, double dt) {
 
 void MechanismAxis::writeFeedback(sdk::ISensorWriter& hub, double previousVelocity, double dt) {
     const sdk::PlantState x = plant_->state();
-    const double rot = outputRotations(x.position);
-    const double rps = outputRotations(x.velocity);
-    const double rps2 = dt > 0.0 ? outputRotations(x.velocity - previousVelocity) / dt : 0.0;
+    const double shaftRad = outputShaftRad(x.position);
+    const double shaftRadPerS = outputShaftRad(x.velocity);
+    const double shaftRadPerS2 = dt > 0.0 ? outputShaftRad(x.velocity - previousVelocity) / dt : 0.0;
 
-    sdk::MotorFeedback feedback = rotor_.sample(rot, rps, rps2);
-    feedback.motorFamily = sdk::motorFamilyOf(drive_.spec());
+    sdk::MotorFeedback feedback{shaftRad, shaftRadPerS, shaftRadPerS2, std::nullopt, std::nullopt};
     if (settings_.reportMotorLimits && settings_.limited) {
         feedback.forwardLimit = forwardSwitch_.pressed(x.position);
         feedback.reverseLimit = reverseSwitch_.pressed(x.position);
@@ -328,7 +358,7 @@ void MechanismAxis::writeFeedback(sdk::ISensorWriter& hub, double previousVeloci
     const std::size_t activeMotors = std::min(slots_.motors.size(), static_cast<std::size_t>(settings_.plant.motorCount));
     for (std::size_t i = 0; i < activeMotors; ++i) hub.writeMotorFeedback(address(slots_.motors[i]), feedback);
 
-    const sdk::EncoderFeedback e = settings_.encoder.sample(rot, rps);
+    const sdk::EncoderFeedback e{shaftRad, shaftRadPerS};
     hub.writeEncoder(address(slots_.encoder), e);
     hub.writeEncoder(address(slots_.velocity), e);
     const bool idle = !settings_.limitPressedValue;

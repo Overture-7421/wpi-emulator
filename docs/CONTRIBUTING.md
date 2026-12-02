@@ -70,8 +70,9 @@ change and its test.
 
 Similar code may differ in precision, threading, lifetime, or dependency direction.
 For example, IPC and Photon codecs share scalar byte helpers, not packet layouts.
-Demo and real hosts share an interface, not process behavior. Merge implementations
-only when evidence shows behavior stays the same and no forbidden dependency is added.
+Demo and real hosts share `IRuntimeHost` invariants (verified by the shared host contract
+suite), not process behavior. Merge implementations only when evidence shows behavior stays
+the same and no forbidden dependency is added.
 Keep watchdog recovery and queue-overflow policies with their owning subsystem.
 
 ## Tests

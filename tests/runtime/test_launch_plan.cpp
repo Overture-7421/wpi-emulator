@@ -225,7 +225,7 @@ TEST_CASE("external launch plan: Java descriptor -> JVM command line") {
     const auto envNone = envOf({});
 
     {
-        const auto plan = planExternalLaunch(r, json, codec, envNone, true, false);
+        const auto plan = planExternalLaunch(r, json, codec, envNone, true);
         REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? "" : plan.error().message));
         const ProcessSpec& s = plan.value();
         CHECK(s.program == "java");  // no JAVA_HOME anywhere: rely on PATH
@@ -241,40 +241,39 @@ TEST_CASE("external launch plan: Java descriptor -> JVM command line") {
         CHECK(s.env.at(env_names::kIpcEndpoint) == r.ipcEndpoint);
         CHECK(s.env.at("PATH").rfind("C:\\jni\\release", 0) == 0);  // library dir first
     }
-    {  // JAVA_HOME from the host, macOS flag, DYLD path, host value appended
-        const auto host = envOf({{"JAVA_HOME", "/jdk17"}, {"DYLD_LIBRARY_PATH", "/existing"}});
-        const auto plan = planExternalLaunch(r, R"json({"libraryDir": "/jni"})json", codec, host, false, true);
+    {  // JAVA_HOME from the host, LD_LIBRARY_PATH, host value appended
+        const auto host = envOf({{"JAVA_HOME", "/jdk17"}, {"LD_LIBRARY_PATH", "/existing"}});
+        const auto plan = planExternalLaunch(r, R"json({"libraryDir": "/jni"})json", codec, host, false);
         REQUIRE(plan.ok());
         const ProcessSpec& s = plan.value();
         CHECK(s.program == (fs::path("/jdk17") / "bin" / "java").string());
-        CHECK(s.args.front() == "-XstartOnFirstThread");
-        CHECK(s.env.at("DYLD_LIBRARY_PATH") == "/jni:/existing");
+        CHECK(s.env.at("LD_LIBRARY_PATH") == "/jni:/existing");
     }
     {  // the request's JDK beats the environment; Linux uses LD_LIBRARY_PATH
         r.javaHome = "/wpilib/jdk";
-        const auto plan = planExternalLaunch(r, R"json({"libraryDir": "/jni"})json", codec, envNone, false, false);
+        const auto plan = planExternalLaunch(r, R"json({"libraryDir": "/jni"})json", codec, envNone, false);
         REQUIRE(plan.ok());
         CHECK(plan.value().program == (fs::path("/wpilib/jdk") / "bin" / "java").string());
         CHECK(plan.value().env.at("LD_LIBRARY_PATH") == "/jni");
         CHECK(plan.value().env.at("JAVA_HOME") == "/wpilib/jdk");
-        CHECK(planExternalLaunch(r, R"json({"libraryDir": "C:\\x"})json", codec, envNone, true, false).value().program.find("java.exe") != std::string::npos);
+        CHECK(planExternalLaunch(r, R"json({"libraryDir": "C:\\x"})json", codec, envNone, true).value().program.find("java.exe") != std::string::npos);
     }
     {  // GradleRIO writes a LIST with one entry per simulation target (real FRC project); the matching entry is used
         const std::string list = R"json([{"type": "native", "launchfile": "x.exe"},
             {"type": "java", "name": "jar (in project p)", "libraryDir": "/jni", "mainClassName": "frc.robot.Main", "extensions": []}])json";
-        const auto plan = planExternalLaunch(r, list, codec, envNone, false, false);
+        const auto plan = planExternalLaunch(r, list, codec, envNone, false);
         REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? "" : plan.error().message));
         CHECK(plan.value().args.front() == "-Djava.library.path=/jni");
-        CHECK(planExternalLaunch(r, "[]", codec, envNone, false, false).error().code == ErrorCode::ParseError);
+        CHECK(planExternalLaunch(r, "[]", codec, envNone, false).error().code == ErrorCode::ParseError);
     }
     {  // failure modes
-        CHECK(planExternalLaunch(r, "{not json", codec, envNone, true, false).error().code == ErrorCode::ParseError);
-        CHECK(planExternalLaunch(r, "[1]", codec, envNone, true, false).error().code == ErrorCode::ParseError);
-        CHECK(planExternalLaunch(r, "{}", codec, envNone, true, false).error().code == ErrorCode::InvalidArgument);  // no libraryDir
+        CHECK(planExternalLaunch(r, "{not json", codec, envNone, true).error().code == ErrorCode::ParseError);
+        CHECK(planExternalLaunch(r, "[1]", codec, envNone, true).error().code == ErrorCode::ParseError);
+        CHECK(planExternalLaunch(r, "{}", codec, envNone, true).error().code == ErrorCode::InvalidArgument);  // no libraryDir
         LaunchRequest noJar = r;
         noJar.projectDir = dir.path() / "empty";
         fs::create_directories(noJar.projectDir / "build" / "libs");
-        CHECK(planExternalLaunch(noJar, json, codec, envNone, true, false).error().code == ErrorCode::NotFound);
+        CHECK(planExternalLaunch(noJar, json, codec, envNone, true).error().code == ErrorCode::NotFound);
     }
 }
 
@@ -291,7 +290,7 @@ TEST_CASE("external launch plan: a classpath-launch profile uses the descriptor 
         "environment": {"HALSIM_EXTENSIONS": "stock-gui", "KEEP": "1"}
     }])json";
     for (const bool windows : {false, true}) {
-        const auto plan = planExternalLaunch(r, descriptor, codec, host, windows, false);
+        const auto plan = planExternalLaunch(r, descriptor, codec, host, windows);
         REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? "" : plan.error().message));
         const auto& spec = plan.value();
         const std::string classpath = windows
@@ -305,11 +304,6 @@ TEST_CASE("external launch plan: a classpath-launch profile uses the descriptor 
         CHECK(spec.env.at(env_var::kHalExtensions) == r.extensionLibrary.string());
         CHECK(spec.env.at("KEEP") == "1");
     }
-    const std::string macDescriptor = R"json({"libraryDir":"/jni", "mainClassName":"Main",
-        "classpath":["robot.jar"], "jvmArgs":["-XstartOnFirstThread"]})json";
-    const auto macPlan = planExternalLaunch(r, macDescriptor, codec, host, false, true);
-    REQUIRE(macPlan.ok());
-    CHECK(std::count(macPlan.value().args.begin(), macPlan.value().args.end(), "-XstartOnFirstThread") == 1);
 
     for (const char* malformed : {
              R"json({"libraryDir":"/jni", "mainClassName":"Main"})json",
@@ -318,7 +312,7 @@ TEST_CASE("external launch plan: a classpath-launch profile uses the descriptor 
              R"json({"libraryDir":"/jni", "mainClassName":"Main", "classpath":[5]})json",
              R"json({"libraryDir":"/jni", "classpath":["robot.jar"]})json",
              R"json({"libraryDir":"/jni", "mainClassName":"Main", "classpath":["robot.jar"], "jvmArgs":[5]})json"}) {
-        const auto plan = planExternalLaunch(r, malformed, codec, host, false, false);
+        const auto plan = planExternalLaunch(r, malformed, codec, host, false);
         REQUIRE_FALSE(plan.ok());
         CHECK(plan.error().code == ErrorCode::InvalidArgument);
     }
@@ -331,7 +325,7 @@ TEST_CASE("external launch plan: native descriptor -> the exe") {
     const auto host = envOf({{"PATH", "C:\\Windows"}});
     const std::string json = R"json({"launchfile": "build/install/frcUserProgram/windowsx86-64/release/lib/frcUserProgram.exe",
         "libpaths": ["C:\\libs\\a", "C:\\libs\\b"], "environment": {"X": "1"}})json";
-    const auto plan = planExternalLaunch(r, json, codec, host, true, false);
+    const auto plan = planExternalLaunch(r, json, codec, host, true);
     REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? "" : plan.error().message));
     const ProcessSpec& s = plan.value();
     CHECK(s.program == (r.projectDir / "build/install/frcUserProgram/windowsx86-64/release/lib/frcUserProgram.exe").string());  // relative to the project
@@ -344,10 +338,10 @@ TEST_CASE("external launch plan: native descriptor -> the exe") {
     const fs::path elsewhere = dir.path() / "elsewhere" / "robot";
     std::string escaped;
     for (const char c : elsewhere.string()) escaped += c == '\\' ? std::string("\\\\") : std::string(1, c);
-    const auto absolute = planExternalLaunch(r, "{\"launchfile\": \"" + escaped + "\"}", codec, host, false, false);
+    const auto absolute = planExternalLaunch(r, "{\"launchfile\": \"" + escaped + "\"}", codec, host, false);
     REQUIRE(absolute.ok());
     CHECK(absolute.value().program == elsewhere.string());  // already absolute: not re-based on the project
-    CHECK(planExternalLaunch(r, "{}", codec, host, true, false).error().code == ErrorCode::InvalidArgument);
+    CHECK(planExternalLaunch(r, "{}", codec, host, true).error().code == ErrorCode::InvalidArgument);
 }
 
 TEST_CASE("launch profiles: classic is the default, modern runs the project's run task, unknown ids are refused") {

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "wpiemu/sdk/core/units.h"
 #include "wpiemu/sdk/devices/signals.h"
 
 namespace wpiemu::core::runtime {
@@ -194,22 +195,32 @@ bool DeviceHub::digitalOutput(const SlotAddress& slot) const {
 void DeviceHub::writeMotorFeedback(const SlotAddress& slot, const MotorFeedback& f) {
     const auto i = usable(slot);
     if (!i) return;
-    const double s = isReversed(slot) ? -1.0 : 1.0;
-    if (!setFirstInput(*i, {signal::kRotorPosition, signal::kPosition}, s * f.rotorPositionRot)) return;
-    setFirstInput(*i, {signal::kRotorVelocity, signal::kVelocity}, s * f.rotorVelocityRps);
-    setInput(*i, signal::kRotorAcceleration, s * f.rotorAccelerationRps2);
+    const auto specIt = slotSpecs_.find(slot);
+    const SlotFeedbackSpec cal = specIt != slotSpecs_.end() ? specIt->second.feedback : SlotFeedbackSpec{};
+    const double s = (isReversed(slot) ? -1.0 : 1.0) * cal.ratio;
+    const double posRot = s * radToRot(f.shaftPositionRad);
+    const double velRps = s * radToRot(f.shaftVelocityRadPerS);
+    const double accRps2 = s * radToRot(f.shaftAccelerationRadPerS2);
+    if (!setFirstInput(*i, {signal::kRotorPosition, signal::kPosition}, posRot)) return;
+    setFirstInput(*i, {signal::kRotorVelocity, signal::kVelocity}, velRps);
+    setInput(*i, signal::kRotorAcceleration, accRps2);
     if (f.forwardLimit) setInput(*i, signal::kForwardLimit, *f.forwardLimit ? 1.0 : 0.0);
     if (f.reverseLimit) setInput(*i, signal::kReverseLimit, *f.reverseLimit ? 1.0 : 0.0);
     // Only devices that announce the input receive it; a value that did not change is not resent.
-    if (f.motorFamily != MotorFamily::Unknown)
-        setInput(*i, signal::kMotorFamily, static_cast<double>(static_cast<int>(f.motorFamily)));
+    if (cal.family != MotorFamily::Unknown)
+        setInput(*i, signal::kMotorFamily, static_cast<double>(static_cast<int>(cal.family)));
 }
 
 void DeviceHub::writeEncoder(const SlotAddress& slot, const EncoderFeedback& f) {
     const auto i = usable(slot);
     if (!i) return;
-    setFirstInput(*i, {signal::kPosition, signal::kRotorPosition}, f.positionRot);
-    setFirstInput(*i, {signal::kVelocity, signal::kRotorVelocity}, f.velocityRps);
+    const auto specIt = slotSpecs_.find(slot);
+    const SlotFeedbackSpec cal = specIt != slotSpecs_.end() ? specIt->second.feedback : SlotFeedbackSpec{};
+    const double s = cal.inverted ? -cal.ratio : cal.ratio;
+    const double posRot = s * radToRot(f.shaftPositionRad) + cal.offsetRot;
+    const double velRps = s * radToRot(f.shaftVelocityRadPerS);
+    setFirstInput(*i, {signal::kPosition, signal::kRotorPosition}, posRot);
+    setFirstInput(*i, {signal::kVelocity, signal::kRotorVelocity}, velRps);
 }
 
 void DeviceHub::writeDigital(const SlotAddress& slot, bool value) {

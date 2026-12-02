@@ -345,7 +345,7 @@ TEST_CASE("launcher: ExternalDirect builds first, then runs the JVM from the des
     CHECK(phases.seen() == std::vector<LaunchPhase>{LaunchPhase::Building, LaunchPhase::Running, LaunchPhase::Exited});
     REQUIRE(world.started.size() == 2);
     CHECK(world.started[0].args.back() == "simulateExternalJavaRelease");
-    const auto& jvmArgs = world.started[1].args;   // macOS adds -XstartOnFirstThread before -jar
+    const auto& jvmArgs = world.started[1].args;
     CHECK(std::find(jvmArgs.begin(), jvmArgs.end(), "-jar") != jvmArgs.end());
     CHECK(world.started[1].env.at(env_var::kHalExtensions) == request.extensionLibrary.string());
 }

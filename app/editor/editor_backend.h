@@ -8,8 +8,9 @@
 // demo use FakeEditorBackend. All members are called on the UI thread.
 //
 // Data flow
-//   backend -> editor : catalog() (what can be built), config() (what exists), devices() and the
-//                       discovery signals (what the robot code declared), issues (runtime warnings)
+//   backend -> editor : catalog() (what can be built), config() (what exists), and raw runtime
+//                       observations (run generation, discovered devices, hub warnings) reconciled
+//                       by EditorRuntimeReconciler inside the editor
 //   editor  -> backend: submitConfig() on every edit (live), saveConfig() for autosave / Ctrl+S,
 //                       startDetection() / stopDetection() for the "Detect devices" button
 
@@ -87,9 +88,11 @@ public:
     // ---- queries -------------------------------------------------------------------------------
     virtual sdk::RobotConfig config() const = 0;                       // the persisted model to edit
     virtual EditorCatalog catalog() const = 0;
-    virtual std::vector<sdk::DiscoveredDevice> devices() const = 0;    // everything announced so far
-    // Whole-model validation (IConfigValidator). Cheap; called after edits. Runtime warnings that
-    // need the hub arrive through issuesChanged() instead.
+    // Optional baseline devices already known when the editor attaches (empty in a fresh session).
+    virtual std::vector<sdk::DiscoveredDevice> initialDevices() const { return {}; }
+    virtual std::uint64_t initialRunGeneration() const { return 0; }
+    // Whole-model validation (IConfigValidator). Cheap; called after edits. Runtime hub warnings
+    // arrive through runtimeObserved() and are reconciled inside the editor.
     virtual std::vector<sdk::Issue> validate(const sdk::RobotConfig& config) const = 0;
     virtual bool detecting() const = 0;
 
@@ -107,16 +110,16 @@ Q_SIGNALS:
     // The backend replaced the model (project switched, file reloaded): the editor reloads
     // config() and clears its undo history.
     void configReplaced();
+    // Active project identity changed: clear reconciled device and runtime-issue state.
+    void projectSwitched();
     // Plugin selection / registries changed: the editor re-reads catalog().
     void catalogChanged();
-    // Bulk refresh of devices() (e.g. a new run started).
-    void devicesChanged();
-    // Live discovery: first announce of a device, and later changes (alias state, liveness...).
-    void deviceDiscovered(wpiemu::sdk::DiscoveredDevice device);
-    void deviceUpdated(wpiemu::sdk::DiscoveredDevice device);
-    // Asynchronous / runtime issues (hub warnings, validator results computed off-thread). They
-    // are merged with validate() results and the editor's own slot checks. Replace-all semantics.
-    void issuesChanged(std::vector<wpiemu::sdk::Issue> issues);
+    // Raw runtime observation: complete discovered-device inventory and hub warnings for `runGeneration`.
+    void runtimeObserved(std::uint64_t runGeneration,
+                         std::vector<wpiemu::sdk::DiscoveredDevice> devices,
+                         std::vector<wpiemu::sdk::HubWarning> warnings);
+    // Run generation advanced before a snapshot arrived (e.g. a new run started).
+    void runGenerationChanged(std::uint64_t runGeneration);
     void detectionStateChanged(bool running);
     // Console line for the bottom panel (robot stdout, gradle output, discovery progress).
     void logMessage(wpiemu::sdk::Severity severity, QString text);
@@ -127,6 +130,8 @@ Q_SIGNALS:
 }  // namespace wpiemu::app::editor
 
 Q_DECLARE_METATYPE(wpiemu::sdk::DiscoveredDevice)
+Q_DECLARE_METATYPE(std::vector<wpiemu::sdk::DiscoveredDevice>)
+Q_DECLARE_METATYPE(std::vector<wpiemu::sdk::HubWarning>)
 Q_DECLARE_METATYPE(std::vector<wpiemu::sdk::Issue>)
 Q_DECLARE_METATYPE(wpiemu::sdk::Severity)
 Q_DECLARE_METATYPE(std::shared_ptr<const wpiemu::sdk::ISimSnapshot>)

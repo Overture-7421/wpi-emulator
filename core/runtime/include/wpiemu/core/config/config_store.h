@@ -14,12 +14,11 @@ namespace wpiemu::core::config {
 
 // ---- platform locations (no Qt) --------------------------------------------------------------------
 
-enum class Platform { Windows, MacOS, Linux };
+enum class Platform { Windows, Linux };
 Platform currentPlatform();
 
 // Per-user application data root of the emulator:
 //   Windows  %APPDATA%\WpiEmulator            (fallback %USERPROFILE%\AppData\Roaming)
-//   macOS    $HOME/Library/Application Support/WpiEmulator
 //   Linux    $XDG_DATA_HOME/wpi-emulator      (fallback $HOME/.local/share)
 // `env` and `platform` are parameters so every branch is testable on one machine. NotFound when the
 // environment offers no home directory.
@@ -27,7 +26,7 @@ sdk::Result<std::filesystem::path> appDataRoot(Platform platform, const sdk::Env
 
 // Per-machine data that can be re-created and is too big to roam (downloaded toolchains):
 //   Windows  %LOCALAPPDATA%\WpiEmulator       (fallback %USERPROFILE%\AppData\Local)
-//   macOS, Linux  the same folder as appDataRoot
+//   Linux    the same folder as appDataRoot
 sdk::Result<std::filesystem::path> localDataRoot(Platform platform, const sdk::EnvLookup& env);
 
 // Key of a project directory: "<sanitised folder name>-<16 hex>", the FNV-1a 64 hash of its canonical path

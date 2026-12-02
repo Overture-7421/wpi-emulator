@@ -6,8 +6,6 @@
   "python": "3.12",
   "cmake": "3.25",
   "ubuntu": "24.04",
-  "macosRunner": "14",
-  "macosDeployment": "13.0",
   "msvcRuntimeMin": "14.40",
   "jdk": {
     "vendor": "temurin",
@@ -24,18 +22,6 @@
         "sha256": "8b9b611d917e3dfd8419d3566b5949226f69b052fed7e109c1368add1dfe8711",
         "size": 193594705
       },
-      "17-macos-x64": {
-        "version": "17.0.20.1",
-        "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.20.1%2B1/OpenJDK17U-jdk_x64_mac_hotspot_17.0.20.1_1.tar.gz",
-        "sha256": "c01975da12ed4235250ff891fe8bba73a9e73037d444b269c9d0922b5dbc8e0a",
-        "size": 180578248
-      },
-      "17-macos-arm64": {
-        "version": "17.0.21",
-        "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/OpenJDK17U-jdk_aarch64_mac_hotspot_17.0.21_9.tar.gz",
-        "sha256": "78b08c7f5a0598242d5719c022e19479cb4a3aa45c37c19726a757a469ed1c15",
-        "size": 186192554
-      },
       "25-windows-x64": {
         "version": "25.0.2",
         "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.2%2B10/OpenJDK25U-jdk_x64_windows_hotspot_25.0.2_10.zip",
@@ -47,18 +33,6 @@
         "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.2%2B10/OpenJDK25U-jdk_x64_linux_hotspot_25.0.2_10.tar.gz",
         "sha256": "987387933b64b9833846dee373b640440d3e1fd48a04804ec01a6dbf718e8ab8",
         "size": 140949044
-      },
-      "25-macos-x64": {
-        "version": "25.0.2",
-        "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.2%2B10/OpenJDK25U-jdk_x64_mac_hotspot_25.0.2_10.tar.gz",
-        "sha256": "7caddeb2d1d06a21487fdf55198349f122ba7b24bfc613b8923a42a133a92dc5",
-        "size": 120443487
-      },
-      "25-macos-arm64": {
-        "version": "25.0.2",
-        "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.2%2B10/OpenJDK25U-jdk_aarch64_mac_hotspot_25.0.2_10.tar.gz",
-        "sha256": "74ff6e892924a49767c35eb61251b1969c03213819d51065d9b8f9e0238c4f97",
-        "size": 136512710
       }
     }
   }

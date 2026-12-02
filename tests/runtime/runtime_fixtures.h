@@ -41,7 +41,7 @@ public:
         omega_ = out.valid ? out.voltageV * 10.0 : 0.0;
         current_ = std::abs(out.voltageV) * 2.0;
         position_ += omega_ * dt;
-        ctx.devices().writeEncoder({id_, "encoder"}, EncoderFeedback{position_ / kTwoPi, omega_ / kTwoPi});
+        ctx.devices().writeEncoder({id_, "encoder"}, EncoderFeedback{position_, omega_});
         ++ticks;
     }
     void reset() override {
@@ -71,9 +71,9 @@ inline MechanismTemplateInfo rollerInfo() {
     MechanismTemplateInfo info;
     info.type = "roller";
     info.displayName = "Roller";
-    info.slotSpecs = {{"motor", "Motor", SlotType::Motor, true, "", "motorCount", 1},
-                      {"motor2", "Motor 2", SlotType::Motor, false, "", "motorCount", 2},
-                      {"encoder", "Encoder", SlotType::PositionSensor, false, "", "", 0}};
+    info.slotSpecs = {{"motor", "Motor", SlotType::Motor, true, "", "motorCount", 1, {}},
+                      {"motor2", "Motor 2", SlotType::Motor, false, "", "motorCount", 2, {}},
+                      {"encoder", "Encoder", SlotType::PositionSensor, false, "", "", 0, {}}};
     PropertySpec motors;
     motors.key = "motorCount";
     motors.type = PropertyType::Int;
