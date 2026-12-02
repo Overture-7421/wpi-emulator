@@ -121,6 +121,56 @@ private:
     std::vector<Group> groups_;
 };
 
+// Other robots in a multi-robot match (or all robots in spectator mode), each with its own RobotRig
+// and PartListModel so pose updates emit incremental dataChanged without resetting the 3D scene.
+class RemoteRobotModel : public QAbstractListModel {
+    Q_OBJECT
+public:
+    enum Role {
+        RobotIdRole = Qt::UserRole + 1,
+        DisplayNameRole,
+        StationLabelRole,
+        AllianceColorRole,
+        PositionRole,
+        RotationRole,
+        ConnectedRole,
+        EnabledRole,
+        PartsModelRole,
+    };
+
+    explicit RemoteRobotModel(QObject* parent = nullptr);
+    ~RemoteRobotModel() override;
+
+    int rowCount(const QModelIndex& parent = {}) const override;
+    QVariant data(const QModelIndex& index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    // Updates the list from a snapshot's robots span. When `skipLocal` is true, omits the robot
+    // flagged `isLocal` (rendered by the main SceneModel robot node).
+    void update(std::span<const sdk::RobotSnapshot> robots, bool skipLocal);
+    void clear();
+
+private:
+    struct Entry {
+        std::uint32_t id = 0;
+        QString displayName;
+        QString stationLabel;
+        QColor allianceColor;
+        QVector3D position;
+        QQuaternion rotation;
+        bool connected = true;
+        bool enabled = false;
+        std::shared_ptr<const sdk::RobotConfig> config;
+        RobotRig rig;
+        PartListModel* parts = nullptr;
+    };
+    static QString formatStation(sdk::proto::AllianceStation station);
+    static QColor colorForStation(sdk::proto::AllianceStation station);
+    static std::shared_ptr<const sdk::RobotConfig> fallbackConfig();
+
+    std::vector<Entry> entries_;
+};
+
 // Colours and fonts the QML layer needs, derived from the widget palette (light / dark aware).
 class ViewportTheme : public QObject {
     Q_OBJECT
@@ -188,6 +238,8 @@ class SceneModel : public QObject {
     Q_PROPERTY(QObject* tags READ tags CONSTANT)
     Q_PROPERTY(QObject* tagMarkers READ tagMarkers CONSTANT)
     Q_PROPERTY(QObject* entityGroups READ entityGroups CONSTANT)
+    Q_PROPERTY(QObject* remoteRobots READ remoteRobots CONSTANT)
+    Q_PROPERTY(bool hasRemoteRobots READ hasRemoteRobots NOTIFY remoteRobotsChanged)
     Q_PROPERTY(QVector3D chassisPosition READ chassisPosition NOTIFY poseChanged)
     Q_PROPERTY(QQuaternion chassisRotation READ chassisRotation NOTIFY poseChanged)
     Q_PROPERTY(bool robotVisible READ robotVisible NOTIFY poseChanged)
@@ -212,6 +264,9 @@ public:
     QObject* tags() { return &tags_; }
     QObject* tagMarkers() { return &tagMarkers_; }
     QObject* entityGroups() { return &entities_; }
+    QObject* remoteRobots() { return &remoteRobots_; }
+    RemoteRobotModel& remoteRobotModel() { return remoteRobots_; }
+    bool hasRemoteRobots() const { return remoteRobots_.rowCount() > 0; }
     PartListModel& robotModel() { return robot_; }
     EntityGroupModel& entityModel() { return entities_; }
     RobotRig& rig() { return rig_; }
@@ -262,6 +317,7 @@ signals:
     void zonesVisibleChanged();
     void tagsVisibleChanged();
     void zoneLabelsChanged();
+    void remoteRobotsChanged();
 
 private:
     void refreshCamera();
@@ -275,6 +331,7 @@ private:
     PartListModel tags_;
     TagMarkerModel tagMarkers_;
     EntityGroupModel entities_;
+    RemoteRobotModel remoteRobots_;
     RobotRig rig_;
     CameraRig cameraRig_;
     float viewHeightPx_ = 720.f;

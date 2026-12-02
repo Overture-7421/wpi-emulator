@@ -13,22 +13,30 @@
 namespace wpiemu::app::runview {
 namespace {
 
-const sdk::MechanismState* findState(const sdk::ISimSnapshot* snapshot, std::string_view id) {
-    if (snapshot == nullptr) return nullptr;
-    for (const auto& m : snapshot->mechanisms())
+const sdk::MechanismState* findState(std::span<const sdk::MechanismState> mechanisms, std::string_view id) {
+    for (const auto& m : mechanisms)
         if (m.id == id) return &m;
     return nullptr;
 }
 
-sdk::LinkPoseSource linkSource(const sdk::RobotConfig& config, const sdk::ISimSnapshot* snapshot) {
-    return [&config, snapshot](std::string_view mechanism, std::string_view link) -> std::optional<sdk::Pose3> {
+const sdk::MechanismState* findState(const sdk::ISimSnapshot* snapshot, std::string_view id) {
+    if (snapshot == nullptr) return nullptr;
+    return findState(snapshot->mechanisms(), id);
+}
+
+sdk::LinkPoseSource linkSource(const sdk::RobotConfig& config, std::span<const sdk::MechanismState> mechanisms) {
+    return [&config, mechanisms](std::string_view mechanism, std::string_view link) -> std::optional<sdk::Pose3> {
         if (config.findMechanism(mechanism) == nullptr) return std::nullopt;
         if (link == sdk::kRootLink) return sdk::Pose3{};
-        if (const sdk::MechanismState* st = findState(snapshot, mechanism))
+        if (const sdk::MechanismState* st = findState(mechanisms, mechanism))
             for (const auto& l : st->links)
                 if (l.name == link) return l.pose;
         return sdk::Pose3{};  // unknown / not yet published: rest pose
     };
+}
+
+sdk::LinkPoseSource linkSource(const sdk::RobotConfig& config, const sdk::ISimSnapshot* snapshot) {
+    return linkSource(config, snapshot != nullptr ? snapshot->mechanisms() : std::span<const sdk::MechanismState>{});
 }
 
 ScenePart partFromPrimitive(const sdk::PrimitiveSpec& p) {
@@ -44,7 +52,7 @@ ScenePart partFromPrimitive(const sdk::PrimitiveSpec& p) {
 
 }  // namespace
 
-void RobotRig::setConfig(std::shared_ptr<const sdk::RobotConfig> config) {
+void RobotRig::setConfig(std::shared_ptr<const sdk::RobotConfig> config, std::string allianceColor) {
     config_ = std::move(config);
     parts_.clear();
     bindings_.clear();
@@ -64,10 +72,21 @@ void RobotRig::setConfig(std::shared_ptr<const sdk::RobotConfig> config) {
         frame.name = "chassis";
         frame.size = ch.sizeM;
         frame.pose = ui::chassisHullLocalPose(ch);
-        frame.color = "#5d6b86";
+        frame.color = allianceColor.empty() ? "#5d6b86" : allianceColor;
         addStatic(std::move(frame));
     } else {
         for (const auto& p : ch.primitives) addStatic(partFromPrimitive(p));
+        if (!allianceColor.empty()) {
+            // Subtle alliance bumper collar around custom chassis geometry.
+            ScenePart collar;
+            collar.name = "alliance.bumper";
+            collar.size = {ch.sizeM.x + 0.06f, ch.sizeM.y + 0.06f, std::min(0.11f, ch.sizeM.z)};
+            collar.pose = ui::chassisHullLocalPose(ch);
+            collar.color = allianceColor;
+            collar.translucent = true;
+            collar.opacity = 0.45f;
+            addStatic(std::move(collar));
+        }
     }
     {
         const ui::SceneBoxOrCylinder frontDesc =
@@ -120,10 +139,16 @@ void RobotRig::setConfig(std::shared_ptr<const sdk::RobotConfig> config) {
 }
 
 bool RobotRig::update(const sdk::ISimSnapshot* snapshot) {
+    if (snapshot == nullptr) return updateState(sdk::Pose3{}, {}, {}, false);
+    return updateState(snapshot->chassis().pose, snapshot->wheels(), snapshot->mechanisms(), true);
+}
+
+bool RobotRig::updateState(const sdk::Pose3& chassisPose, std::span<const sdk::WheelSample> wheels,
+                           std::span<const sdk::MechanismState> mechanisms, bool hasState) {
     changed_.assign(parts_.size(), 0);
     if (!config_) return false;
-    const sdk::LinkPoseSource source = linkSource(*config_, snapshot);
-    const sdk::Pose3 chassisInv = snapshot != nullptr ? snapshot->chassis().pose.inverse() : sdk::Pose3{};
+    const sdk::LinkPoseSource source = linkSource(*config_, mechanisms);
+    const sdk::Pose3 chassisInv = hasState ? chassisPose.inverse() : sdk::Pose3{};
     bool any = false;
 
     for (std::size_t i = staticCount_; i < parts_.size(); ++i) {
@@ -135,8 +160,8 @@ bool RobotRig::update(const sdk::ISimSnapshot* snapshot) {
             case Binding::Kind::WheelMarker: {
                 sdk::Vec3 hub = b.local.position;
                 float steer = 0.f, spin = 0.f;
-                if (snapshot != nullptr) {
-                    for (const auto& w : snapshot->wheels()) {
+                if (hasState) {
+                    for (const auto& w : wheels) {
                         if (w.name != b.owner) continue;
                         if (!w.airborne) hub = chassisInv.transformPoint(w.contactPoint + sdk::Vec3{0.f, 0.f, b.wheelRadius});
                         steer = static_cast<float>(w.steerAngleRad);
@@ -152,7 +177,7 @@ bool RobotRig::update(const sdk::ISimSnapshot* snapshot) {
             }
             case Binding::Kind::Mechanism: {
                 // All of a mechanism's shapes move together with its first (moving) link; without one they stay on the root.
-                if (const sdk::MechanismState* st = findState(snapshot, b.owner); st != nullptr && !st->links.empty())
+                if (const sdk::MechanismState* st = findState(mechanisms, b.owner); st != nullptr && !st->links.empty())
                     b.link = st->links.front().name;
                 const auto linkInChassis = sdk::resolveLinkPoseInChassis(*config_, b.owner, b.link, source);
                 next = (linkInChassis ? *linkInChassis : sdk::Pose3{}) * b.local;

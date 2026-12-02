@@ -359,3 +359,61 @@ TEST_CASE("MatchWorld multi-robot physics is deterministic across Box3D worker c
     CHECK(h1 == h2);
     CHECK(h1 == h4);
 }
+
+TEST_CASE("M1 offline verification: uneven 2v3 full Practice timeline on 2026 REBUILT completes cleanly") {
+    TestRegistries reg;
+    RecordingSoundSink sounds;
+    core::match::MatchWorldParts parts;
+    parts.world = core::physics::createBox3dWorld();
+    parts.mechanisms = &reg.mechanisms;
+    parts.drivetrains = &reg.drivetrains;
+    parts.tireModels = &reg.tireModels;
+    parts.plugins = &reg.plugins;
+    parts.gamePluginId = "game_2026";
+    parts.sounds = &sounds;
+    auto mw = core::match::MatchWorld::build(std::move(parts)).value();
+
+    const sdk::proto::AllianceStation stations[5] = {
+        sdk::proto::AllianceStation::Blue1, sdk::proto::AllianceStation::Blue2,
+        sdk::proto::AllianceStation::Red1,  sdk::proto::AllianceStation::Red2,
+        sdk::proto::AllianceStation::Red3,
+    };
+    std::vector<sdk::RobotId> ids;
+    for (int i = 0; i < 5; ++i) {
+        core::match::RobotSpawnSpec spec;
+        spec.displayName = "Team" + std::to_string(i + 1);
+        spec.station = stations[i];
+        spec.config = makeSwerveRobot(true);
+        spec.isLocal = (i == 0);
+        auto brain = std::make_unique<core::match::ManualBrain>(core::match::ManualInputMap::defaultFor(spec.config));
+        brain->setExternalJoysticks(makeStick(-0.5f, i == 0 ? (1u << 1) : 0u));
+        spec.actuatorSource = std::move(brain);
+        ids.push_back(mw->addRobot(std::move(spec)).value());
+    }
+
+    core::match::MatchTimelineConfig tl;
+    tl.countdownSeconds = 0.2;
+    tl.autoSeconds = 0.5;
+    tl.gapSeconds = 0.2;
+    tl.teleopSeconds = 0.5;
+    core::match::MatchController ctrl(tl, &sounds);
+    ctrl.startMatch(mw->clock().simTimeUs());
+
+    // Disconnect Red3 mid-match and verify match still completes
+    for (int tick = 0; tick < 320; ++tick) {
+        if (tick == 120) mw->setRobotConnected(ids[4], false);
+        const std::string gmsg = mw->gameSpecificMessage().value_or(std::string{});
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            const bool conn = (i != 4) || (tick < 120);
+            mw->setRobotDriverStation(ids[i], ctrl.dsForRobot(stations[i], conn, gmsg));
+        }
+        mw->tick();
+        ctrl.step(mw->clock().fixedStepUs(), mw->clock().simTimeUs());
+    }
+    CHECK(ctrl.phase() == core::match::MatchPhase::Ended);
+    auto snap = mw->buildSnapshot(false, ctrl.snapshotInfo());
+    CHECK(snap->robots().size() == 5);
+    CHECK_FALSE(snap->robots()[4].connected);
+    CHECK(snap->entityGroups().size() == 1);
+    CHECK(snap->entityGroups()[0].entityIds.size() == snap->entityGroups()[0].positions.size());
+}

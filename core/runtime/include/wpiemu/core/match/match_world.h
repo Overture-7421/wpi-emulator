@@ -1,6 +1,6 @@
 #pragma once
 
-// Shared multi-robot match world (ADR 0020 / core-match-world):
+// Shared multi-robot match world (core-match-world):
 // Owns ONE IPhysicsWorld, ONE static field (game plugin or plain default field), ONE optional
 // IGameState, and N RobotInstances (1..6, supporting uneven alliances 1v0 through 3v3).
 //

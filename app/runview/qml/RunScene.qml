@@ -70,6 +70,37 @@ Item {
                 }
             }
 
+            Repeater3D {
+                model: scene.remoteRobots
+                delegate: Node {
+                    required property vector3d robotPosition
+                    required property quaternion robotRotation
+                    required property color allianceColor
+                    required property bool robotConnected
+                    required property var robotParts
+
+                    position: robotPosition
+                    rotation: robotRotation
+
+                    Repeater3D {
+                        model: robotParts
+                        delegate: PartModel {}
+                    }
+
+                    // Alliance status beacon above each remote robot (dimmed when disconnected).
+                    Model {
+                        source: "#Sphere"
+                        position: Qt.vector3d(0, 0, 0.95)
+                        scale: Qt.vector3d(0.0014, 0.0014, 0.0014)
+                        materials: PrincipledMaterial {
+                            baseColor: robotConnected ? allianceColor : "#707885"
+                            roughness: 0.35
+                            metalness: 0.0
+                        }
+                    }
+                }
+            }
+
             Node {
                 visible: scene.tagsVisible
                 Repeater3D {
@@ -128,7 +159,7 @@ Item {
     Item {
         anchors.fill: parent
         anchors.margins: 12
-        visible: options.showHud && scene.robotVisible
+        visible: options.showHud && (scene.robotVisible || scene.hasRemoteRobots)
 
         HudStack { anchorIndex: 0; hAlign: 0; anchors.left: parent.left; anchors.top: parent.top }
         HudStack { anchorIndex: 1; hAlign: 1; anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.topMargin: options.topCenterInset }

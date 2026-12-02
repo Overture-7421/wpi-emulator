@@ -212,6 +212,147 @@ void EntityGroupModel::update(std::span<const sdk::EntityGroupSample> groups) {
     }
 }
 
+// ---- RemoteRobotModel --------------------------------------------------------------------------
+RemoteRobotModel::RemoteRobotModel(QObject* parent) : QAbstractListModel(parent) {}
+
+RemoteRobotModel::~RemoteRobotModel() {
+    for (auto& e : entries_) delete e.parts;
+}
+
+int RemoteRobotModel::rowCount(const QModelIndex& parent) const {
+    return parent.isValid() ? 0 : static_cast<int>(entries_.size());
+}
+
+QVariant RemoteRobotModel::data(const QModelIndex& index, int role) const {
+    if (!index.isValid() || index.row() < 0 || index.row() >= rowCount()) return {};
+    const Entry& e = entries_[static_cast<std::size_t>(index.row())];
+    switch (role) {
+        case RobotIdRole: return e.id;
+        case DisplayNameRole: return e.displayName;
+        case StationLabelRole: return e.stationLabel;
+        case AllianceColorRole: return e.allianceColor;
+        case PositionRole: return e.position;
+        case RotationRole: return e.rotation;
+        case ConnectedRole: return e.connected;
+        case EnabledRole: return e.enabled;
+        case PartsModelRole: return QVariant::fromValue<QObject*>(e.parts);
+        default: return {};
+    }
+}
+
+QHash<int, QByteArray> RemoteRobotModel::roleNames() const {
+    return {
+        {RobotIdRole, "robotId"},
+        {DisplayNameRole, "displayName"},
+        {StationLabelRole, "stationLabel"},
+        {AllianceColorRole, "allianceColor"},
+        {PositionRole, "robotPosition"},
+        {RotationRole, "robotRotation"},
+        {ConnectedRole, "robotConnected"},
+        {EnabledRole, "robotEnabled"},
+        {PartsModelRole, "robotParts"},
+    };
+}
+
+QString RemoteRobotModel::formatStation(sdk::proto::AllianceStation station) {
+    const bool red = sdk::proto::allianceOf(station) == sdk::Alliance::Red;
+    return QStringLiteral("%1%2").arg(red ? QStringLiteral("R") : QStringLiteral("B"))
+        .arg(sdk::proto::stationNumberOf(station));
+}
+
+QColor RemoteRobotModel::colorForStation(sdk::proto::AllianceStation station) {
+    return sdk::proto::allianceOf(station) == sdk::Alliance::Red ? QColor(QStringLiteral("#d9383a"))
+                                                                 : QColor(QStringLiteral("#2e6fe0"));
+}
+
+std::shared_ptr<const sdk::RobotConfig> RemoteRobotModel::fallbackConfig() {
+    static const auto kDefault = []() {
+        auto cfg = std::make_shared<sdk::RobotConfig>();
+        cfg->chassis.sizeM = {0.75f, 0.75f, 0.24f};
+        cfg->chassis.comHeightM = 0.18f;
+        cfg->chassis.groundClearanceM = 0.04f;
+        return cfg;
+    }();
+    return kDefault;
+}
+
+void RemoteRobotModel::clear() {
+    if (entries_.empty()) return;
+    beginResetModel();
+    for (auto& e : entries_) delete e.parts;
+    entries_.clear();
+    endResetModel();
+}
+
+void RemoteRobotModel::update(std::span<const sdk::RobotSnapshot> robots, bool skipLocal) {
+    std::vector<const sdk::RobotSnapshot*> filtered;
+    filtered.reserve(robots.size());
+    for (const sdk::RobotSnapshot& r : robots) {
+        if (skipLocal && r.isLocal) continue;
+        filtered.push_back(&r);
+    }
+
+    bool structural = filtered.size() != entries_.size();
+    for (std::size_t i = 0; !structural && i < filtered.size(); ++i) {
+        const sdk::RobotSnapshot& r = *filtered[i];
+        const auto cfg = r.config ? r.config : fallbackConfig();
+        structural = entries_[i].id != r.id.value || entries_[i].config.get() != cfg.get() ||
+                     entries_[i].allianceColor != colorForStation(r.station);
+    }
+
+    if (structural) {
+        beginResetModel();
+        for (auto& e : entries_) delete e.parts;
+        entries_.clear();
+        entries_.reserve(filtered.size());
+        for (const sdk::RobotSnapshot* rp : filtered) {
+            const sdk::RobotSnapshot& r = *rp;
+            Entry e;
+            e.id = r.id.value;
+            e.displayName = QString::fromStdString(r.displayName);
+            e.stationLabel = formatStation(r.station);
+            e.allianceColor = colorForStation(r.station);
+            e.position = toQt(r.chassis.pose.position);
+            e.rotation = toQt(r.chassis.pose.rotation);
+            e.connected = r.connected;
+            e.enabled = r.enabled;
+            e.config = r.config ? r.config : fallbackConfig();
+            e.rig.setConfig(e.config, e.allianceColor.name().toStdString());
+            e.rig.updateState(r.chassis.pose, r.wheels, r.mechanisms, true);
+            e.parts = new PartListModel(this);
+            e.parts->setParts(e.rig.parts());
+            entries_.push_back(std::move(e));
+        }
+        endResetModel();
+        return;
+    }
+
+    for (std::size_t i = 0; i < filtered.size(); ++i) {
+        const sdk::RobotSnapshot& r = *filtered[i];
+        Entry& e = entries_[i];
+        const QVector3D pos = toQt(r.chassis.pose.position);
+        const QQuaternion rot = toQt(r.chassis.pose.rotation);
+        const QString name = QString::fromStdString(r.displayName);
+        const QString st = formatStation(r.station);
+        const bool changed = pos != e.position || rot != e.rotation || name != e.displayName || st != e.stationLabel ||
+                             r.connected != e.connected || r.enabled != e.enabled;
+        if (changed) {
+            e.position = pos;
+            e.rotation = rot;
+            e.displayName = name;
+            e.stationLabel = st;
+            e.connected = r.connected;
+            e.enabled = r.enabled;
+            const QModelIndex idx = index(static_cast<int>(i));
+            emit dataChanged(idx, idx,
+                             {PositionRole, RotationRole, DisplayNameRole, StationLabelRole, ConnectedRole, EnabledRole});
+        }
+        if (e.rig.updateState(r.chassis.pose, r.wheels, r.mechanisms, true)) {
+            e.parts->updatePoses(e.rig.parts(), e.rig.changed());
+        }
+    }
+}
+
 // ---- ViewportTheme -----------------------------------------------------------------------------
 ViewportTheme::ViewportTheme(QObject* parent) : QObject(parent) { setPalette(QPalette()); }
 
@@ -230,7 +371,14 @@ void ViewportTheme::setPalette(const QPalette& p) {
 
 // ---- SceneModel --------------------------------------------------------------------------------
 SceneModel::SceneModel(QObject* parent)
-    : QObject(parent), field_(this), robot_(this), zones_(this), tags_(this), tagMarkers_(this), entities_(this) {
+    : QObject(parent),
+      field_(this),
+      robot_(this),
+      zones_(this),
+      tags_(this),
+      tagMarkers_(this),
+      entities_(this),
+      remoteRobots_(this) {
     resetCamera();
 }
 
@@ -347,27 +495,47 @@ void SceneModel::updateVision(const sdk::ISimSnapshot* snapshot) {
 }
 
 void SceneModel::update(const sdk::ISimSnapshot* snapshot) {
+    const bool hadRemote = hasRemoteRobots();
     if (snapshot != nullptr) {
-        const sdk::Pose3& pose = snapshot->chassis().pose;
-        cameraRig_.setRobot(pose.position);
-        const QVector3D pos = toQt(pose.position);
-        const QQuaternion rot = toQt(pose.rotation);
-        if (pos != chassisPosition_ || rot != chassisRotation_ || !robotVisible_) {
-            chassisPosition_ = pos;
-            chassisRotation_ = rot;
-            robotVisible_ = true;
+        const auto allRobots = snapshot->robots();
+        bool hasLocalRobot = allRobots.empty();
+        for (const sdk::RobotSnapshot& r : allRobots) {
+            if (r.isLocal) {
+                hasLocalRobot = true;
+                break;
+            }
+        }
+        if (hasLocalRobot) {
+            const sdk::Pose3& pose = snapshot->chassis().pose;
+            cameraRig_.setRobot(pose.position);
+            const QVector3D pos = toQt(pose.position);
+            const QQuaternion rot = toQt(pose.rotation);
+            if (pos != chassisPosition_ || rot != chassisRotation_ || !robotVisible_) {
+                chassisPosition_ = pos;
+                chassisRotation_ = rot;
+                robotVisible_ = true;
+                emit poseChanged();
+            }
+            if (rig_.update(snapshot)) robot_.updatePoses(rig_.parts(), rig_.changed());
+            updateZones(snapshot);
+        } else if (robotVisible_) {
+            cameraRig_.setRobot(std::nullopt);
+            robotVisible_ = false;
             emit poseChanged();
         }
-        if (rig_.update(snapshot)) robot_.updatePoses(rig_.parts(), rig_.changed());
+        remoteRobots_.update(allRobots, hasLocalRobot);
         entities_.update(snapshot->entityGroups());
-        updateZones(snapshot);
         updateVision(snapshot);
-    } else if (robotVisible_) {
-        cameraRig_.setRobot(std::nullopt);
-        robotVisible_ = false;
-        emit poseChanged();
+    } else {
+        if (robotVisible_) {
+            cameraRig_.setRobot(std::nullopt);
+            robotVisible_ = false;
+            emit poseChanged();
+        }
+        remoteRobots_.clear();
         entities_.update({});
     }
+    if (hasRemoteRobots() != hadRemote) emit remoteRobotsChanged();
 }
 
 }  // namespace wpiemu::app::runview
