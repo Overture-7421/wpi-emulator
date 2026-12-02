@@ -17,5 +17,9 @@ aqtinstall.log
 # Disposable research spikes are never committed
 spikes/
 
+# .NET relay build outputs
+relay/**/bin/
+relay/**/obj/
+
 # Per-project robot config produced by the app during manual testing
 .wpiemu/
