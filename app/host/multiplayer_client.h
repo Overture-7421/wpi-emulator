@@ -155,6 +155,7 @@ private:
     std::uint32_t outFrameSeq_ = 0;
     std::uint32_t lastSnapSeq_ = 0;
     std::uint32_t pingSeq_ = 0;
+    bool desiredReady_ = false;
     std::uint64_t ticksSinceStream_ = 0;
     std::uint64_t ticksSinceSnapshot_ = 0;
     std::chrono::steady_clock::time_point lastPingAt_{};

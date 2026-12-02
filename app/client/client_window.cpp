@@ -214,10 +214,12 @@ void ClientWindow::buildMatchPage() {
 
     auto* topBar = new QHBoxLayout();
     matchPhaseLabel_ = new QLabel(tr("Lobby"), page);
+    QFont barBold = matchPhaseLabel_->font();
+    barBold.setBold(true);
+    matchPhaseLabel_->setFont(barBold);
     matchScoreLabel_ = new QLabel(tr("Red 0 - 0 Blue"), page);
+    matchScoreLabel_->setFont(barBold);
     connectionLabel_ = ui::mutedLabel(tr("Connecting..."), page);
-    readyBtn_ = new QPushButton(tr("Ready"), page);
-    readyBtn_->setCheckable(true);
     rejoinBtn_ = new QPushButton(tr("Rejoin"), page);
     rejoinBtn_->setVisible(false);
     auto* leaveBtn = new QPushButton(tr("Leave Match"), page);
@@ -227,7 +229,6 @@ void ClientWindow::buildMatchPage() {
     topBar->addWidget(matchScoreLabel_);
     topBar->addSpacing(12);
     topBar->addWidget(connectionLabel_, 1);
-    topBar->addWidget(readyBtn_);
     topBar->addWidget(rejoinBtn_);
     topBar->addWidget(leaveBtn);
     root->addLayout(topBar);
@@ -236,6 +237,7 @@ void ClientWindow::buildMatchPage() {
     runview::RunPageOptions rpOpts;
     rpOpts.settings = settings_.get();
     runPage_ = new runview::RunPage(host_, rpOpts, split);
+    runPage_->setMultiplayerPresentation(runview::DriverStationPresentation::SimplifiedClient);
     split->addWidget(runPage_);
 
     auto* side = new QWidget(split);
@@ -250,10 +252,10 @@ void ClientWindow::buildMatchPage() {
 
     root->addWidget(split, 1);
 
-    connect(readyBtn_, &QPushButton::toggled, this, [this](bool on) {
-        host_.setReady(on);
-        readyBtn_->setText(on ? tr("Ready (cancel)") : tr("Ready"));
-    });
+    connect(runPage_->driverStationPanel(), &runview::DriverStationPanel::clientReadyToggled, this,
+            [this](bool on) { host_.setReady(on); });
+    connect(runPage_->driverStationPanel(), &runview::DriverStationPanel::configureControlsRequested, this,
+            &ClientWindow::editControls);
     connect(rejoinBtn_, &QPushButton::clicked, this, [this]() { (void)host_.rejoinLastMatch(); });
     connect(leaveBtn, &QPushButton::clicked, this, &ClientWindow::leaveMatch);
 
@@ -391,25 +393,29 @@ void ClientWindow::joinMatch() {
         joinErrorLabel_->setText(QString::fromStdString(st.error().message));
         return;
     }
-    readyBtn_->setChecked(false);
-    readyBtn_->setVisible(role != sdk::net::ClientRole::Spectator);
     rejoinBtn_->setVisible(false);
+    lastRosterLines_.clear();
     pages_->setCurrentIndex(1);
+    refreshMatchUi();
     saveSettings();
 }
 
 void ClientWindow::leaveMatch() {
     host_.disconnectMatch();
+    lastRosterLines_.clear();
     pages_->setCurrentIndex(0);
 }
 
 void ClientWindow::refreshMatchUi() {
     const auto st = host_.sessionState();
     const auto phase = host_.matchPhase();
-    matchPhaseLabel_->setText(QString::fromLatin1(core::match::matchPhaseName(phase)));
+    const QString phaseText = QString::fromLatin1(core::match::matchPhaseName(phase));
+    matchPhaseLabel_->setText(phaseText);
 
+    double phaseRemainingS = 0.0;
     if (const auto snap = host_.latestSnapshot()) {
         const auto& mi = snap->matchInfo();
+        phaseRemainingS = mi.phaseRemainingS;
         matchScoreLabel_->setText(tr("Red %1 - %2 Blue").arg(mi.redScore).arg(mi.blueScore));
     }
 
@@ -424,7 +430,25 @@ void ClientWindow::refreshMatchUi() {
         rejoinBtn_->setVisible(host_.canRejoin());
     }
 
-    rosterList_->clear();
+    if (runPage_ != nullptr) {
+        runview::RemoteDriverStationState rs;
+        rs.phaseName = phaseText;
+        rs.phaseRemainingS = phaseRemainingS;
+        rs.matchActive = (phase != core::match::MatchPhase::Lobby && phase != core::match::MatchPhase::Ended);
+        rs.robotEnabled = (phase == core::match::MatchPhase::Auto || phase == core::match::MatchPhase::Teleop);
+        rs.isAuto = (phase == core::match::MatchPhase::Auto);
+        rs.localReady = host_.isReady();
+        rs.isSpectator = (host_.role() == sdk::net::ClientRole::Spectator);
+        const auto station = host_.assignedStation();
+        rs.stationText = rs.isSpectator
+                             ? tr("Spectator")
+                             : tr("%1 %2")
+                                   .arg(sdk::proto::allianceOf(station) == sdk::Alliance::Red ? tr("Red") : tr("Blue"))
+                                   .arg(sdk::proto::stationNumberOf(station));
+        runPage_->setRemoteDriverStationState(rs);
+    }
+
+    QStringList lines;
     for (const auto& m : host_.roster()) {
         const QString roleTag =
             m.role == sdk::net::ClientRole::Spectator
@@ -433,8 +457,12 @@ void ClientWindow::refreshMatchUi() {
                       .arg(sdk::proto::allianceOf(m.station) == sdk::Alliance::Red ? QStringLiteral("R") : QStringLiteral("B"))
                       .arg(sdk::proto::stationNumberOf(m.station));
         const QString stateTag = !m.connected ? tr("Offline") : (m.ready ? tr("Ready") : tr("Not Ready"));
-        rosterList_->addItem(
-            QStringLiteral("[%1] %2 — %3").arg(roleTag, QString::fromStdString(m.displayName), stateTag));
+        lines.push_back(QStringLiteral("[%1] %2 — %3").arg(roleTag, QString::fromStdString(m.displayName), stateTag));
+    }
+    if (lines != lastRosterLines_) {
+        lastRosterLines_ = lines;
+        rosterList_->clear();
+        rosterList_->addItems(lines);
     }
 }
 

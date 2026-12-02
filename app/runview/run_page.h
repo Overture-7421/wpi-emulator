@@ -80,6 +80,9 @@ public:
     void publishDriverStation();
     void setConsoleVisible(bool visible);
     bool consoleVisible() const;
+    void setMultiplayerPresentation(DriverStationPresentation mode);
+    DriverStationPresentation multiplayerPresentation() const { return dsPanel_->presentation(); }
+    void setRemoteDriverStationState(const RemoteDriverStationState& state);
 
     // Key events from the application feed the keyboard joystick (see eventFilter). Public for tests.
     bool handleKey(int qtKey, bool down);
@@ -129,6 +132,7 @@ private:
 
     ConsolePanel* console_ = nullptr;
     DriverStationPanel* dsPanel_ = nullptr;
+    QSplitter* bottomSplit_ = nullptr;
     RunViewport* viewport_ = nullptr;
     QSplitter* verticalSplit_ = nullptr;
     QComboBox* speedCombo_ = nullptr;
@@ -165,6 +169,8 @@ private:
     // The project (and its default station) last applied to the Driver Station panel.
     QString defaultsProject_;
     std::optional<sdk::proto::AllianceStation> defaultsStation_;
+    std::shared_ptr<const sdk::ISimSnapshot> lastPolledSnapshot_;
+    bool hasPolledSnapshot_ = false;
 };
 
 }  // namespace wpiemu::app::runview

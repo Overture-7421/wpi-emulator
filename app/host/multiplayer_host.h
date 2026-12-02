@@ -181,6 +181,7 @@ private:
 
     std::uint32_t snapshotSeq_ = 0;
     std::uint64_t ticksSinceBroadcast_ = 0;
+    std::uint64_t ticksSinceUiSnapshot_ = 0;
     sdk::StoppableThread loopThread_;
 };
 

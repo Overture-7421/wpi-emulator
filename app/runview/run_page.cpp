@@ -110,7 +110,8 @@ void RunPage::build() {
     dsPanel_ = new DriverStationPanel(ds_, joysticks_, this);
 
     // The Driver Station sits bottom-left, beside the console; the 3D view takes the full width above them.
-    auto* bottom = new QSplitter(Qt::Horizontal, this);
+    bottomSplit_ = new QSplitter(Qt::Horizontal, this);
+    auto* bottom = bottomSplit_;
     bottom->addWidget(dsPanel_);
     bottom->addWidget(console_);
     bottom->setStretchFactor(0, 0);
@@ -319,6 +320,33 @@ void RunPage::setConsoleVisible(bool visible) {
 
 bool RunPage::consoleVisible() const { return !console_->isHidden(); }
 
+void RunPage::setMultiplayerPresentation(DriverStationPresentation mode) {
+    dsPanel_->setPresentation(mode);
+    const bool solo = (mode == DriverStationPresentation::Solo);
+    const bool simple = (mode == DriverStationPresentation::SimplifiedClient);
+
+    viewport_->setSoloControlsVisible(solo);
+    if (startButton_ != nullptr) startButton_->setVisible(solo);
+    if (allianceButton_ != nullptr) allianceButton_->setVisible(solo);
+
+    if (simple) {
+        setConsoleVisible(false);
+        dsPanel_->setMinimumWidth(340);
+        if (bottomSplit_ != nullptr) bottomSplit_->setMinimumHeight(115);
+        if (verticalSplit_ != nullptr) verticalSplit_->setSizes({760, 120});
+    } else {
+        dsPanel_->setMinimumWidth(500);
+        if (bottomSplit_ != nullptr) bottomSplit_->setMinimumHeight(200);
+        if (solo) {
+            if (verticalSplit_ != nullptr) verticalSplit_->setSizes({600, 210});
+        }
+    }
+}
+
+void RunPage::setRemoteDriverStationState(const RemoteDriverStationState& state) {
+    dsPanel_->setRemoteState(state);
+}
+
 void RunPage::rebuildZoneMenu() {
     zoneMenu_->clear();
     const QStringList labels = scene_.zoneLabels();
@@ -411,6 +439,8 @@ void RunPage::applyProjectDefaults(const HostScene& scene) {
 }
 
 void RunPage::onSceneChanged() {
+    lastPolledSnapshot_.reset();
+    hasPolledSnapshot_ = false;
     const HostScene info = host_.scene();
     applyProjectDefaults(info);
     startPositions_ = info.config ? info.config->startPositions : std::vector<sdk::StartPosition>{};
@@ -465,15 +495,20 @@ void RunPage::pollNow() {
 
     const auto snapshot = host_.latestSnapshot();
     const sdk::ISimSnapshot* s = snapshot.get();
-    if (s != nullptr) ds_.onSimTime(s->simTimeUs());
-
-    scene_.update(s);
+    const bool snapshotChanged = !hasPolledSnapshot_ || snapshot != lastPolledSnapshot_;
+    if (snapshotChanged) {
+        lastPolledSnapshot_ = snapshot;
+        hasPolledSnapshot_ = true;
+        if (s != nullptr) ds_.onSimTime(s->simTimeUs());
+        scene_.update(s);
+        hud_.update(s);
+        if (stateWindow_->isVisible()) stateWindow_->showSnapshot(s);
+        refreshControls(s);
+    }
     scene_.advanceCamera(cameraDt);
-    hud_.update(s);
-    if (stateWindow_->isVisible()) stateWindow_->showSnapshot(s);
-    refreshControls(s);
 
-    if (stats_.update(s, now) || now - lastLabelMs_ > 250) {
+    if ((snapshotChanged && stats_.update(s, now)) || now - lastLabelMs_ > 250) {
+        if (!snapshotChanged) (void)stats_.update(s, now);
         lastLabelMs_ = now;
         refreshStatsLabels();
     }
@@ -553,6 +588,9 @@ void RunPage::showEvent(QShowEvent* e) {
     sfx_.setActive(true);
     qApp->installEventFilter(this);
     theme_.setPalette(palette());
+    if (pollTimer_ != nullptr && !pollTimer_->isActive()) pollTimer_->start();
+    if (dsTimer_ != nullptr && !dsTimer_->isActive()) dsTimer_->start();
+    pollNow();
     if (stateAction_ != nullptr && stateAction_->isChecked() && stateWindow_->isHidden()) stateWindow_->show();
 }
 
@@ -561,6 +599,8 @@ void RunPage::hideEvent(QHideEvent* e) {
     sfx_.setActive(false);   // leaving Run silences it; switching windows does not
     if (qApp != nullptr) qApp->removeEventFilter(this);
     joysticks_.releaseAllKeys();
+    if (pollTimer_ != nullptr) pollTimer_->stop();
+    if (dsTimer_ != nullptr) dsTimer_->stop();
     // The shell's stacked widget does not hide child windows; the action stays checked so showEvent restores it.
     if (stateWindow_ != nullptr && stateWindow_->isVisible()) {
         saveStateWindowGeometry();

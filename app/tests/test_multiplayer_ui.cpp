@@ -8,6 +8,9 @@
 #include "common/app_services.h"
 #include "common/multiplayer_service.h"
 #include "gui_support.h"
+#ifdef WPIEMU_APP_HAS_RUNVIEW
+#include "runview/run_page.h"
+#endif
 #include "shell/main_window.h"
 #include "shell/multiplayer_panel.h"
 #include "shell/page_factory.h"
@@ -191,29 +194,89 @@ TEST_CASE("Development relay option is shown only on dev builds; prod builds def
 #endif
 }
 
-TEST_CASE("MainWindow opens live 3D multiplayer page and keeps hosting alive when modeless lobby closes") {
-    GuiEnvironment env;
-    ShellController controller(*env.services);
-    MainWindow win(*env.services, controller, env.ui, createShellPages(*env.services, env.ui, &controller));
-    CHECK(win.currentPage() == MainWindow::PageId::Welcome);
+TEST_CASE("MainWindow reuses the single RunPage for multiplayer, starts matches from DS, and shows server-controlled DS for clients") {
+    GuiEnvironment hostEnv;
+    ShellController hostController(*hostEnv.services);
+    MainWindow hostWin(*hostEnv.services, hostController, hostEnv.ui,
+                       createShellPages(*hostEnv.services, hostEnv.ui, &hostController));
+    CHECK(hostWin.currentPage() == MainWindow::PageId::Welcome);
 
-    win.showMultiplayerDialog();
-    REQUIRE(win.multiplayerDialog() != nullptr);
+#ifdef WPIEMU_APP_HAS_RUNVIEW
+    const auto runPages = hostWin.findChildren<runview::RunPage*>();
+    REQUIRE(runPages.size() == 1);
+    auto* hostRun = runPages.front();
+    CHECK(hostRun->multiplayerPresentation() == runview::DriverStationPresentation::Solo);
+#endif
 
-    sdk::RobotConfig cfg = env.services->multiplayer().activeRobotConfig();
-    REQUIRE(env.services->multiplayer()
+    hostWin.showMultiplayerDialog();
+    REQUIRE(hostWin.multiplayerDialog() != nullptr);
+
+    sdk::RobotConfig cfg = hostEnv.services->multiplayer().activeRobotConfig();
+    REQUIRE(hostEnv.services->multiplayer()
                 .startHosting(QStringLiteral("Host"), false, QString(), 0, true, QString(), cfg,
                               QStringLiteral("127.0.0.1"))
                 .ok());
-    CHECK(win.currentPage() == MainWindow::PageId::Multiplayer);
-    CHECK(env.services->multiplayer().runtimeHost().latestSnapshot() != nullptr);
+    CHECK(hostWin.currentPage() == MainWindow::PageId::Run);
+    CHECK(hostWin.multiplayerDialog()->isHidden());
+    CHECK(hostEnv.services->multiplayer().runtimeHost().latestSnapshot() != nullptr);
 
-    // Closing the modeless lobby dialog must NOT stop hosting.
-    win.multiplayerDialog()->close();
-    CHECK(env.services->multiplayer().hosting());
-    CHECK(win.currentPage() == MainWindow::PageId::Multiplayer);
+#ifdef WPIEMU_APP_HAS_RUNVIEW
+    CHECK(hostRun->multiplayerPresentation() == runview::DriverStationPresentation::MultiplayerHost);
+    CHECK(hostRun->driverStationPanel()->enableButton()->isEnabled());
+#endif
 
-    env.services->multiplayer().stopHosting();
-    CHECK_FALSE(env.services->multiplayer().active());
-    CHECK(win.currentPage() == MainWindow::PageId::Welcome);
+    // Connect a second wpiemu_app instance (emulator client) to verify it reuses its RunPage and shows server-controlled DS!
+    GuiEnvironment clientEnv;
+    ShellController clientController(*clientEnv.services);
+    MainWindow clientWin(*clientEnv.services, clientController, clientEnv.ui,
+                         createShellPages(*clientEnv.services, clientEnv.ui, &clientController));
+    REQUIRE(clientEnv.services->multiplayer()
+                .joinAsEmulator(hostEnv.services->multiplayer().inviteLink(), QStringLiteral("EmuClient"),
+                                sdk::Alliance::Blue, cfg)
+                .ok());
+    CHECK(clientWin.currentPage() == MainWindow::PageId::Run);
+
+#ifdef WPIEMU_APP_HAS_RUNVIEW
+    const auto clientRuns = clientWin.findChildren<runview::RunPage*>();
+    REQUIRE(clientRuns.size() == 1);
+    auto* clientRun = clientRuns.front();
+    CHECK(clientRun->multiplayerPresentation() == runview::DriverStationPresentation::MultiplayerEmulator);
+    CHECK_FALSE(clientRun->driverStationPanel()->enableButton()->isEnabled());
+    CHECK_FALSE(clientRun->driverStationPanel()->eStopButton()->isEnabled());
+    CHECK(clientRun->driverStationPanel()->remoteBannerLabel()->text().contains(QStringLiteral("controlled by match host")));
+
+    const bool joined = waitFor([&]() { return hostEnv.services->multiplayer().roster().size() == 2; }, 3000);
+    REQUIRE(joined);
+
+    // Client clicks Ready right inside its Run view DS, then host clicks Start Match right inside its Run view DS!
+    clientRun->driverStationPanel()->readyButton()->click();
+    const bool ready = waitFor([&]() { return hostEnv.services->multiplayer().allPlayersReady(); }, 2000);
+    REQUIRE(ready);
+
+    hostRun->driverStationPanel()->enableButton()->click();
+    CHECK(hostEnv.services->multiplayer().matchPhase() != core::match::MatchPhase::Lobby);
+#endif
+
+#ifdef WPIEMU_HAS_CLIENT_UI
+    // Simplified standalone client uses the SimplifiedClient DS presentation (hides full mode & debug stats rows).
+    QTemporaryDir tmpSettings;
+    host::HostMatchRegistries regs{&hostEnv.services->plugins(), &hostEnv.services->mechanisms(),
+                                   &hostEnv.services->drivetrains(), &hostEnv.services->tireModels(), nullptr, nullptr};
+    client::ClientWindow simpleWin(regs, QStringLiteral(WPIEMU_APP_VERSION), nullptr,
+                                   tmpSettings.filePath(QStringLiteral("simple_ds.ini")));
+    REQUIRE(simpleWin.runPage() != nullptr);
+    CHECK(simpleWin.runPage()->multiplayerPresentation() == runview::DriverStationPresentation::SimplifiedClient);
+    auto* simpleDs = simpleWin.runPage()->driverStationPanel();
+    CHECK_FALSE(simpleDs->enableButton()->isVisibleTo(simpleDs));
+    CHECK_FALSE(simpleDs->modeButton(runview::DsMode::Auto)->isVisibleTo(simpleDs));
+    CHECK(simpleDs->readyButton()->isVisibleTo(simpleDs));
+#endif
+
+    clientEnv.services->multiplayer().leaveMatch();
+    hostEnv.services->multiplayer().stopHosting();
+    CHECK_FALSE(hostEnv.services->multiplayer().active());
+    CHECK(hostWin.currentPage() == MainWindow::PageId::Welcome);
+#ifdef WPIEMU_APP_HAS_RUNVIEW
+    CHECK(hostRun->multiplayerPresentation() == runview::DriverStationPresentation::Solo);
+#endif
 }

@@ -45,6 +45,80 @@ namespace {
 
 }  // namespace
 
+#ifdef WPIEMU_APP_HAS_RUNVIEW
+namespace {
+
+// Bridges the single RunPage to either the solo IRuntimeHost or the active MultiplayerRuntimeHost,
+// so wpiemu_app reuses one 3D viewport, console, HUD, and Driver Station for solo and 3v3 matches.
+class RunViewHostBridge final : public IRuntimeHost {
+public:
+    RunViewHostBridge(IRuntimeHost& solo, MultiplayerPanelModel& mp, QObject* parent = nullptr)
+        : IRuntimeHost(parent), solo_(solo), mp_(mp), mpHost_(mp.runtimeHost()) {
+        auto wire = [this](IRuntimeHost& src, bool isMp) {
+            connect(&src, &IRuntimeHost::statusChanged, this, [this, isMp] {
+                if (mp_.active() == isMp) emit statusChanged();
+            });
+            connect(&src, &IRuntimeHost::sceneChanged, this, [this, isMp] {
+                if (mp_.active() == isMp) emit sceneChanged();
+            });
+            connect(&src, &IRuntimeHost::startPositionChanged, this, [this, isMp] {
+                if (mp_.active() == isMp) emit startPositionChanged();
+            });
+            connect(&src, &IRuntimeHost::snapshotPublished, this, [this, isMp] {
+                if (mp_.active() == isMp) emit snapshotPublished();
+            });
+            connect(&src, &IRuntimeHost::logLine, this, [this, isMp](const HostLogLine& l) {
+                if (mp_.active() == isMp) emit logLine(l);
+            });
+            connect(&src, &IRuntimeHost::soundCue, this, [this, isMp](const QString& cue) {
+                if (mp_.active() == isMp) emit soundCue(cue);
+            });
+        };
+        wire(solo_, false);
+        wire(mpHost_, true);
+        connect(&mp_, &MultiplayerPanelModel::activeChanged, this, [this](bool) {
+            emit sceneChanged();
+            emit statusChanged();
+            emit startPositionChanged();
+            emit snapshotPublished();
+        });
+    }
+
+    HostStatus status() const override { return activeHost().status(); }
+    HostScene scene() const override { return activeHost().scene(); }
+    std::shared_ptr<const sdk::ISimSnapshot> latestSnapshot() const override { return activeHost().latestSnapshot(); }
+    QString startPosition() const override { return activeHost().startPosition(); }
+
+    void launch() override { activeHost().launch(); }
+    void startSimulation() override { activeHost().startSimulation(); }
+    void stopSimulation() override { activeHost().stopSimulation(); }
+    void stop() override { activeHost().stop(); }
+    void restart() override { activeHost().restart(); }
+    void resetSimulation() override { activeHost().resetSimulation(); }
+    void setStartPosition(const QString& id) override { activeHost().setStartPosition(id); }
+    void setPaused(bool paused) override { activeHost().setPaused(paused); }
+    void stepTicks(int ticks) override { activeHost().stepTicks(ticks); }
+    void setTimeScale(double scale) override { activeHost().setTimeScale(scale); }
+    void setDriverStation(const sdk::proto::DsState& state) override { activeHost().setDriverStation(state); }
+
+private:
+    IRuntimeHost& activeHost() { return mp_.active() ? mpHost_ : solo_; }
+    const IRuntimeHost& activeHost() const { return mp_.active() ? mpHost_ : solo_; }
+
+    IRuntimeHost& solo_;
+    MultiplayerPanelModel& mp_;
+    IRuntimeHost& mpHost_;
+};
+
+QString formatStationText(sdk::proto::AllianceStation station) {
+    const bool red = sdk::proto::allianceOf(station) == sdk::Alliance::Red;
+    return QObject::tr("%1 %2").arg(red ? QObject::tr("Red") : QObject::tr("Blue"))
+        .arg(sdk::proto::stationNumberOf(station));
+}
+
+}  // namespace
+#endif
+
 ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unused]] const UiResources& ui,
                             [[maybe_unused]] QObject* backendParent) {
     ShellPages pages;
@@ -76,136 +150,154 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
 #endif
 #ifdef WPIEMU_APP_HAS_RUNVIEW
     {
-        auto* runPage = new runview::RunPage(services.runtime());
+        MultiplayerPanelModel& mp = services.multiplayer();
+        auto* hostBridge = new RunViewHostBridge(services.runtime(), mp, backendParent);
+
+        auto* runContainer = new QWidget;
+        auto* runLayout = new QVBoxLayout(runContainer);
+        runLayout->setContentsMargins(0, 0, 0, 0);
+        runLayout->setSpacing(0);
+
+        // Compact multiplayer header bar — completely hidden during solo runs, shown only when hosting/joined.
+        auto* mpBar = new QWidget(runContainer);
+        mpBar->setObjectName(QStringLiteral("shell.multiplayerBar"));
+        auto* barLayout = new QHBoxLayout(mpBar);
+        barLayout->setContentsMargins(10, 5, 10, 5);
+        barLayout->setSpacing(8);
+
+        auto* roleScoreLabel = new QLabel(mpBar);
+        QFont boldFont = roleScoreLabel->font();
+        boldFont.setBold(true);
+        roleScoreLabel->setFont(boldFont);
+        auto* codeEdit = new QLineEdit(mpBar);
+        codeEdit->setReadOnly(true);
+        codeEdit->setMaximumWidth(270);
+        QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        mono.setBold(true);
+        codeEdit->setFont(mono);
+        auto* copyBtn = new QPushButton(QObject::tr("Copy Code"), mpBar);
+        auto* statusLabel = ui::mutedLabel(QString(), mpBar);
+        auto* lobbyBtn = new QPushButton(QObject::tr("Lobby & Roster…"), mpBar);
+        auto* leaveBtn = new QPushButton(QObject::tr("Leave Match"), mpBar);
+
+        barLayout->addWidget(roleScoreLabel);
+        barLayout->addWidget(codeEdit);
+        barLayout->addWidget(copyBtn);
+        barLayout->addWidget(statusLabel, 1);
+        barLayout->addWidget(lobbyBtn);
+        barLayout->addWidget(leaveBtn);
+        mpBar->hide();
+        runLayout->addWidget(mpBar);
+
+        auto* runPage = new runview::RunPage(*hostBridge, runContainer);
         // Sound preferences live in File > Settings; the run view only receives them.
         const auto applySound = [runPage, &settings = services.settings()] {
             runPage->setSoundEffects(settings.data().soundEffects, settings.data().soundVolumePercent);
         };
         applySound();
         QObject::connect(&services.settings(), &AppSettings::changed, runPage, applySound);
-        pages.run = runPage;
-        pages.runViewActions = runPage->viewActions();
-        pages.onProblemAction = [runPage](QObject* receiver, std::function<void(int)> handler) {
-            QObject::connect(runPage, &runview::RunPage::problemActionRequested, receiver, std::move(handler));
-        };
-        pages.runIsReal = true;
+        runLayout->addWidget(runPage, 1);
 
-        // Live 3v3 multiplayer page: compact match bar above a full RunPage fed by MultiplayerPanelModel.
-        auto* mpContainer = new QWidget;
-        auto* mpLayout = new QVBoxLayout(mpContainer);
-        mpLayout->setContentsMargins(0, 0, 0, 0);
-        mpLayout->setSpacing(0);
+        // Wire the single RunPage's Driver Station to MultiplayerPanelModel so the host starts/E-Stops
+        // directly from the Run view and connected clients see server-controlled DS feedback + Ready.
+        auto* dsPanel = runPage->driverStationPanel();
+        QObject::connect(dsPanel, &runview::DriverStationPanel::hostStartMatchRequested, &mp,
+                         &MultiplayerPanelModel::startMatch);
+        QObject::connect(dsPanel, &runview::DriverStationPanel::hostEStopMatchRequested, &mp,
+                         &MultiplayerPanelModel::abortMatch);
+        QObject::connect(dsPanel, &runview::DriverStationPanel::hostReturnToLobbyRequested, &mp,
+                         &MultiplayerPanelModel::returnToLobby);
+        QObject::connect(dsPanel, &runview::DriverStationPanel::clientReadyToggled, &mp,
+                         &MultiplayerPanelModel::setClientReady);
 
-        auto* bar = new QWidget(mpContainer);
-        auto* barLayout = new QHBoxLayout(bar);
-        barLayout->setContentsMargins(10, 6, 10, 6);
-        barLayout->setSpacing(8);
-
-        auto* rolePhaseLabel = new QLabel(bar);
-        QFont boldFont = rolePhaseLabel->font();
-        boldFont.setBold(true);
-        rolePhaseLabel->setFont(boldFont);
-        auto* scoreLabel = new QLabel(bar);
-        scoreLabel->setFont(boldFont);
-        auto* codeEdit = new QLineEdit(bar);
-        codeEdit->setReadOnly(true);
-        codeEdit->setMaximumWidth(280);
-        QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-        mono.setBold(true);
-        codeEdit->setFont(mono);
-        auto* copyBtn = new QPushButton(QObject::tr("Copy Code"), bar);
-        auto* startBtn = new QPushButton(QObject::tr("Start Match"), bar);
-        auto* estopBtn = new QPushButton(QObject::tr("E-Stop"), bar);
-        auto* returnLobbyBtn = new QPushButton(QObject::tr("Return to Lobby"), bar);
-        auto* readyBtn = new QPushButton(QObject::tr("Ready"), bar);
-        readyBtn->setCheckable(true);
-        auto* statusLabel = ui::mutedLabel(QString(), bar);
-        auto* lobbyBtn = new QPushButton(QObject::tr("Lobby & Roster…"), bar);
-        auto* leaveBtn = new QPushButton(QObject::tr("Leave Match"), bar);
-
-        barLayout->addWidget(rolePhaseLabel);
-        barLayout->addWidget(scoreLabel);
-        barLayout->addWidget(codeEdit);
-        barLayout->addWidget(copyBtn);
-        barLayout->addWidget(startBtn);
-        barLayout->addWidget(estopBtn);
-        barLayout->addWidget(returnLobbyBtn);
-        barLayout->addWidget(readyBtn);
-        barLayout->addWidget(statusLabel, 1);
-        barLayout->addWidget(lobbyBtn);
-        barLayout->addWidget(leaveBtn);
-        mpLayout->addWidget(bar);
-
-        auto* mpRunPage = new runview::RunPage(services.multiplayer().runtimeHost(), mpContainer);
-        const auto applyMpSound = [mpRunPage, &settings = services.settings()] {
-            mpRunPage->setSoundEffects(settings.data().soundEffects, settings.data().soundVolumePercent);
-        };
-        applyMpSound();
-        QObject::connect(&services.settings(), &AppSettings::changed, mpRunPage, applyMpSound);
-        mpLayout->addWidget(mpRunPage, 1);
-
-        MultiplayerPanelModel& mp = services.multiplayer();
-        const auto refreshBar = [&mp, rolePhaseLabel, scoreLabel, codeEdit, copyBtn, startBtn, estopBtn,
-                                 returnLobbyBtn, readyBtn, statusLabel, leaveBtn]() {
+        const auto syncMultiplayerRunUi = [&mp, mpBar, roleScoreLabel, codeEdit, copyBtn, statusLabel, leaveBtn,
+                                           runPage]() {
+            const bool active = mp.active();
+            mpBar->setVisible(active);
+            if (!active) {
+                runPage->setMultiplayerPresentation(runview::DriverStationPresentation::Solo);
+                return;
+            }
             const bool isHost = mp.hosting();
-            const bool isClient = mp.joinedAsClient();
-            const auto phase = mp.matchPhase();
-            rolePhaseLabel->setText(
-                QStringLiteral("%1 • %2")
-                    .arg(isHost ? QObject::tr("HOST") : QObject::tr("CLIENT"),
-                         QString::fromLatin1(core::match::matchPhaseName(phase))));
-            scoreLabel->setText(QObject::tr("Red %1 - %2 Blue").arg(mp.redScore()).arg(mp.blueScore()));
+            runPage->setMultiplayerPresentation(isHost ? runview::DriverStationPresentation::MultiplayerHost
+                                                       : runview::DriverStationPresentation::MultiplayerEmulator);
 
+            const auto phase = mp.matchPhase();
+            const bool matchActive =
+                phase != core::match::MatchPhase::Lobby && phase != core::match::MatchPhase::Ended;
+            const bool enabled =
+                phase == core::match::MatchPhase::Auto || phase == core::match::MatchPhase::Teleop;
+
+            runview::RemoteDriverStationState rs;
+            rs.phaseName = QString::fromLatin1(core::match::matchPhaseName(phase));
+            rs.phaseRemainingS = mp.phaseRemainingS();
+            rs.matchActive = matchActive;
+            rs.robotEnabled = enabled;
+            rs.isAuto = (phase == core::match::MatchPhase::Auto);
+            rs.allPlayersReady = mp.allPlayersReady();
+            rs.localReady = mp.clientReady();
+            rs.isSpectator = false;
+            rs.stationText = formatStationText(mp.localStation());
+            runPage->setRemoteDriverStationState(rs);
+
+            const auto entries = mp.roster();
+            int players = 0;
+            int readyPlayers = 0;
+            for (const auto& m : entries) {
+                if (m.role != sdk::net::ClientRole::Spectator) {
+                    ++players;
+                    if (m.ready && m.connected) ++readyPlayers;
+                }
+            }
+
+            roleScoreLabel->setText(
+                QStringLiteral("%1 • Red %2 - %3 Blue")
+                    .arg(isHost ? QObject::tr("HOST") : QObject::tr("REMOTE MATCH"))
+                    .arg(mp.redScore())
+                    .arg(mp.blueScore()));
             codeEdit->setVisible(isHost);
             copyBtn->setVisible(isHost);
             if (isHost) {
-                codeEdit->setText(mp.shareCode());
+                const QString share = mp.shareCode();
+                if (codeEdit->text() != share) codeEdit->setText(share);
                 if (copyBtn->text() != QObject::tr("Copied!")) {
                     copyBtn->setText(mp.hostingWithBuiltInRelay() ? QObject::tr("Copy Code")
                                                                   : QObject::tr("Copy Invite"));
                 }
             }
-            startBtn->setVisible(isHost);
-            startBtn->setEnabled(isHost && mp.allPlayersReady() && phase == core::match::MatchPhase::Lobby);
-            estopBtn->setVisible(isHost);
-            estopBtn->setEnabled(isHost && phase != core::match::MatchPhase::Lobby &&
-                                 phase != core::match::MatchPhase::Ended);
-            returnLobbyBtn->setVisible(isHost);
-            returnLobbyBtn->setEnabled(isHost && phase == core::match::MatchPhase::Ended);
-
-            readyBtn->setVisible(isClient);
-            if (readyBtn->isChecked() != mp.clientReady()) {
-                const QSignalBlocker block(readyBtn);
-                readyBtn->setChecked(mp.clientReady());
-            }
             statusLabel->setText(
-                QStringLiteral("%1 • %2")
-                    .arg(isHost ? mp.hostStatusText() : mp.clientStatusText(), mp.localRobotStatusText()));
+                isHost ? QObject::tr("Players: %1/6 (%2 ready) • %3")
+                             .arg(players)
+                             .arg(readyPlayers)
+                             .arg(mp.localRobotStatusText())
+                       : QObject::tr("%1 • %2").arg(mp.clientStatusText(), mp.localRobotStatusText()));
             leaveBtn->setText(isHost ? QObject::tr("Close Room") : QObject::tr("Leave Match"));
         };
-        refreshBar();
-        QObject::connect(&mp, &MultiplayerPanelModel::changed, bar, refreshBar);
-        QObject::connect(copyBtn, &QPushButton::clicked, bar, [codeEdit, copyBtn, &mp]() {
+        syncMultiplayerRunUi();
+        QObject::connect(&mp, &MultiplayerPanelModel::changed, runContainer, syncMultiplayerRunUi);
+        QObject::connect(&mp, &MultiplayerPanelModel::activeChanged, runContainer,
+                         [syncMultiplayerRunUi](bool) { syncMultiplayerRunUi(); });
+        QObject::connect(copyBtn, &QPushButton::clicked, mpBar, [codeEdit, copyBtn, &mp]() {
             if (QClipboard* cb = QApplication::clipboard()) cb->setText(codeEdit->text());
             copyBtn->setText(QObject::tr("Copied!"));
             QTimer::singleShot(1500, copyBtn, [copyBtn, &mp]() {
                 copyBtn->setText(mp.hostingWithBuiltInRelay() ? QObject::tr("Copy Code") : QObject::tr("Copy Invite"));
             });
         });
-        QObject::connect(startBtn, &QPushButton::clicked, &mp, &MultiplayerPanelModel::startMatch);
-        QObject::connect(estopBtn, &QPushButton::clicked, &mp, &MultiplayerPanelModel::abortMatch);
-        QObject::connect(returnLobbyBtn, &QPushButton::clicked, &mp, &MultiplayerPanelModel::returnToLobby);
-        QObject::connect(readyBtn, &QPushButton::toggled, &mp, &MultiplayerPanelModel::setClientReady);
         QObject::connect(leaveBtn, &QPushButton::clicked, &mp, &MultiplayerPanelModel::stopAll);
 
-        pages.multiplayerRun = mpContainer;
+        pages.run = runContainer;
+        pages.runViewActions = runPage->viewActions();
+        pages.onProblemAction = [runPage](QObject* receiver, std::function<void(int)> handler) {
+            QObject::connect(runPage, &runview::RunPage::problemActionRequested, receiver, std::move(handler));
+        };
         pages.onOpenMultiplayerLobby = [lobbyBtn](QObject* receiver, std::function<void()> handler) {
             QObject::connect(lobbyBtn, &QPushButton::clicked, receiver, std::move(handler));
         };
+        pages.runIsReal = true;
     }
 #else
     pages.run = placeholder(QObject::tr("Run view"), QObject::tr("The run view is not part of this build."));
-    pages.multiplayerRun = placeholder(QObject::tr("Multiplayer"), QObject::tr("The run view is not part of this build."));
 #endif
     return pages;
 }

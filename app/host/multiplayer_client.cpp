@@ -159,6 +159,7 @@ void MultiplayerClient::stopLoop() { loopThread_.stop(); }
 
 void MultiplayerClient::setReady(bool ready) {
     std::lock_guard lock(mutex_);
+    desiredReady_ = ready;
     if (state_ == ClientSessionState::Joined) (void)link_->sendToHost(ReadyStateMsg{ready});
 }
 
@@ -323,6 +324,7 @@ void MultiplayerClient::handleJoinAccept(const JoinAcceptMsg& acc) {
     link_->enableBroadcastReceive(acc.broadcastKey, acc.hostSignPublicKey);
     state_ = ClientSessionState::Joined;
     statusDetail_ = "Joined match";
+    if (desiredReady_) (void)link_->sendToHost(ReadyStateMsg{true});
 
     if (opts_.role != ClientRole::Spectator && assignedRobotId_.valid()) {
         knownSpecs_[assignedRobotId_] = std::make_shared<const RobotConfig>(opts_.robotConfig);
@@ -672,7 +674,7 @@ void MultiplayerClient::stepOnce(bool advanceSim) {
     }
 
     ++ticksSinceSnapshot_;
-    if (ticksSinceSnapshot_ >= 4) {  // 50 Hz UI snapshot
+    if (ticksSinceSnapshot_ >= 3) {  // ~66 Hz UI snapshot for smooth 60+ FPS rendering
         ticksSinceSnapshot_ = 0;
         publishClientSnapshotLocked();
     }

@@ -56,8 +56,6 @@ MainWindow::MainWindow(AppServices& services, ShellController& controller, const
     stack_->addWidget(welcome_);
     stack_->addWidget(pages_.editor);
     stack_->addWidget(pages_.run);
-    if (pages_.multiplayerRun == nullptr) pages_.multiplayerRun = new QWidget(this);
-    stack_->addWidget(pages_.multiplayerRun);
     modeSwitcher_ = new ModeSwitcher(ui_);
     setCentralWidget(stack_);
 
@@ -106,7 +104,14 @@ MainWindow::MainWindow(AppServices& services, ShellController& controller, const
     });
     connect(&services_.recentProjects(), &RecentProjects::changed, this, &MainWindow::rebuildRecentMenu);
     connect(&services_.settings(), &AppSettings::changed, this, [this] { refresh(); });
-    connect(&services_.multiplayer(), &MultiplayerPanelModel::activeChanged, this, [this](bool) { refresh(); });
+    connect(&services_.multiplayer(), &MultiplayerPanelModel::activeChanged, this, [this](bool active) {
+        refresh();
+        if (active) {
+            if (multiplayerDialog_) multiplayerDialog_->hide();
+            raise();
+            activateWindow();
+        }
+    });
     if (pages_.onOpenMultiplayerLobby) {
         pages_.onOpenMultiplayerLobby(this, [this] { showMultiplayerDialog(); });
     }
@@ -251,21 +256,21 @@ void MainWindow::rebuildRecentMenu() {
 void MainWindow::refresh() {
     const bool mpActive = services_.multiplayer().active();
     const bool ready = controller_.hasProject() && controller_.canRun();
-    const bool inRun = controller_.mode() == AppMode::Run && ready;
-    if (mpActive) stack_->setCurrentIndex(static_cast<int>(PageId::Multiplayer));
+    const bool inRun = mpActive || (controller_.mode() == AppMode::Run && ready);
+    if (mpActive) stack_->setCurrentIndex(static_cast<int>(PageId::Run));
     else if (!ready) stack_->setCurrentIndex(static_cast<int>(PageId::Welcome));
     else stack_->setCurrentIndex(static_cast<int>(inRun ? PageId::Run : PageId::Editor));
 
     modeSwitcher_->setEnabled(ready && !mpActive);
     modeSwitcher_->setRunEnabled(ready && !mpActive);
     modeSwitcher_->setMode(inRun ? AppMode::Run : AppMode::Editor);
-    editorAction_->setChecked(!inRun && !mpActive);
-    runAction_->setChecked(inRun && !mpActive);
+    editorAction_->setChecked(!inRun);
+    runAction_->setChecked(inRun);
     editorAction_->setEnabled(ready && !mpActive);
     runAction_->setEnabled(ready && !mpActive);
 
     setupAction_->setEnabled(controller_.hasProject() && !mpActive);
-    for (QAction* a : pages_.runViewActions) a->setEnabled(inRun && !mpActive);   // these act on the solo run page
+    for (QAction* a : pages_.runViewActions) a->setEnabled(inRun);   // shared Run view works in solo & multiplayer!
     closeAction_->setEnabled(controller_.hasProject() && !mpActive);
     saveAction_->setEnabled(ready && !inRun && !mpActive && static_cast<bool>(pages_.saveEditor));
 
@@ -361,9 +366,13 @@ MultiplayerDialog* MainWindow::multiplayerDialog() const { return multiplayerDia
 
 void MainWindow::showMultiplayerDialog() {
     if (!multiplayerDialog_) {
-        multiplayerDialog_ = new MultiplayerDialog(services_, this);
+        // Independent top-level window (no parent z-order lock) so it never stays stuck on top of Run view.
+        multiplayerDialog_ = new MultiplayerDialog(services_, nullptr);
+        multiplayerDialog_->setAttribute(Qt::WA_QuitOnClose, false);
         multiplayerDialog_->setModal(false);
+        connect(this, &QObject::destroyed, multiplayerDialog_, &QObject::deleteLater);
         connect(multiplayerDialog_, &MultiplayerDialog::viewFieldRequested, this, [this] {
+            if (multiplayerDialog_) multiplayerDialog_->hide();
             refresh();
             raise();
             activateWindow();

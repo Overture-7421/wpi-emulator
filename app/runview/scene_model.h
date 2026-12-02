@@ -37,6 +37,7 @@ protected:
 
 private:
     QByteArray buffer_;
+    std::vector<sdk::Vec3> lastPositions_;
     int count_ = 0;
 };
 

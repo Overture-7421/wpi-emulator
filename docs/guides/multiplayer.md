@@ -23,15 +23,16 @@ Multiplayer UI in `wpiemu_app` is behind an **Experimental** toggle (off by defa
 2. On the **Host Match** tab, pick the season game or the plain default FRC field, leave
    **Connection** on **Online Relay** (or choose **Direct IP (LAN / Localhost)** / **Custom Relay Server**),
    and choose whether to run your open project's robot code and allow watch-only spectators (up to 6).
-3. Click **Create Room**. The main window switches straight to the live 3D multiplayer arena with an
-   inline match bar; closing or hiding the lobby window keeps the room running. Click **Copy Code**
-   to share the room code with players (for custom relay servers or direct LAN hosting, an invite
-   link is copied instead).
+3. Click **Create Room**. The lobby window hides automatically and `wpiemu_app` switches straight
+   into its normal **Run** view with a compact multiplayer banner at the top. Click **Copy Code** to
+   share the room code with players (for custom relay servers or direct LAN hosting, an invite link
+   is copied instead).
 4. Players choose a preferred alliance; the host auto-assigns the first open station (`Red1`–`Blue3`)
-   and can reassign stations or kick peers from **Lobby & Roster…**.
-5. Once every player clicks **Ready**, click **Start Match** (from the match bar or the lobby) to run
-   the real-time Practice timeline (Countdown → Auto → Gap → Teleop → Ended). Pause, step, time scale,
-   and reset are disabled during a live match.
+   and can open **Lobby & Roster…** at any time to reassign stations or kick peers.
+5. Once every player clicks **Ready**, start the match directly from the **Run** view's Driver
+   Station (**Start Match**) — or press **E-STOP MATCH** (`Space`) to abort — running the real-time
+   Practice timeline (Countdown → Auto → Gap → Teleop → Ended). Pause, step, time scale, and reset
+   are disabled during a live match.
 
 ## Joining from another `wpiemu_app` (with robot code)
 
@@ -39,9 +40,10 @@ Multiplayer UI in `wpiemu_app` is behind an **Experimental** toggle (off by defa
 2. Paste the host's room code (or full `wpiemu://...` invite link for direct LAN / custom servers),
    enter a display name and preferred alliance, leave **Run robot code** ticked (or untick for manual
    drive), and click **Join Match**.
-3. The live 3D arena opens immediately and your unmodified WPILib robot code launches in local 5 ms
-   lock-step against your local predictive world while staying synchronized with the host. Click
-   **Ready** in the top match bar or lobby when prepared.
+3. The lobby hides and `wpiemu_app` reuses its normal **Run** view to show the live 3v3 match while
+   your unmodified WPILib robot code runs in local 5 ms lock-step. The Driver Station clearly shows
+   **Driver Station controlled by match host (FMS)** with read-only live match status, a **Ready for
+   Match** button, and joystick/console access.
 
 ## Joining with the simplified client (`wpiemu_client`)
 
@@ -54,9 +56,9 @@ Multiplayer UI in `wpiemu_app` is behind an **Experimental** toggle (off by defa
    and mechanism button bindings (**Configure Controls…**). Out-of-range robot specs are clamped to
    plausible FRC limits.
 4. Under **Server**, release builds use **Official Relay (Automatic)** (or **Custom Server**);
-   development builds also include **Development Relay**. Click **Join Match**. Gamepad (SDL2) and
-   keyboard inputs work out of the box, and all field elements, robots, game pieces, HUD values, and
-   sound cues are replicated.
+   development builds also include **Development Relay**. Click **Join Match**. The match screen
+   shows the live 3D field with a simplified Driver Station bar (**Ready for Match** and **Controls /
+   Joysticks…**), gamepad (SDL2) and keyboard driving, and replicated game pieces, HUD, and sounds.
 5. If disconnected mid-match, your robot is disabled while the match continues; click **Rejoin** to
    reclaim your exact station.
 

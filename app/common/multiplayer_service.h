@@ -131,6 +131,8 @@ public:
     // ---- shared observation --------------------------------------------------------------
     std::vector<MultiplayerRosterRow> roster() const;
     core::match::MatchPhase matchPhase() const;
+    double phaseRemainingS() const;
+    sdk::proto::AllianceStation localStation() const;
     int redScore() const;
     int blueScore() const;
     QString localRobotStatusText() const;
@@ -164,6 +166,7 @@ private:
     bool hostUsesBuiltInRelay_ = false;
     bool clientReady_ = false;
     bool wasActive_ = false;
+    const sdk::ISimSnapshot* lastPublishedSnap_ = nullptr;
     int uiEmitDivider_ = 0;
     QTimer pollTimer_;
 };

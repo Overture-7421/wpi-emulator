@@ -80,6 +80,8 @@ public:
     void addRestartControl(QAction* restart, QMenu* menu);
     // Moves the speed combo into the cluster, styled with centred text.
     void addSpeedControl(QComboBox* combo);
+    // Hides solo-only controls (restart, speed) during real-time multiplayer matches.
+    void setSoloControlsVisible(bool visible);
     // Match phase and time left at the top-center of the view; hidden when `text` is empty.
     void setMatchClock(const QString& text);
     QLabel* matchClockLabel() const { return matchClock_; }
@@ -95,6 +97,8 @@ private:
     void placeControls();
 
     QComboBox* speedCombo_ = nullptr;
+    QToolButton* speedButton_ = nullptr;
+    QWidget* restartGroup_ = nullptr;
     std::function<void()> speedSync_;
     QQuickWidget* quick_;
     StateOverlay* overlay_;

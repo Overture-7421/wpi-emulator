@@ -4,6 +4,7 @@
 #include <QFileInfo>
 
 #include <algorithm>
+#include <thread>
 
 #include "common/real_runtime_host.h"
 #include "host/multiplayer_client.h"
@@ -234,7 +235,8 @@ sdk::Status MultiplayerPanelModel::startHosting(const QString& displayName, bool
     opts.relayPort = port == 0 ? ui::kDefaultRelayPort : port;
     opts.bindIp = useRelay ? "0.0.0.0" : (advertiseHost.isEmpty() ? "0.0.0.0" : advertiseHost.toStdString());
     opts.advertiseHost = advertiseHost.isEmpty() ? "127.0.0.1" : advertiseHost.toStdString();
-    opts.physicsWorkers = std::max(1, services_.settings().data().physicsThreads);
+    opts.physicsWorkers = core::physics::resolveWorkerCount(
+        services_.settings().data().physicsThreads, std::thread::hardware_concurrency());
     if (!useCode) {
         opts.hostActuatorSource = std::make_unique<core::match::ManualBrain>(
             core::match::ManualInputMap::defaultFor(robotConfig));
@@ -372,6 +374,8 @@ sdk::Status MultiplayerPanelModel::joinAsEmulator(const QString& roomCodeOrUri, 
     opts.preferredAlliance = preferredAlliance;
     opts.robotConfig = robotConfig;
     opts.inputMap = core::match::ManualInputMap::defaultFor(robotConfig);
+    opts.physicsWorkers = core::physics::resolveWorkerCount(
+        services_.settings().data().physicsThreads, std::thread::hardware_concurrency());
 
     auto res = host::MultiplayerClient::create(regs, std::move(opts));
     if (!res) {
@@ -453,6 +457,22 @@ core::match::MatchPhase MultiplayerPanelModel::matchPhase() const {
     return core::match::MatchPhase::Lobby;
 }
 
+double MultiplayerPanelModel::phaseRemainingS() const {
+    if (const auto snap = latestSnapshot()) return snap->matchInfo().phaseRemainingS;
+    return 0.0;
+}
+
+sdk::proto::AllianceStation MultiplayerPanelModel::localStation() const {
+    if (host_) {
+        for (const auto& r : host_->roster()) {
+            if (r.peerId == sdk::net::kHostPeerId) return r.station;
+        }
+        return sdk::proto::AllianceStation::Red1;
+    }
+    if (client_) return client_->assignedStation();
+    return sdk::proto::AllianceStation::Red1;
+}
+
 int MultiplayerPanelModel::redScore() const {
     if (const auto snap = latestSnapshot()) return snap->matchInfo().redScore;
     return 0;
@@ -497,7 +517,11 @@ void MultiplayerPanelModel::pumpRuntime() {
         st.simulating = true;
         st.detail = hostStatusText();
         runtimeHost_->setStatus(st);
-        runtimeHost_->emitSnapshot();
+        const auto snap = host_->latestSnapshot();
+        if (snap && snap.get() != lastPublishedSnap_) {
+            lastPublishedSnap_ = snap.get();
+            runtimeHost_->emitSnapshot();
+        }
     } else if (client_) {
         for (const sdk::SoundCue& cue : client_->takeSoundCues()) {
             runtimeHost_->emitSound(QString::fromStdString(cue.id));
@@ -522,10 +546,14 @@ void MultiplayerPanelModel::pumpRuntime() {
             st.detail = clientStatusText();
         }
         runtimeHost_->setStatus(st);
-        runtimeHost_->emitSnapshot();
+        const auto snap = client_->latestSnapshot();
+        if (snap && snap.get() != lastPublishedSnap_) {
+            lastPublishedSnap_ = snap.get();
+            runtimeHost_->emitSnapshot();
+        }
     }
 
-    if (++uiEmitDivider_ >= 6) {  // ~10 Hz lobby UI refresh
+    if (++uiEmitDivider_ >= 10) {  // ~6 Hz UI refresh (immediate on state changes)
         uiEmitDivider_ = 0;
         emit changed();
     }

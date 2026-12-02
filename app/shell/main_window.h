@@ -54,7 +54,7 @@ public:
     void showMessage(const QString& text);
 
     // Introspection used by tests.
-    enum class PageId { Welcome = 0, Editor = 1, Run = 2, Multiplayer = 3 };
+    enum class PageId { Welcome = 0, Editor = 1, Run = 2 };
     PageId currentPage() const { return static_cast<PageId>(stack_->currentIndex()); }
     MultiplayerDialog* multiplayerDialog() const;
     WelcomePage* welcomePage() const { return welcome_; }

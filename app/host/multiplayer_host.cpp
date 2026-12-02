@@ -752,6 +752,7 @@ void MultiplayerHost::publishWorldBroadcastLocked() {
     // Update snapshot for host's own UI with authoritative scores
     auto info = controller_->snapshotInfo(coreMsg.redScore, coreMsg.blueScore);
     snapshotSlot_.publish(world_->buildSnapshot(false, info, hostRobotId_));
+    ticksSinceUiSnapshot_ = 0;
 }
 
 void MultiplayerHost::stepOnce(bool advanceSim) {
@@ -806,9 +807,20 @@ void MultiplayerHost::stepOnce(bool advanceSim) {
     }
 
     ++ticksSinceBroadcast_;
-    if (ticksSinceBroadcast_ >= 10) {  // 20 Hz at 200 Hz sim tick
+    ++ticksSinceUiSnapshot_;
+    if (ticksSinceBroadcast_ >= 10) {  // 20 Hz network broadcast at 200 Hz sim tick
         ticksSinceBroadcast_ = 0;
         publishWorldBroadcastLocked();
+    } else if (ticksSinceUiSnapshot_ >= 3) {  // ~66 Hz local UI snapshot for smooth 60+ FPS rendering
+        ticksSinceUiSnapshot_ = 0;
+        int red = 0;
+        int blue = 0;
+        if (world_->gameState()) {
+            const auto [r, b] = world_->gameState()->allianceScores();
+            red = r;
+            blue = b;
+        }
+        snapshotSlot_.publish(world_->buildSnapshot(false, controller_->snapshotInfo(red, blue), hostRobotId_));
     }
 }
 

@@ -36,12 +36,15 @@ public:
     bool canRejoin() const { return hasLastJoin_ && lastRole_ != sdk::net::ClientRole::Spectator; }
 
     void setReady(bool ready);
+    bool isReady() const { return localReady_; }
     void setInputMap(const core::match::ManualInputMap& map);
 
     host::ClientSessionState sessionState() const;
     QString statusDetail() const;
     double rttMs() const;
     core::match::MatchPhase matchPhase() const;
+    sdk::proto::AllianceStation assignedStation() const;
+    sdk::net::ClientRole role() const { return lastRole_; }
     std::vector<host::RosterMemberInfo> roster() const;
 
     // ---- IRuntimeHost --------------------------------------------------------------------
@@ -79,6 +82,11 @@ private:
     std::shared_ptr<const sdk::RobotConfig> localConfig_;
     std::string activeGamePluginId_;
     bool sceneBuiltForJoin_ = false;
+    bool localReady_ = false;
+    const sdk::ISimSnapshot* lastPublishedSnap_ = nullptr;
+    host::ClientSessionState lastEmittedState_ = host::ClientSessionState::Disconnected;
+    core::match::MatchPhase lastEmittedPhase_ = core::match::MatchPhase::Lobby;
+    int uiEmitDivider_ = 0;
     QTimer pollTimer_;
 
     // Saved parameters for one-click mid-match rejoin

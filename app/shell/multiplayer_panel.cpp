@@ -30,8 +30,8 @@ QFont codeFont(int pointSize) {
 }  // namespace
 
 MultiplayerDialog::MultiplayerDialog(AppServices& services, QWidget* parent)
-    : QDialog(parent), services_(services), model_(services.multiplayer()) {
-    setWindowTitle(tr("Multiplayer Match (3v3 Experimental)"));
+    : QDialog(parent, Qt::Window), services_(services), model_(services.multiplayer()) {
+    setWindowTitle(tr("Multiplayer Lobby (3v3 Experimental)"));
     resize(680, 620);
 
     auto* root = new QVBoxLayout(this);
@@ -241,7 +241,12 @@ void MultiplayerDialog::buildHostTab(QWidget* tab) {
         const auto peerId = static_cast<sdk::net::PeerId>(item->data(Qt::UserRole).toUInt());
         (void)model_.kickPeer(peerId);
     });
-    connect(startMatchBtn_, &QPushButton::clicked, &model_, &MultiplayerPanelModel::startMatch);
+    connect(startMatchBtn_, &QPushButton::clicked, this, [this]() {
+        if (model_.startMatch()) {
+            emit viewFieldRequested();
+            hide();
+        }
+    });
     connect(abortMatchBtn_, &QPushButton::clicked, &model_, &MultiplayerPanelModel::abortMatch);
     connect(lobbyBtn_, &QPushButton::clicked, &model_, &MultiplayerPanelModel::returnToLobby);
 }
@@ -398,8 +403,10 @@ void MultiplayerDialog::refreshUi() {
     joinRobotStatusLabel_->setText(isClient ? tr("Local robot: %1").arg(model_.localRobotStatusText()) : QString());
 
     auto fillRoster = [](QListWidget* list, const std::vector<MultiplayerRosterRow>& entries) {
-        const auto selectedId = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toUInt() : 0u;
-        list->clear();
+        QStringList nextLabels;
+        std::vector<unsigned> nextIds;
+        nextLabels.reserve(static_cast<qsizetype>(entries.size()));
+        nextIds.reserve(entries.size());
         for (const auto& m : entries) {
             const QString station =
                 m.role == sdk::net::ClientRole::Spectator
@@ -409,13 +416,25 @@ void MultiplayerDialog::refreshUi() {
                                                                                        : QStringLiteral("B"))
                           .arg(sdk::proto::stationNumberOf(m.station));
             const QString state = !m.connected ? tr("Offline") : (m.ready ? tr("Ready") : tr("Not Ready"));
-            auto* item = new QListWidgetItem(
-                QStringLiteral("[%1] %2 — %3 (%4 ms)")
-                    .arg(station, m.displayName, state)
-                    .arg(m.rttMs, 0, 'f', 0));
-            item->setData(Qt::UserRole, static_cast<unsigned>(m.peerId));
+            nextLabels.push_back(QStringLiteral("[%1] %2 — %3 (%4 ms)")
+                                     .arg(station, m.displayName, state)
+                                     .arg(m.rttMs, 0, 'f', 0));
+            nextIds.push_back(static_cast<unsigned>(m.peerId));
+        }
+        bool same = list->count() == nextLabels.size();
+        for (int i = 0; same && i < list->count(); ++i) {
+            same = list->item(i)->text() == nextLabels[i] &&
+                   list->item(i)->data(Qt::UserRole).toUInt() == nextIds[static_cast<std::size_t>(i)];
+        }
+        if (same) return;
+
+        const auto selectedId = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toUInt() : 0u;
+        list->clear();
+        for (int i = 0; i < nextLabels.size(); ++i) {
+            auto* item = new QListWidgetItem(nextLabels[i]);
+            item->setData(Qt::UserRole, nextIds[static_cast<std::size_t>(i)]);
             list->addItem(item);
-            if (selectedId != 0 && m.peerId == selectedId) list->setCurrentItem(item);
+            if (selectedId != 0 && nextIds[static_cast<std::size_t>(i)] == selectedId) list->setCurrentItem(item);
         }
     };
     const auto entries = model_.roster();

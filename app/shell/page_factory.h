@@ -16,7 +16,6 @@ namespace wpiemu::app {
 struct ShellPages {
     QWidget* editor = nullptr;
     QWidget* run = nullptr;
-    QWidget* multiplayerRun = nullptr;
     bool editorIsReal = false;
     bool runIsReal = false;
     std::function<void()> saveEditor;   // File > Save

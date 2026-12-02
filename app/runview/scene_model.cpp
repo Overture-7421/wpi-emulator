@@ -18,6 +18,13 @@ using ui::toQt;
 EntityInstancing::EntityInstancing(QObject* parent) : QQuick3DInstancing(nullptr) { setParent(parent); }
 
 void EntityInstancing::setPositions(const std::vector<sdk::Vec3>& positions) {
+    if (positions.size() == lastPositions_.size() &&
+        std::equal(positions.begin(), positions.end(), lastPositions_.begin(), [](const sdk::Vec3& a, const sdk::Vec3& b) {
+            return a.x == b.x && a.y == b.y && a.z == b.z;
+        })) {
+        return;
+    }
+    lastPositions_ = positions;
     const auto entrySize = static_cast<qsizetype>(sizeof(InstanceTableEntry));
     buffer_.resize(entrySize * static_cast<qsizetype>(positions.size()));
     auto* out = reinterpret_cast<InstanceTableEntry*>(buffer_.data());

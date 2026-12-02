@@ -1,5 +1,7 @@
 #include "client/remote_runtime_host.h"
 
+#include <thread>
+
 #include "wpiemu/core/physics/box3d_world.h"
 #include "wpiemu/sdk/game/default_field.h"
 
@@ -39,12 +41,16 @@ sdk::Status RemoteRuntimeHost::connectMatch(const net::InviteLink& invite, const
     opts.robotConfig = robotConfig;
     opts.inputMap = inputMap;
     opts.rejoinToken = rejoinToken;
+    opts.physicsWorkers = core::physics::resolveWorkerCount(0, std::thread::hardware_concurrency());
 
     auto res = host::MultiplayerClient::create(reg_, std::move(opts));
     if (!res) return res.error();
 
     client_ = std::move(res).value();
     sceneBuiltForJoin_ = false;
+    localReady_ = false;
+    lastPublishedSnap_ = nullptr;
+    uiEmitDivider_ = 0;
     activeGamePluginId_.clear();
     client_->startLoop();
 
@@ -82,7 +88,9 @@ bool RemoteRuntimeHost::rejoinLastMatch() {
 }
 
 void RemoteRuntimeHost::setReady(bool ready) {
+    localReady_ = ready;
     if (client_) client_->setReady(ready);
+    emit matchStateChanged();
 }
 
 void RemoteRuntimeHost::setInputMap(const core::match::ManualInputMap& map) {
@@ -102,6 +110,10 @@ double RemoteRuntimeHost::rttMs() const { return client_ ? client_->rttMs() : 0.
 
 core::match::MatchPhase RemoteRuntimeHost::matchPhase() const {
     return client_ ? client_->matchPhase() : core::match::MatchPhase::Lobby;
+}
+
+sdk::proto::AllianceStation RemoteRuntimeHost::assignedStation() const {
+    return client_ ? client_->assignedStation() : sdk::proto::stationOf(lastAlliance_, 1);
 }
 
 std::vector<host::RosterMemberInfo> RemoteRuntimeHost::roster() const {
@@ -170,8 +182,20 @@ void RemoteRuntimeHost::pollClient() {
         emit soundCue(QString::fromStdString(cue.id));
     }
 
-    if (client_->latestSnapshot()) emit snapshotPublished();
-    emit matchStateChanged();
+    const auto snap = client_->latestSnapshot();
+    if (snap && snap.get() != lastPublishedSnap_) {
+        lastPublishedSnap_ = snap.get();
+        emit snapshotPublished();
+    }
+
+    const auto phase = client_->matchPhase();
+    const bool stateEdge = (st != lastEmittedState_ || phase != lastEmittedPhase_);
+    if (stateEdge || ++uiEmitDivider_ >= 12) {  // ~5 Hz steady UI updates + immediate on state/phase edges
+        uiEmitDivider_ = 0;
+        lastEmittedState_ = st;
+        lastEmittedPhase_ = phase;
+        emit matchStateChanged();
+    }
 }
 
 }  // namespace wpiemu::app::client

@@ -43,7 +43,7 @@ public:
     QWidget* customServerWidget() const { return customServerRow_; }
     QLineEdit* relayHostEdit() const { return relayHostEdit_; }
     QPushButton* joinButton() const { return joinBtn_; }
-    QPushButton* readyButton() const { return readyBtn_; }
+    QPushButton* readyButton() const { return runPage_ ? runPage_->driverStationPanel()->readyButton() : nullptr; }
 
 private:
     void buildJoinPage();
@@ -90,9 +90,9 @@ private:
     QLabel* matchPhaseLabel_ = nullptr;
     QLabel* matchScoreLabel_ = nullptr;
     QLabel* connectionLabel_ = nullptr;
-    QPushButton* readyBtn_ = nullptr;
     QPushButton* rejoinBtn_ = nullptr;
     QListWidget* rosterList_ = nullptr;
+    QStringList lastRosterLines_;
     runview::RunPage* runPage_ = nullptr;
 };
 
