@@ -9,6 +9,7 @@
 #include <QVBoxLayout>
 
 #include "common/ui_helpers.h"
+#include "ui/relay_presets.h"
 #include "ui/widget_support.h"
 
 namespace wpiemu::app {
@@ -27,6 +28,9 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
       reopen_(new QCheckBox(tr("Reopen the last project when the app starts"))),
       sound_(new QCheckBox(tr("Play match sound effects during Practice"))),
       updates_(new QCheckBox(tr("Check for updates when the app starts"))),
+      multiplayer_(new QCheckBox(tr("Enable experimental 3v3 multiplayer (Host / Join)"))),
+      relayPreset_(ui::quietWheel(new QComboBox)),
+      customRelayHost_(new QLineEdit),
       volume_(ui::quietWheel(new QSlider(Qt::Horizontal))),
       problemLabel_(makeLabel({}, "error", nullptr, true)),
       buttons_(new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel)) {
@@ -108,6 +112,17 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
     volumeRow->addRow(tr("Volume"), volume_);
     generalLayout->addLayout(volumeRow);
     generalLayout->addWidget(makeLabel(tr("A Practice match plays the field's start, end and warning sounds, and the foghorn when you E-Stop."), "muted", nullptr, true));
+    generalLayout->addSpacing(12);
+    generalLayout->addWidget(makeLabel(tr("Experimental"), "section"));
+    generalLayout->addWidget(multiplayer_);
+    relayPreset_->addItem(tr("Production (%1)").arg(QString::fromStdString(ui::productionRelayHost())), 0);
+    relayPreset_->addItem(tr("Development (%1)").arg(QString::fromStdString(ui::developmentRelayHost())), 1);
+    relayPreset_->addItem(tr("Custom"), 2);
+    customRelayHost_->setPlaceholderText(QString::fromStdString(ui::productionRelayHost()));
+    auto* relayRow = new QFormLayout;
+    relayRow->addRow(tr("Relay server"), relayPreset_);
+    relayRow->addRow(tr("Custom relay host"), customRelayHost_);
+    generalLayout->addLayout(relayRow);
     generalLayout->addStretch(1);
     tabs->addTab(general, ui.icon(QStringLiteral("settings")), tr("General"));
 
@@ -121,6 +136,9 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
     connect(wpilib_, &QLineEdit::textChanged, this, &SettingsDialog::validate);
     connect(jdk_, &QLineEdit::textChanged, this, &SettingsDialog::validate);
     connect(sound_, &QCheckBox::toggled, volume_, &QWidget::setEnabled);
+    connect(relayPreset_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        customRelayHost_->setEnabled(relayPreset_->currentData().toInt() == 2);
+    });
 
     load(settings_.data());
     validate();
@@ -164,6 +182,10 @@ void SettingsDialog::load(const AppSettingsData& d) {
     updates_->setChecked(d.checkForUpdates);
     volume_->setValue(d.soundVolumePercent);
     volume_->setEnabled(d.soundEffects);
+    multiplayer_->setChecked(d.experimentalMultiplayer);
+    relayPreset_->setCurrentIndex(std::max(0, relayPreset_->findData(d.relayPreset)));
+    customRelayHost_->setText(d.customRelayHost);
+    customRelayHost_->setEnabled(d.relayPreset == 2);
 }
 
 AppSettingsData SettingsDialog::collect() const {
@@ -178,6 +200,9 @@ AppSettingsData SettingsDialog::collect() const {
     d.soundEffects = sound_->isChecked();
     d.checkForUpdates = updates_->isChecked();
     d.soundVolumePercent = volume_->value();
+    d.experimentalMultiplayer = multiplayer_->isChecked();
+    d.relayPreset = relayPreset_->currentData().toInt();
+    d.customRelayHost = customRelayHost_->text().trimmed();
     return d;
 }
 

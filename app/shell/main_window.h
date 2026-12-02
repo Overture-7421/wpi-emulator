@@ -64,6 +64,7 @@ public:
     UpdateButton* updateButton() const { return updateButton_; }
     QAction* checkUpdatesAction() const { return checkUpdatesAction_; }
     QAction* updateAction() const { return updateAction_; }
+    QAction* multiplayerAction() const { return multiplayerAction_; }
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -108,6 +109,7 @@ private:
     QAction* runAction_ = nullptr;
     QAction* aboutAction_ = nullptr;
     QAction* aboutQtAction_ = nullptr;
+    QAction* multiplayerAction_ = nullptr;
     QAction* checkUpdatesAction_ = nullptr;
     QAction* updateAction_ = nullptr;
     UpdateButton* updateButton_ = nullptr;

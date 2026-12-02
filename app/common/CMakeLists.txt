@@ -5,6 +5,7 @@ add_library(wpiemu_app_common STATIC
     demo_runtime_host.cpp
     icon_provider.cpp
     key_value_store.cpp
+    multiplayer_service.cpp
     project_inspector.cpp
     project_path.cpp
     project_prefs.cpp
@@ -38,6 +39,7 @@ add_library(wpiemu_app_common STATIC
     ../shell/about_dialog.cpp
     ../shell/main_window.cpp
     ../shell/mode_switcher.cpp
+    ../shell/multiplayer_panel.cpp
     ../shell/page_factory.cpp
     ../shell/settings_dialog.cpp
     ../shell/shell_controller.cpp

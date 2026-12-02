@@ -33,6 +33,9 @@ public:
     QLineEdit* jdkEdit() const { return jdk_; }
     QCheckBox* soundCheck() const { return sound_; }
     QCheckBox* updatesCheck() const { return updates_; }
+    QCheckBox* experimentalMultiplayerCheck() const { return multiplayer_; }
+    QComboBox* relayPresetCombo() const { return relayPreset_; }
+    QLineEdit* customRelayHostEdit() const { return customRelayHost_; }
     QSlider* volumeSlider() const { return volume_; }
     QDialogButtonBox* buttons() const { return buttons_; }
     QPushButton* removeJavaButton() const { return removeJava_; }
@@ -60,6 +63,9 @@ private:
     QCheckBox* reopen_;
     QCheckBox* sound_;
     QCheckBox* updates_;
+    QCheckBox* multiplayer_;
+    QComboBox* relayPreset_;
+    QLineEdit* customRelayHost_;
     QSlider* volume_;
     QLabel* problemLabel_;
     QDialogButtonBox* buttons_;

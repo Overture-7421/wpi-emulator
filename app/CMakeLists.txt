@@ -3,6 +3,7 @@
 find_package(Qt6 REQUIRED COMPONENTS Svg)
 
 option(WPIEMU_BUILD_UI_DEMOS "Build the standalone UI demo executables (wpiemu_editor_demo, wpiemu_runview_demo)" ON)
+option(WPIEMU_BUILD_CLIENT "Build the standalone simplified multiplayer client (wpiemu_client)" ON)
 
 # The Qt scene support and host seam (SDK + Qt only) both page libraries share, declared before them.
 add_subdirectory(ui)
@@ -19,6 +20,9 @@ endforeach()
 set(CMAKE_AUTOUIC OFF)
 add_subdirectory(host)
 add_subdirectory(common)
+if(WPIEMU_BUILD_CLIENT)
+    add_subdirectory(client)
+endif()
 
 qt_add_executable(wpiemu_app main.cpp)
 target_link_libraries(wpiemu_app PRIVATE

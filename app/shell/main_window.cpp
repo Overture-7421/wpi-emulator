@@ -15,6 +15,7 @@
 
 #include "common/ui_helpers.h"
 #include "shell/about_dialog.h"
+#include "shell/multiplayer_panel.h"
 #include "shell/settings_dialog.h"
 #include "wizard/project_drop_zone.h"
 #include "wizard/wizard_dialog.h"
@@ -179,6 +180,16 @@ void MainWindow::buildActions() {
     connect(checkUpdatesAction_, &QAction::triggered, this, [this] { services_.updates().check(true); });
     updateAction_ = new QAction(this);
     connect(updateAction_, &QAction::triggered, this, [this] { services_.updates().install(); });
+
+    multiplayerAction_ = new QAction(tr("&Multiplayer (3v3)…"), this);
+    multiplayerAction_->setVisible(services_.settings().data().experimentalMultiplayer);
+    connect(multiplayerAction_, &QAction::triggered, this, [this] {
+        MultiplayerDialog dlg(services_, this);
+        dlg.exec();
+    });
+    connect(&services_.settings(), &AppSettings::changed, this, [this](const AppSettingsData& d) {
+        multiplayerAction_->setVisible(d.experimentalMultiplayer);
+    });
 }
 
 void MainWindow::buildMenus() {
@@ -190,6 +201,7 @@ void MainWindow::buildMenus() {
     file->addAction(saveAction_);
     file->addAction(closeAction_);
     file->addSeparator();
+    file->addAction(multiplayerAction_);
     file->addAction(settingsAction_);
     file->addAction(quitAction_);
 
