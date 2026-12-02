@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "common/demo_runtime_host.h"
+#include "common/multiplayer_service.h"
 #include "common/real_runtime_host.h"
 #include "wpiemu/core/config/config_store.h"
 #include "wpiemu/core/launcher/jdk_policy.h"
@@ -57,11 +58,13 @@ AppServices::AppServices(AppServicesOptions options)
     toolchain_ = std::make_unique<ToolchainChecker>(*probe_, plugins_, seasons_);
 
     const std::filesystem::path root = options.appDataRoot.empty() ? defaultAppDataRoot() : options.appDataRoot;
+    appDataRoot_ = root;
     const std::filesystem::path localRoot = !options.localDataRoot.empty() ? options.localDataRoot
                                             : !options.appDataRoot.empty() ? options.appDataRoot   // tests keep everything in one folder
                                                                            : defaultLocalDataRoot(root);
     const QString appDir = options.appDir.isEmpty() && QCoreApplication::instance() ? QCoreApplication::applicationDirPath() : options.appDir;
-    const QString appVersion = options.appVersion.isEmpty() ? QStringLiteral(WPIEMU_APP_VERSION) : options.appVersion;
+    appVersion_ = options.appVersion.isEmpty() ? QStringLiteral(WPIEMU_APP_VERSION) : options.appVersion;
+    const QString& appVersion = appVersion_;
     if (options.provisioner) {
         provisioner_ = std::move(options.provisioner);
     } else {
@@ -115,6 +118,8 @@ AppServices::AppServices(AppServicesOptions options)
         runtime_ = std::make_unique<RealRuntimeHost>(registries, std::move(real));
     }
 
+    multiplayer_ = std::make_unique<MultiplayerPanelModel>(*this);
+
     updates_ = std::make_unique<UpdateService>(
         *store_, *probe_, options.updateTransport ? std::move(options.updateTransport) : createQtUpdateTransport(appVersion),
         options.updateInstaller ? std::move(options.updateInstaller) : createQtUpdateInstaller(), appVersion, appDir, [this] {
@@ -124,7 +129,10 @@ AppServices::AppServices(AppServicesOptions options)
         }());
 }
 
-AppServices::~AppServices() = default;
+AppServices::~AppServices() {
+    // Tear down any live multiplayer session & robot bridge before destroying registries and settings.
+    multiplayer_.reset();
+}
 
 ToolchainInput AppServices::toolchainInput(const ProjectInspection& inspection) const {
     ToolchainInput in;

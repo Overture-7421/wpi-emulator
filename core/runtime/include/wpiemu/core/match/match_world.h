@@ -120,6 +120,8 @@ public:
     const sdk::RobotConfig* configOf(sdk::RobotId id) const;
     std::vector<sdk::MechanismState> mechanismsOf(sdk::RobotId id) const;
     std::vector<sdk::WheelSample> wheelsOf(sdk::RobotId id) const;
+    std::optional<sdk::VisionSetup> visionSetupOf(sdk::RobotId id) const;
+    bool batteryBrownedOut(sdk::RobotId id) const;
 
     // ---- simulation stepping -------------------------------------------------------------
     // Advances all robots, the shared physics world, game state, sensors, IMU, battery, vision, and clock.

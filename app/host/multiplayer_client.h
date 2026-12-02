@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -76,6 +77,9 @@ public:
     void setInputMap(core::match::ManualInputMap map);
 
     // ---- emulator client IPC hook (for EmulatorPlayer running local unmodified robot code) ---
+    using LocalRobotHook = std::function<void(core::match::MatchWorld& world, sdk::RobotId localRobotId,
+                                              const sdk::proto::DsState& ds, bool preTick)>;
+    void setLocalRobotHook(LocalRobotHook hook);
     void applyLocalActuatorFrame(const sdk::proto::ActuatorFrame& frame);
     bool buildLocalSensorFrame(sdk::proto::SensorFrame& out, bool fullFrame);
     sdk::proto::DsState effectiveDriverStation() const;
@@ -144,6 +148,7 @@ private:
     // Local predictive replica (playing clients only; null for spectators)
     std::unique_ptr<core::match::MatchWorld> replica_;
     core::match::ManualBrain* ownManualBrain_ = nullptr;
+    LocalRobotHook localRobotHook_;
     std::array<sdk::proto::JoystickState, 6> localJoysticks_{};
     std::vector<sdk::net::HudNumberWire> lastHostHud_;
 

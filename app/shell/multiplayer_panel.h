@@ -29,16 +29,19 @@ public:
     QWidget* hostCustomServerWidget() const { return customRelayRow_; }
     QLineEdit* shareCodeEdit() const { return inviteOutEdit_; }
 
+signals:
+    void viewFieldRequested();
+
 private:
     void buildHostTab(QWidget* tab);
     void buildJoinTab(QWidget* tab);
     void updateHostConnectionFields();
     void updateJoinServerFields();
+    void refreshProjectControls();
     void refreshUi();
-    sdk::RobotConfig activeRobotConfig() const;
 
     AppServices& services_;
-    MultiplayerPanelModel model_;
+    MultiplayerPanelModel& model_;
 
     // Host tab widgets
     QFormLayout* hostForm_ = nullptr;
@@ -49,13 +52,16 @@ private:
     QSpinBox* relayPortSpin_ = nullptr;
     QLineEdit* directAdvertiseEdit_ = nullptr;
     QComboBox* gameCombo_ = nullptr;
+    QCheckBox* hostRunCodeCheck_ = nullptr;
     QCheckBox* spectatorsCheck_ = nullptr;
     QPushButton* hostToggleBtn_ = nullptr;
+    QPushButton* hostViewFieldBtn_ = nullptr;
     QLabel* shareCodeTitle_ = nullptr;
     QLabel* shareCodeHint_ = nullptr;
     QLineEdit* inviteOutEdit_ = nullptr;
     QPushButton* copyInviteBtn_ = nullptr;
     QLabel* hostStatusLabel_ = nullptr;
+    QLabel* hostRobotStatusLabel_ = nullptr;
     QListWidget* hostRosterList_ = nullptr;
     QComboBox* stationAssignCombo_ = nullptr;
     QPushButton* assignStationBtn_ = nullptr;
@@ -73,9 +79,12 @@ private:
     QWidget* joinCustomServerRow_ = nullptr;
     QLineEdit* joinCustomHostEdit_ = nullptr;
     QSpinBox* joinCustomPortSpin_ = nullptr;
+    QCheckBox* joinRunCodeCheck_ = nullptr;
     QPushButton* joinToggleBtn_ = nullptr;
+    QPushButton* joinViewFieldBtn_ = nullptr;
     QPushButton* clientReadyBtn_ = nullptr;
     QLabel* clientStatusLabel_ = nullptr;
+    QLabel* joinRobotStatusLabel_ = nullptr;
     QListWidget* clientRosterList_ = nullptr;
 };
 

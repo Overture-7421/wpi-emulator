@@ -30,9 +30,9 @@ QFont codeFont(int pointSize) {
 }  // namespace
 
 MultiplayerDialog::MultiplayerDialog(AppServices& services, QWidget* parent)
-    : QDialog(parent), services_(services), model_(services, this) {
+    : QDialog(parent), services_(services), model_(services.multiplayer()) {
     setWindowTitle(tr("Multiplayer Match (3v3 Experimental)"));
-    resize(660, 580);
+    resize(680, 620);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(14, 14, 14, 14);
@@ -49,23 +49,23 @@ MultiplayerDialog::MultiplayerDialog(AppServices& services, QWidget* parent)
     root->addWidget(tabs);
 
     connect(&model_, &MultiplayerPanelModel::changed, this, &MultiplayerDialog::refreshUi);
+    connect(&services_.session(), &ProjectSession::projectChanged, this, &MultiplayerDialog::refreshProjectControls);
+    connect(&services_.session(), &ProjectSession::configChanged, this, &MultiplayerDialog::refreshProjectControls);
+    connect(&services_.settings(), &AppSettings::changed, this, [this](const AppSettingsData&) {
+        if (modeCombo_ && modeCombo_->count() > 0) {
+            modeCombo_->setItemText(0, tr("Online Relay (%1)").arg(model_.configuredRelayLabel()));
+        }
+        if (joinServerCombo_ && joinServerCombo_->count() > 0) {
+            joinServerCombo_->setItemText(0, tr("Default (%1)").arg(model_.configuredRelayLabel()));
+        }
+    });
     updateHostConnectionFields();
     updateJoinServerFields();
+    refreshProjectControls();
     refreshUi();
 }
 
 MultiplayerDialog::~MultiplayerDialog() = default;
-
-sdk::RobotConfig MultiplayerDialog::activeRobotConfig() const {
-    const auto scene = services_.runtime().scene();
-    if (scene.config) return *scene.config;
-    sdk::RobotConfig fallback;
-    fallback.name = "Host Robot";
-    fallback.chassis.massKg = 52.f;
-    fallback.chassis.sizeM = {0.75f, 0.75f, 0.22f};
-    fallback.chassis.comHeightM = 0.18f;
-    return fallback;
-}
 
 void MultiplayerDialog::buildHostTab(QWidget* tab) {
     auto* root = new QVBoxLayout(tab);
@@ -91,8 +91,8 @@ void MultiplayerDialog::buildHostTab(QWidget* tab) {
 
     modeCombo_ = ui::quietWheel(new QComboBox(setupGroup));
     modeCombo_->addItem(tr("Online Relay (%1)").arg(model_.configuredRelayLabel()), kHostModeOnlineRelay);
-    modeCombo_->addItem(tr("Custom Relay Server"), kHostModeCustomRelay);
     modeCombo_->addItem(tr("Direct IP (LAN / Localhost)"), kHostModeDirectIp);
+    modeCombo_->addItem(tr("Custom Relay Server"), kHostModeCustomRelay);
     hostForm_->addRow(tr("Connection:"), modeCombo_);
 
     customRelayRow_ = new QWidget(setupGroup);
@@ -112,6 +112,9 @@ void MultiplayerDialog::buildHostTab(QWidget* tab) {
     directAdvertiseEdit_->setPlaceholderText(tr("LAN IP or 127.0.0.1"));
     hostForm_->addRow(tr("Advertise IP:"), directAdvertiseEdit_);
 
+    hostRunCodeCheck_ = new QCheckBox(setupGroup);
+    hostForm_->addRow(tr("Local robot:"), hostRunCodeCheck_);
+
     spectatorsCheck_ = new QCheckBox(tr("Allow watch-only spectators (max 6)"), setupGroup);
     spectatorsCheck_->setChecked(true);
     hostForm_->addRow(QString(), spectatorsCheck_);
@@ -120,10 +123,16 @@ void MultiplayerDialog::buildHostTab(QWidget* tab) {
     auto* startRow = new QHBoxLayout();
     hostToggleBtn_ = new QPushButton(tr("Create Room"), tab);
     hostToggleBtn_->setMinimumHeight(32);
+    hostViewFieldBtn_ = new QPushButton(tr("View Live 3D Field"), tab);
+    hostViewFieldBtn_->setEnabled(false);
     hostStatusLabel_ = ui::mutedLabel(tr("Not hosting"), tab);
     startRow->addWidget(hostToggleBtn_);
+    startRow->addWidget(hostViewFieldBtn_);
     startRow->addWidget(hostStatusLabel_, 1);
     root->addLayout(startRow);
+
+    hostRobotStatusLabel_ = ui::mutedLabel(QString(), tab);
+    root->addWidget(hostRobotStatusLabel_);
 
     auto* codeGroup = new QGroupBox(tab);
     auto* codeLayout = new QVBoxLayout(codeGroup);
@@ -201,11 +210,16 @@ void MultiplayerDialog::buildHostTab(QWidget* tab) {
         const std::uint16_t port =
             isCustom ? static_cast<std::uint16_t>(relayPortSpin_->value()) : ui::kDefaultRelayPort;
         const QString advertise = (mode == kHostModeDirectIp) ? directAdvertiseEdit_->text().trimmed() : QString();
+        const bool runCode = hostRunCodeCheck_->isEnabled() && hostRunCodeCheck_->isChecked();
 
         const auto st = model_.startHosting(hostNameEdit_->text(), useRelay, relayHost, port,
                                             spectatorsCheck_->isChecked(), gameCombo_->currentData().toString(),
-                                            activeRobotConfig(), advertise, isCustom);
+                                            model_.activeRobotConfig(), advertise, isCustom, runCode);
         if (!st) QMessageBox::warning(this, tr("Host Match"), QString::fromStdString(st.error().message));
+    });
+    connect(hostViewFieldBtn_, &QPushButton::clicked, this, [this]() {
+        emit viewFieldRequested();
+        hide();
     });
     connect(copyInviteBtn_, &QPushButton::clicked, this, [this]() {
         if (QClipboard* cb = QApplication::clipboard()) cb->setText(inviteOutEdit_->text());
@@ -274,19 +288,28 @@ void MultiplayerDialog::buildJoinTab(QWidget* tab) {
     jCustomLayout->addWidget(joinCustomPortSpin_);
     joinForm_->addRow(tr("Custom server:"), joinCustomServerRow_);
 
+    joinRunCodeCheck_ = new QCheckBox(connGroup);
+    joinForm_->addRow(tr("Local robot:"), joinRunCodeCheck_);
+
     root->addWidget(connGroup);
 
     auto* row = new QHBoxLayout();
     joinToggleBtn_ = new QPushButton(tr("Join Match"), tab);
     joinToggleBtn_->setMinimumHeight(32);
+    joinViewFieldBtn_ = new QPushButton(tr("View Live 3D Field"), tab);
+    joinViewFieldBtn_->setEnabled(false);
     clientReadyBtn_ = new QPushButton(tr("Ready"), tab);
     clientReadyBtn_->setCheckable(true);
     clientReadyBtn_->setEnabled(false);
     clientStatusLabel_ = ui::mutedLabel(tr("Not connected"), tab);
     row->addWidget(joinToggleBtn_);
+    row->addWidget(joinViewFieldBtn_);
     row->addWidget(clientReadyBtn_);
     row->addWidget(clientStatusLabel_, 1);
     root->addLayout(row);
+
+    joinRobotStatusLabel_ = ui::mutedLabel(QString(), tab);
+    root->addWidget(joinRobotStatusLabel_);
 
     clientRosterList_ = new QListWidget(tab);
     root->addWidget(clientRosterList_, 1);
@@ -304,11 +327,28 @@ void MultiplayerDialog::buildJoinTab(QWidget* tab) {
         const QString hostOverride = useCustom ? joinCustomHostEdit_->text().trimmed() : QString();
         const std::uint16_t port =
             useCustom ? static_cast<std::uint16_t>(joinCustomPortSpin_->value()) : ui::kDefaultRelayPort;
+        const bool runCode = joinRunCodeCheck_->isEnabled() && joinRunCodeCheck_->isChecked();
         const auto st = model_.joinAsEmulator(joinInviteEdit_->text(), joinNameEdit_->text(), alliance,
-                                              activeRobotConfig(), hostOverride, port);
+                                              model_.activeRobotConfig(), hostOverride, port, runCode);
         if (!st) QMessageBox::warning(this, tr("Join Match"), QString::fromStdString(st.error().message));
     });
+    connect(joinViewFieldBtn_, &QPushButton::clicked, this, [this]() {
+        emit viewFieldRequested();
+        hide();
+    });
     connect(clientReadyBtn_, &QPushButton::toggled, &model_, &MultiplayerPanelModel::setClientReady);
+}
+
+void MultiplayerDialog::refreshProjectControls() {
+    const bool hasProj = model_.hasOpenProject();
+    const QString label = hasProj ? tr("Run robot code from '%1'").arg(model_.openProjectName())
+                                  : tr("Manual drive (open a WPILib project to run robot code)");
+    for (QCheckBox* box : {hostRunCodeCheck_, joinRunCodeCheck_}) {
+        if (!box) continue;
+        box->setText(label);
+        box->setEnabled(hasProj);
+        box->setChecked(hasProj);
+    }
 }
 
 void MultiplayerDialog::updateHostConnectionFields() {
@@ -328,7 +368,9 @@ void MultiplayerDialog::refreshUi() {
     const bool isHost = model_.hosting();
     const bool builtInRelay = model_.hostingWithBuiltInRelay();
     hostToggleBtn_->setText(isHost ? tr("Close Room") : tr("Create Room"));
+    hostViewFieldBtn_->setEnabled(isHost);
     hostStatusLabel_->setText(model_.hostStatusText());
+    hostRobotStatusLabel_->setText(isHost ? tr("Local robot: %1").arg(model_.localRobotStatusText()) : QString());
     inviteOutEdit_->setText(model_.shareCode());
     shareCodeTitle_->setText(builtInRelay || !isHost ? tr("Room Code") : tr("Invite Link"));
     shareCodeHint_->setText(builtInRelay || !isHost
@@ -346,8 +388,14 @@ void MultiplayerDialog::refreshUi() {
 
     const bool isClient = model_.joinedAsClient();
     joinToggleBtn_->setText(isClient ? tr("Leave Match") : tr("Join Match"));
+    joinViewFieldBtn_->setEnabled(isClient);
     clientReadyBtn_->setEnabled(isClient);
+    if (clientReadyBtn_->isChecked() != model_.clientReady()) {
+        const QSignalBlocker block(clientReadyBtn_);
+        clientReadyBtn_->setChecked(model_.clientReady());
+    }
     clientStatusLabel_->setText(model_.clientStatusText());
+    joinRobotStatusLabel_->setText(isClient ? tr("Local robot: %1").arg(model_.localRobotStatusText()) : QString());
 
     auto fillRoster = [](QListWidget* list, const std::vector<MultiplayerRosterRow>& entries) {
         const auto selectedId = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toUInt() : 0u;

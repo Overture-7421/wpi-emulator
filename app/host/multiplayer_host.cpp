@@ -324,6 +324,11 @@ void MultiplayerHost::setHostJoysticks(const std::array<sdk::proto::JoystickStat
     if (hostManualBrain_) hostManualBrain_->setExternalJoysticks(joysticks);
 }
 
+void MultiplayerHost::setLocalRobotHook(LocalRobotHook hook) {
+    std::lock_guard lock(mutex_);
+    localRobotHook_ = std::move(hook);
+}
+
 void MultiplayerHost::applyHostActuatorFrame(const sdk::proto::ActuatorFrame& frame) {
     std::lock_guard lock(mutex_);
     if (auto* hub = world_->hubOf(hostRobotId_)) hub->onActuatorFrame(frame);
@@ -755,17 +760,18 @@ void MultiplayerHost::stepOnce(bool advanceSim) {
     link_->poll(events);
     for (const auto& ev : events) handleNetEvent(ev);
 
+    const std::string gmsg = world_->gameSpecificMessage().value_or(std::string{});
+    auto hostDs = controller_->dsForRobot(opts_.hostStation, true, gmsg);
+    hostDs.joysticks = hostJoysticks_;
+
+    if (localRobotHook_) localRobotHook_(*world_, hostRobotId_, hostDs, /*preTick=*/true);
+
     if (!advanceSim) return;
 
     const auto prevPhase = controller_->phase();
-    const std::string gmsg = world_->gameSpecificMessage().value_or(std::string{});
 
     // Apply per-robot DS state (host + all remote peers + disconnected robots forced disabled)
-    {
-        auto hostDs = controller_->dsForRobot(opts_.hostStation, true, gmsg);
-        hostDs.joysticks = hostJoysticks_;
-        (void)world_->setRobotDriverStation(hostRobotId_, hostDs);
-    }
+    (void)world_->setRobotDriverStation(hostRobotId_, hostDs);
     for (const auto& [pid, p] : peers_) {
         if (p.role != ClientRole::Spectator && p.robotId.valid()) {
             (void)world_->setRobotDriverStation(p.robotId, controller_->dsForRobot(p.station, p.connected, gmsg));
@@ -779,6 +785,13 @@ void MultiplayerHost::stepOnce(bool advanceSim) {
 
     world_->tick();
     controller_->step(world_->clock().fixedStepUs(), world_->clock().simTimeUs());
+
+    if (localRobotHook_) {
+        auto postDs = controller_->dsForRobot(opts_.hostStation, true,
+                                              world_->gameSpecificMessage().value_or(std::string{}));
+        postDs.joysticks = hostJoysticks_;
+        localRobotHook_(*world_, hostRobotId_, postDs, /*preTick=*/false);
+    }
 
     if (controller_->phase() != prevPhase) {
         broadcastMatchControlLocked();

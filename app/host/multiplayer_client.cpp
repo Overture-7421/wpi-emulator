@@ -174,6 +174,11 @@ void MultiplayerClient::setInputMap(core::match::ManualInputMap map) {
     if (ownManualBrain_) ownManualBrain_->setInputMap(opts_.inputMap);
 }
 
+void MultiplayerClient::setLocalRobotHook(LocalRobotHook hook) {
+    std::lock_guard lock(mutex_);
+    localRobotHook_ = std::move(hook);
+}
+
 void MultiplayerClient::applyLocalActuatorFrame(const proto::ActuatorFrame& frame) {
     std::lock_guard lock(mutex_);
     if (replica_ && assignedRobotId_.valid()) {
@@ -633,10 +638,7 @@ void MultiplayerClient::stepOnce(bool advanceSim) {
         (void)link_->sendToHost(ClockPingMsg{++pingSeq_, wallUs});
     }
 
-    if (!advanceSim) return;
-
-    if (replica_ && assignedRobotId_.valid()) {
-        // Update own DS state from host match phase (real-time, never paused)
+    auto buildLocalDs = [&]() {
         proto::DsState ds;
         ds.dsAttached = (state_ == ClientSessionState::Joined);
         ds.fmsAttached = (matchPhase_ != core::match::MatchPhase::Lobby);
@@ -646,8 +648,21 @@ void MultiplayerClient::stepOnce(bool advanceSim) {
         ds.enabled = (matchPhase_ == core::match::MatchPhase::Auto || matchPhase_ == core::match::MatchPhase::Teleop);
         ds.mode = (matchPhase_ == core::match::MatchPhase::Auto) ? proto::RobotMode::Autonomous : proto::RobotMode::Teleop;
         ds.matchTimeS = ds.enabled ? phaseRemainingS_ : -1.0;
+        return ds;
+    };
+
+    if (replica_ && assignedRobotId_.valid() && localRobotHook_) {
+        localRobotHook_(*replica_, assignedRobotId_, buildLocalDs(), /*preTick=*/true);
+    }
+
+    if (!advanceSim) return;
+
+    if (replica_ && assignedRobotId_.valid()) {
+        // Update own DS state from host match phase (real-time, never paused)
+        const proto::DsState ds = buildLocalDs();
         (void)replica_->setRobotDriverStation(assignedRobotId_, ds);
         replica_->tick();
+        if (localRobotHook_) localRobotHook_(*replica_, assignedRobotId_, ds, /*preTick=*/false);
     }
 
     ++ticksSinceStream_;

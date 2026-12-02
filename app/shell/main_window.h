@@ -4,6 +4,7 @@
 #include <QLabel>
 #include <QMainWindow>
 #include <QMenu>
+#include <QPointer>
 #include <QStackedWidget>
 #include <QToolBar>
 
@@ -19,6 +20,7 @@
 
 namespace wpiemu::app {
 
+class MultiplayerDialog;
 class WizardDialog;
 
 // The application window: menus, mode switch and the stacked pages
@@ -33,6 +35,7 @@ public:
     void runSetupWizard(const QString& projectPath, bool toolchainStep = false);
     void showSettings();
     void showAbout();
+    void showMultiplayerDialog();
 
     // Replaceable dialogs: the defaults are the real modal dialogs; tests inject non-blocking ones.
     using WizardRunner = std::function<int(WizardDialog&)>;
@@ -51,8 +54,9 @@ public:
     void showMessage(const QString& text);
 
     // Introspection used by tests.
-    enum class PageId { Welcome = 0, Editor = 1, Run = 2 };
+    enum class PageId { Welcome = 0, Editor = 1, Run = 2, Multiplayer = 3 };
     PageId currentPage() const { return static_cast<PageId>(stack_->currentIndex()); }
+    MultiplayerDialog* multiplayerDialog() const;
     WelcomePage* welcomePage() const { return welcome_; }
     ModeSwitcher* modeSwitcher() const { return modeSwitcher_; }
     QAction* openAction() const { return openAction_; }
@@ -114,6 +118,7 @@ private:
     QAction* updateAction_ = nullptr;
     UpdateButton* updateButton_ = nullptr;
     QMenu* recentMenu_ = nullptr;
+    QPointer<MultiplayerDialog> multiplayerDialog_;
 
 };
 

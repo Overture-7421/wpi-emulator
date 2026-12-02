@@ -1,7 +1,9 @@
 #pragma once
 
 // MVVM service / view-model in app/common for hosting a 3v3 match or joining as an emulator client.
-// Owns host::MultiplayerHost / host::MultiplayerClient privately so app/shell never includes app/host.
+// Owns host::MultiplayerHost, host::MultiplayerClient, and host::MultiplayerRobotBridge privately so
+// app/shell never includes app/host. Also exposes an IRuntimeHost feeding the main window's live 3D
+// Run view with all robots, game pieces, HUD, sound cues, and local robot console logs.
 
 #include <QObject>
 #include <QString>
@@ -9,15 +11,18 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "common/app_services.h"
+#include "contract/runtime_host.h"
 #include "wpiemu/core/match/match_controller.h"
 #include "wpiemu/sdk/net/match_messages.h"
 
 namespace wpiemu::app::host {
 class MultiplayerHost;
 class MultiplayerClient;
+class MultiplayerRobotBridge;
 }  // namespace wpiemu::app::host
 
 namespace wpiemu::app {
@@ -33,17 +38,68 @@ struct MultiplayerRosterRow {
     double rttMs = 0.0;
 };
 
+class MultiplayerPanelModel;
+
+// IRuntimeHost view over the active multiplayer session (host or emulator client).
+// Enforces real-time match rules (pause, step, time-scale, reset are no-ops) and routes
+// keyboard/gamepad joysticks from RunPage directly to the active match session.
+class MultiplayerRuntimeHost final : public IRuntimeHost {
+    Q_OBJECT
+public:
+    explicit MultiplayerRuntimeHost(MultiplayerPanelModel& owner, QObject* parent = nullptr);
+
+    HostStatus status() const override { return status_; }
+    HostScene scene() const override { return scene_; }
+    std::shared_ptr<const sdk::ISimSnapshot> latestSnapshot() const override;
+    QString startPosition() const override { return {}; }
+
+public slots:
+    void launch() override {}
+    void startSimulation() override {}
+    void stopSimulation() override {}
+    void stop() override;
+    void restart() override {}
+    void resetSimulation() override {}
+    void setStartPosition(const QString&) override {}
+    void setPaused(bool) override {}
+    void stepTicks(int) override {}
+    void setTimeScale(double) override {}
+    void setDriverStation(const wpiemu::sdk::proto::DsState& state) override;
+
+private:
+    friend class MultiplayerPanelModel;
+    void setScene(HostScene scene);
+    void setStatus(const HostStatus& status);
+    void emitSnapshot() { emit snapshotPublished(); }
+    void emitLog(const HostLogLine& line) { emit logLine(line); }
+    void emitSound(const QString& cueId) { emit soundCue(cueId); }
+
+    MultiplayerPanelModel& owner_;
+    HostStatus status_;
+    HostScene scene_;
+};
+
 class MultiplayerPanelModel : public QObject {
     Q_OBJECT
 public:
     explicit MultiplayerPanelModel(AppServices& services, QObject* parent = nullptr);
     ~MultiplayerPanelModel() override;
 
+    // ---- live 3D runtime seam ------------------------------------------------------------
+    IRuntimeHost& runtimeHost() { return *runtimeHost_; }
+    bool active() const { return host_ != nullptr || client_ != nullptr; }
+    bool isDevBuild() const;
+
+    // ---- project helpers -----------------------------------------------------------------
+    bool hasOpenProject() const;
+    QString openProjectName() const;
+    sdk::RobotConfig activeRobotConfig() const;
+
     // ---- host controls -------------------------------------------------------------------
     sdk::Status startHosting(const QString& displayName, bool useRelay, const QString& relayHost,
                              std::uint16_t port, bool spectatorsEnabled, const QString& gamePluginId,
                              const sdk::RobotConfig& robotConfig, const QString& advertiseHost = {},
-                             bool customRelay = false);
+                             bool customRelay = false, bool runLocalRobotCode = false);
     void stopHosting();
     bool hosting() const { return host_ != nullptr; }
     bool hostingWithBuiltInRelay() const { return host_ != nullptr && hostUsesBuiltInRelay_; }
@@ -62,30 +118,53 @@ public:
     // ---- emulator client controls --------------------------------------------------------
     sdk::Status joinAsEmulator(const QString& roomCodeOrUri, const QString& displayName,
                                sdk::Alliance preferredAlliance, const sdk::RobotConfig& robotConfig,
-                               const QString& relayHostOverride = {}, std::uint16_t relayPort = 7777);
+                               const QString& relayHostOverride = {}, std::uint16_t relayPort = 7777,
+                               bool runLocalRobotCode = false);
     void leaveMatch();
+    void stopAll();
     bool joinedAsClient() const { return client_ != nullptr; }
     void setClientReady(bool ready);
+    bool clientReady() const { return clientReady_; }
     QString clientStatusText() const;
     double clientRttMs() const;
 
     // ---- shared observation --------------------------------------------------------------
     std::vector<MultiplayerRosterRow> roster() const;
     core::match::MatchPhase matchPhase() const;
+    int redScore() const;
+    int blueScore() const;
+    QString localRobotStatusText() const;
     int configuredRelayPreset() const;
     QString configuredRelayLabel() const;
     QString configuredRelayHost() const;
 
 signals:
     void changed();
+    void activeChanged(bool active);
 
 private:
+    friend class MultiplayerRuntimeHost;
     QString appVersion() const;
+    std::shared_ptr<const sdk::ISimSnapshot> latestSnapshot() const;
+    void setLocalJoysticks(const std::array<sdk::proto::JoystickState, 6>& joysticks);
+    sdk::Result<std::unique_ptr<host::MultiplayerRobotBridge>> startLocalRobotBridge(const sdk::RobotConfig& cfg);
+    void rebuildSceneFor(const std::string& gamePluginId, const std::shared_ptr<const sdk::RobotConfig>& localCfg,
+                         sdk::proto::AllianceStation station);
+    void pumpRuntime();
+    void teardownRobotBridge();
 
     AppServices& services_;
+    std::unique_ptr<MultiplayerRuntimeHost> runtimeHost_;
     std::unique_ptr<host::MultiplayerHost> host_;
     std::unique_ptr<host::MultiplayerClient> client_;
+    std::unique_ptr<host::MultiplayerRobotBridge> robotBridge_;
+    std::shared_ptr<const sdk::RobotConfig> activeLocalConfig_;
+    std::string activeGamePluginId_;
+    bool clientSceneBuilt_ = false;
     bool hostUsesBuiltInRelay_ = false;
+    bool clientReady_ = false;
+    bool wasActive_ = false;
+    int uiEmitDivider_ = 0;
     QTimer pollTimer_;
 };
 

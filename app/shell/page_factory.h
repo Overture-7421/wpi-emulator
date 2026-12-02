@@ -16,12 +16,15 @@ namespace wpiemu::app {
 struct ShellPages {
     QWidget* editor = nullptr;
     QWidget* run = nullptr;
+    QWidget* multiplayerRun = nullptr;
     bool editorIsReal = false;
     bool runIsReal = false;
     std::function<void()> saveEditor;   // File > Save
     QList<QAction*> runViewActions;     // View menu entries owned by the run page (overlays, console)
     // Registers what happens when the run view's failure overlay asks for a fix (1 = open the setup, 2 = open Settings).
     std::function<void(QObject* receiver, std::function<void(int)> handler)> onProblemAction;
+    // Registers what happens when the live multiplayer bar asks to open/raise the Lobby dialog.
+    std::function<void(QObject* receiver, std::function<void()> handler)> onOpenMultiplayerLobby;
 };
 
 // Creates the pages with their backend adapters; the adapters are children of `backendParent`.

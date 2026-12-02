@@ -46,9 +46,13 @@ sdk::RobotConfig ClientWindow::makeDefaultRobot() {
     return cfg;
 }
 
-ClientWindow::ClientWindow(host::HostMatchRegistries registries, QString appVersion, QWidget* parent)
+ClientWindow::ClientWindow(host::HostMatchRegistries registries, QString appVersion, QWidget* parent,
+                           const QString& settingsFile)
     : QMainWindow(parent),
-      settings_(QStringLiteral("Overture7421"), QStringLiteral("WpiEmulatorClient")),
+      settings_(settingsFile.isEmpty()
+                    ? std::make_unique<QSettings>(QStringLiteral("Overture7421"), QStringLiteral("WpiEmulatorClient"))
+                    : std::make_unique<QSettings>(settingsFile, QSettings::IniFormat)),
+      appVersion_(appVersion),
       host_(registries, std::move(appVersion), this),
       robotConfig_(makeDefaultRobot()),
       inputMap_(core::match::ManualInputMap::defaultFor(robotConfig_)) {
@@ -140,8 +144,12 @@ void ClientWindow::buildJoinPage() {
     auto* presetH = new QHBoxLayout(presetRow);
     presetH->setContentsMargins(0, 0, 0, 0);
     relayPresetCombo_ = ui::quietWheel(new QComboBox(presetRow));
-    relayPresetCombo_->addItem(tr("Official Relay"), static_cast<int>(ui::RelayPreset::Production));
-    relayPresetCombo_->addItem(tr("Development Relay"), static_cast<int>(ui::RelayPreset::Development));
+    const bool devBuild = ui::isDevBuild(appVersion_.toStdString());
+    relayPresetCombo_->addItem(devBuild ? tr("Official Relay") : tr("Official Relay (Automatic)"),
+                               static_cast<int>(ui::RelayPreset::Production));
+    if (devBuild) {
+        relayPresetCombo_->addItem(tr("Development Relay"), static_cast<int>(ui::RelayPreset::Development));
+    }
     relayPresetCombo_->addItem(tr("Custom Server"), static_cast<int>(ui::RelayPreset::Custom));
     auto* probeBtn = new QPushButton(tr("Check Connection"), presetRow);
     presetH->addWidget(relayPresetCombo_, 1);
@@ -226,7 +234,7 @@ void ClientWindow::buildMatchPage() {
 
     auto* split = new QSplitter(Qt::Horizontal, page);
     runview::RunPageOptions rpOpts;
-    rpOpts.settings = &settings_;
+    rpOpts.settings = settings_.get();
     runPage_ = new runview::RunPage(host_, rpOpts, split);
     split->addWidget(runPage_);
 
@@ -253,16 +261,17 @@ void ClientWindow::buildMatchPage() {
 }
 
 void ClientWindow::loadSettings() {
-    displayNameEdit_->setText(settings_.value(QStringLiteral("client/displayName"), tr("Driver")).toString());
-    inviteEdit_->setText(settings_.value(QStringLiteral("client/lastInvite")).toString());
-    const int savedPreset = settings_.value(QStringLiteral("client/relayPreset"), 0).toInt();
-    const int idx = relayPresetCombo_->findData(savedPreset);
+    displayNameEdit_->setText(settings_->value(QStringLiteral("client/displayName"), tr("Driver")).toString());
+    inviteEdit_->setText(settings_->value(QStringLiteral("client/lastInvite")).toString());
+    const int savedPreset = settings_->value(QStringLiteral("client/relayPreset"), 0).toInt();
+    const auto eff = ui::effectiveRelayPreset(savedPreset, appVersion_.toStdString());
+    const int idx = relayPresetCombo_->findData(static_cast<int>(eff));
     if (idx >= 0) relayPresetCombo_->setCurrentIndex(idx);
-    relayHostEdit_->setText(settings_.value(QStringLiteral("client/customRelayHost")).toString());
-    relayPortSpin_->setValue(settings_.value(QStringLiteral("client/customRelayPort"), ui::kDefaultRelayPort).toInt());
+    relayHostEdit_->setText(settings_->value(QStringLiteral("client/customRelayHost")).toString());
+    relayPortSpin_->setValue(settings_->value(QStringLiteral("client/customRelayPort"), ui::kDefaultRelayPort).toInt());
     updateServerFields();
 
-    const QString savedMapJson = settings_.value(QStringLiteral("client/inputMap")).toString();
+    const QString savedMapJson = settings_->value(QStringLiteral("client/inputMap")).toString();
     if (!savedMapJson.isEmpty()) {
         core::config::JsonValueCodec json;
         if (auto pv = json.parse(savedMapJson.toStdString()); pv) {
@@ -272,33 +281,32 @@ void ClientWindow::loadSettings() {
 }
 
 void ClientWindow::saveSettings() const {
-    auto& mutableSettings = const_cast<QSettings&>(settings_);
-    mutableSettings.setValue(QStringLiteral("client/displayName"), displayNameEdit_->text().trimmed());
-    mutableSettings.setValue(QStringLiteral("client/lastInvite"), inviteEdit_->text().trimmed());
-    mutableSettings.setValue(QStringLiteral("client/relayPreset"), relayPresetCombo_->currentData().toInt());
-    mutableSettings.setValue(QStringLiteral("client/customRelayHost"), relayHostEdit_->text().trimmed());
-    mutableSettings.setValue(QStringLiteral("client/customRelayPort"), relayPortSpin_->value());
+    settings_->setValue(QStringLiteral("client/displayName"), displayNameEdit_->text().trimmed());
+    settings_->setValue(QStringLiteral("client/lastInvite"), inviteEdit_->text().trimmed());
+    settings_->setValue(QStringLiteral("client/relayPreset"), relayPresetCombo_->currentData().toInt());
+    settings_->setValue(QStringLiteral("client/customRelayHost"), relayHostEdit_->text().trimmed());
+    settings_->setValue(QStringLiteral("client/customRelayPort"), relayPortSpin_->value());
     core::config::JsonValueCodec json;
-    mutableSettings.setValue(QStringLiteral("client/inputMap"),
-                             QString::fromStdString(json.dump(inputMap_.toValue(), false)));
-    mutableSettings.sync();
+    settings_->setValue(QStringLiteral("client/inputMap"),
+                        QString::fromStdString(json.dump(inputMap_.toValue(), false)));
+    settings_->sync();
 }
 
 void ClientWindow::updateServerFields() {
     if (!serverForm_ || !customServerRow_) return;
-    const auto preset = static_cast<ui::RelayPreset>(relayPresetCombo_->currentData().toInt());
+    const auto preset = ui::effectiveRelayPreset(relayPresetCombo_->currentData().toInt(), appVersion_.toStdString());
     serverForm_->setRowVisible(customServerRow_, preset == ui::RelayPreset::Custom);
 }
 
 QString ClientWindow::activeRelayHost() const {
-    const auto preset = static_cast<ui::RelayPreset>(relayPresetCombo_->currentData().toInt());
+    const auto preset = ui::effectiveRelayPreset(relayPresetCombo_->currentData().toInt(), appVersion_.toStdString());
     if (preset == ui::RelayPreset::Development) return QString::fromStdString(ui::developmentRelayHost());
     if (preset == ui::RelayPreset::Custom) return relayHostEdit_->text().trimmed();
     return QString::fromStdString(ui::productionRelayHost());
 }
 
 std::uint16_t ClientWindow::activeRelayPort() const {
-    const auto preset = static_cast<ui::RelayPreset>(relayPresetCombo_->currentData().toInt());
+    const auto preset = ui::effectiveRelayPreset(relayPresetCombo_->currentData().toInt(), appVersion_.toStdString());
     return preset == ui::RelayPreset::Custom ? static_cast<std::uint16_t>(relayPortSpin_->value())
                                              : ui::kDefaultRelayPort;
 }

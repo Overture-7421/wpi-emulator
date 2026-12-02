@@ -17,6 +17,8 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 
+#include <memory>
+
 #include "client/remote_runtime_host.h"
 #include "runview/run_page.h"
 #include "wpiemu/core/match/manual_brain.h"
@@ -27,7 +29,8 @@ namespace wpiemu::app::client {
 class ClientWindow final : public QMainWindow {
     Q_OBJECT
 public:
-    ClientWindow(host::HostMatchRegistries registries, QString appVersion, QWidget* parent = nullptr);
+    ClientWindow(host::HostMatchRegistries registries, QString appVersion, QWidget* parent = nullptr,
+                 const QString& settingsFile = {});
     ~ClientWindow() override;
 
     // Introspection for offscreen UI tests.
@@ -58,7 +61,8 @@ private:
     void refreshMatchUi();
     static sdk::RobotConfig makeDefaultRobot();
 
-    QSettings settings_;
+    std::unique_ptr<QSettings> settings_;
+    QString appVersion_;
     RemoteRuntimeHost host_;
     sdk::RobotConfig robotConfig_;
     core::match::ManualInputMap inputMap_;

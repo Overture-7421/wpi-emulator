@@ -486,6 +486,17 @@ std::vector<WheelSample> MatchWorld::wheelsOf(RobotId id) const {
     return out;
 }
 
+std::optional<VisionSetup> MatchWorld::visionSetupOf(RobotId id) const {
+    const auto* s = findSlot(id);
+    if (!s || !s->vision) return std::nullopt;
+    return s->vision->setup();
+}
+
+bool MatchWorld::batteryBrownedOut(RobotId id) const {
+    const auto* s = findSlot(id);
+    return s != nullptr && s->battery.brownedOut();
+}
+
 void MatchWorld::stepRobotPrePhysics(RobotSlot& r, double dt) {
     // 1. Pull external actuator source (manual brain / network stream) if attached
     bool useDirectWheels = false;

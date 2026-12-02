@@ -9,10 +9,12 @@
 
 #include "host/multiplayer_client.h"
 #include "host/multiplayer_host.h"
+#include "host/multiplayer_robot_bridge.h"
 #include "wpiemu/core/mechanisms/mechanism_templates.h"
 #include "wpiemu/core/physics/chassis_simulator.h"
 #include "wpiemu/net/packet_socket.h"
 #include "wpiemu/sdk/game/builtin_plugins.h"
+#include "wpiemu/sdk/testing/device_fixtures.h"
 
 using namespace wpiemu;
 using namespace wpiemu::app::host;
@@ -459,4 +461,178 @@ TEST_CASE("2026 fuel rolling off the bump converges cleanly without reappearing 
     CHECK(hostP.z < 0.12f);                               // rolled off the bump onto the carpet
     CHECK(clientP.z < 0.12f);                             // client stayed on the carpet, did not reappear on top!
     CHECK(sdk::length(hostP - clientP) < 0.25f);          // converged with host!
+}
+
+TEST_CASE("MultiplayerRobotBridge drives host and emulator client robots in lock-step over IPC") {
+    class ScriptedIpcRobot final : public core::runtime::IRobotLink {
+    public:
+        ScriptedIpcRobot(core::runtime::MessageInbox& inbox, std::uint64_t linkId, double motorVolts)
+            : inbox_(inbox), linkId_(linkId), motorVolts_(motorVolts) {}
+
+        sdk::Status send(const sdk::proto::Message& message) override {
+            if (const auto* ack = std::get_if<sdk::proto::HelloAck>(&message)) {
+                helloAccepted = ack->accepted;
+                sessionId = ack->sessionId;
+                runEpoch = ack->runEpoch;
+                for (std::uint32_t i = 0; i < 4; ++i) {
+                    core::runtime::InboundEvent ann;
+                    ann.kind = core::runtime::InboundEvent::Kind::Message;
+                    ann.linkId = linkId_;
+                    ann.message = sdk::testing::talonFxAnnounce(i + 1u, static_cast<int>(i + 1));
+                    inbox_.push(std::move(ann));
+                }
+            } else if (const auto* ds = std::get_if<sdk::proto::DsState>(&message)) {
+                lastEnabled = ds->enabled;
+            } else if (const auto* sf = std::get_if<sdk::proto::SensorFrame>(&message)) {
+                ++sensorFrames;
+                sdk::proto::ActuatorFrame af;
+                af.sessionId = sf->sessionId;
+                af.runEpoch = sf->runEpoch;
+                af.tick = sf->tick;
+                af.ackTick = sf->tick;
+                af.robotLoopCount = sensorFrames;
+                const double volts = lastEnabled ? motorVolts_ : 0.0;
+                for (std::uint32_t i = 0; i < 4; ++i) {
+                    // Signal 1 is kMotorVoltage on talonFxAnnounce
+                    af.samples.push_back({sdk::DeviceId{i + 1u}, 1u, volts});
+                }
+                core::runtime::InboundEvent ev;
+                ev.kind = core::runtime::InboundEvent::Kind::Message;
+                ev.linkId = linkId_;
+                ev.message = std::move(af);
+                inbox_.push(std::move(ev));
+            }
+            return sdk::okStatus();
+        }
+        void close() override { open_ = false; }
+        bool connected() const override { return open_; }
+        std::string describe() const override { return "scripted-ipc-robot"; }
+
+        bool helloAccepted = false;
+        bool lastEnabled = false;
+        std::uint64_t sessionId = 0;
+        std::uint64_t runEpoch = 0;
+        std::uint64_t sensorFrames = 0;
+
+    private:
+        core::runtime::MessageInbox& inbox_;
+        std::uint64_t linkId_ = 1;
+        double motorVolts_ = 0.0;
+        bool open_ = true;
+    };
+
+    auto makeMappedSwerveBot = []() {
+        sdk::RobotConfig cfg = makeSwerveBot();
+        const char* names[4] = {"fl", "fr", "bl", "br"};
+        for (int i = 0; i < 4; ++i) {
+            sdk::SlotMapping m;
+            m.slot = {sdk::slot_owner::kDrivetrain, std::string(names[i]) + ".drive"};
+            m.device = sdk::testing::talonFxDescriptor(i + 1).key();
+            cfg.drivetrain.mappings.push_back(m);
+        }
+        return cfg;
+    };
+
+    E2ERegistries reg;
+    ManualWallClock clock;
+    net::ImpairedPacketHub hub(clock, net::NetworkImpairment{});
+
+    HostMatchOptions hopts;
+    hopts.appVersion = "1.0.0";
+    hopts.hostDisplayName = "IpcHost";
+    hopts.hostStation = sdk::proto::AllianceStation::Red1;
+    hopts.hostRobotConfig = makeMappedSwerveBot();
+    hopts.timeline = {0.05, 0.1, 0.0, 10.0};
+    hopts.socket = hub.bind("10.0.4.1", 7500);
+    hopts.wallClock = &clock;
+    auto host = MultiplayerHost::create(reg.view(), std::move(hopts)).value();
+
+    auto hostInbox = std::make_unique<core::runtime::MessageInbox>();
+    auto* hostInboxPtr = hostInbox.get();
+    auto hostRobot = std::make_shared<ScriptedIpcRobot>(*hostInboxPtr, 1, 8.0);
+    auto hostBridge = MultiplayerRobotBridge::createForInbox(std::move(hostInbox), 2000, false, &clock);
+    host->setLocalRobotHook(hostBridge->makeHook());
+    {
+        core::runtime::InboundEvent conn;
+        conn.kind = core::runtime::InboundEvent::Kind::Connected;
+        conn.linkId = 1;
+        conn.link = hostRobot;
+        hostInboxPtr->push(std::move(conn));
+
+        core::runtime::InboundEvent hello;
+        hello.kind = core::runtime::InboundEvent::Kind::Message;
+        hello.linkId = 1;
+        sdk::proto::Hello h;
+        h.protocolVersion = sdk::proto::kProtocolVersion;
+        h.programName = "HostIpcRobot";
+        hello.message = std::move(h);
+        hostInboxPtr->push(std::move(hello));
+    }
+
+    const auto invite = net::InviteLink::parse(host->inviteLinkString()).value();
+    ClientMatchOptions copts;
+    copts.invite = invite;
+    copts.appVersion = "1.0.0";
+    copts.displayName = "IpcClient";
+    copts.role = sdk::net::ClientRole::EmulatorPlayer;
+    copts.preferredAlliance = sdk::Alliance::Blue;
+    copts.robotConfig = makeMappedSwerveBot();
+    copts.socket = hub.bind("10.0.4.2", 7501);
+    copts.wallClock = &clock;
+    auto client = MultiplayerClient::create(reg.view(), std::move(copts)).value();
+
+    auto clientInbox = std::make_unique<core::runtime::MessageInbox>();
+    auto* clientInboxPtr = clientInbox.get();
+    auto clientRobot = std::make_shared<ScriptedIpcRobot>(*clientInboxPtr, 2, 8.0);
+    auto clientBridge = MultiplayerRobotBridge::createForInbox(std::move(clientInbox), 2000, false, &clock);
+    client->setLocalRobotHook(clientBridge->makeHook());
+    {
+        core::runtime::InboundEvent conn;
+        conn.kind = core::runtime::InboundEvent::Kind::Connected;
+        conn.linkId = 2;
+        conn.link = clientRobot;
+        clientInboxPtr->push(std::move(conn));
+
+        core::runtime::InboundEvent hello;
+        hello.kind = core::runtime::InboundEvent::Kind::Message;
+        hello.linkId = 2;
+        sdk::proto::Hello h;
+        h.protocolVersion = sdk::proto::kProtocolVersion;
+        h.programName = "ClientIpcRobot";
+        hello.message = std::move(h);
+        clientInboxPtr->push(std::move(hello));
+    }
+
+    for (int i = 0; i < 80 && client->sessionState() != ClientSessionState::Joined; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(false);
+        client->stepOnce(false);
+    }
+    REQUIRE(client->sessionState() == ClientSessionState::Joined);
+    client->setReady(true);
+    for (int i = 0; i < 40 && !host->allPlayersReady(); ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(false);
+        client->stepOnce(false);
+    }
+    REQUIRE(host->startMatch());
+
+    const sdk::Vec3 hostStart = host->world().poseOf(host->hostRobotId()).position;
+    const sdk::Vec3 clientStart = host->world().poseOf(client->assignedRobotId()).position;
+
+    for (int i = 0; i < 200; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        client->stepOnce(true);
+    }
+
+    CHECK(hostRobot->helloAccepted);
+    CHECK(clientRobot->helloAccepted);
+    CHECK(hostRobot->sensorFrames >= 150);
+    CHECK(clientRobot->sensorFrames >= 150);
+    CHECK(sdk::length(host->world().poseOf(host->hostRobotId()).position - hostStart) > 0.5f);
+    CHECK(sdk::length(host->world().poseOf(client->assignedRobotId()).position - clientStart) > 0.5f);
+
+    host->setLocalRobotHook({});
+    client->setLocalRobotHook({});
 }

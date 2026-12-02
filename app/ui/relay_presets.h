@@ -27,4 +27,18 @@ inline std::string relayHostForEnvironment(std::string_view env) {
 inline std::string productionRelayHost() { return relayHostForEnvironment("prod"); }
 inline std::string developmentRelayHost() { return relayHostForEnvironment("dev"); }
 
+// Development builds use the placeholder version "0.0.0" (see tools/release_version.py) or a "-dev" suffix.
+// Production release builds hide and ignore the Development relay preset, using Production automatically.
+inline bool isDevBuild(std::string_view appVersion) {
+    return appVersion.empty() || appVersion == "0.0.0" || appVersion.find("-dev") != std::string_view::npos;
+}
+
+inline RelayPreset effectiveRelayPreset(int storedPreset, std::string_view appVersion) {
+    if (storedPreset == static_cast<int>(RelayPreset::Custom)) return RelayPreset::Custom;
+    if (storedPreset == static_cast<int>(RelayPreset::Development) && isDevBuild(appVersion)) {
+        return RelayPreset::Development;
+    }
+    return RelayPreset::Production;
+}
+
 }  // namespace wpiemu::app::ui

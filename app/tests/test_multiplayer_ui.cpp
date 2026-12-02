@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
 #include <QApplication>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include "common/app_services.h"
@@ -11,6 +13,7 @@
 #include "shell/page_factory.h"
 #include "shell/settings_dialog.h"
 #include "test_support.h"
+#include "ui/relay_presets.h"
 #ifdef WPIEMU_HAS_CLIENT_UI
 #include "client/client_window.h"
 #endif
@@ -51,9 +54,11 @@ TEST_CASE("MultiplayerPanelModel hosts a direct match and simplified ClientWindo
     CHECK(invite.startsWith(QStringLiteral("wpiemu://direct/127.0.0.1:")));
 
 #ifdef WPIEMU_HAS_CLIENT_UI
+    QTemporaryDir tmpSettings;
     host::HostMatchRegistries regs{&env.services->plugins(), &env.services->mechanisms(),
                                    &env.services->drivetrains(), &env.services->tireModels(), nullptr, nullptr};
-    client::ClientWindow clientWin(regs, QStringLiteral(WPIEMU_APP_VERSION));
+    client::ClientWindow clientWin(regs, QStringLiteral(WPIEMU_APP_VERSION), nullptr,
+                                   tmpSettings.filePath(QStringLiteral("loopback.ini")));
     clientWin.inviteEdit()->setText(invite);
     clientWin.joinButton()->click();
     CHECK(clientWin.pages()->currentIndex() == 1);
@@ -114,9 +119,11 @@ TEST_CASE("Multiplayer UI hides raw relay endpoints unless Custom server is sele
     mpDlg.model().stopHosting();
 
 #ifdef WPIEMU_HAS_CLIENT_UI
+    QTemporaryDir tmpSettings;
     host::HostMatchRegistries regs{&env.services->plugins(), &env.services->mechanisms(),
                                    &env.services->drivetrains(), &env.services->tireModels(), nullptr, nullptr};
-    client::ClientWindow clientWin(regs, QStringLiteral(WPIEMU_APP_VERSION));
+    client::ClientWindow clientWin(regs, QStringLiteral(WPIEMU_APP_VERSION), nullptr,
+                                   tmpSettings.filePath(QStringLiteral("endpoints.ini")));
     for (int i = 0; i < clientWin.relayPresetCombo()->count(); ++i) {
         CHECK_FALSE(clientWin.relayPresetCombo()->itemText(i).contains(QStringLiteral("azurecontainer.io")));
     }
@@ -125,4 +132,88 @@ TEST_CASE("Multiplayer UI hides raw relay endpoints unless Custom server is sele
     clientWin.relayPresetCombo()->setCurrentIndex(clientWin.relayPresetCombo()->findData(2));
     CHECK_FALSE(clientWin.customServerWidget()->isHidden());
 #endif
+}
+
+TEST_CASE("Development relay option is shown only on dev builds; prod builds default to Production automatically") {
+    CHECK(ui::isDevBuild("0.0.0"));
+    CHECK(ui::isDevBuild("0.1.0-dev"));
+    CHECK_FALSE(ui::isDevBuild("1.0.0"));
+    CHECK_FALSE(ui::isDevBuild("0.9.4-rc1"));
+    CHECK(ui::effectiveRelayPreset(1, "0.0.0") == ui::RelayPreset::Development);
+    CHECK(ui::effectiveRelayPreset(1, "1.0.0") == ui::RelayPreset::Production);
+    CHECK(ui::effectiveRelayPreset(2, "1.0.0") == ui::RelayPreset::Custom);
+
+    // Dev build: SettingsDialog & ClientWindow show Development preset
+    GuiEnvironment devEnv;
+    SettingsDialog devSettings(devEnv.services->settings(), devEnv.services->probe(), devEnv.ui, nullptr, nullptr,
+                               QStringLiteral("0.0.0"));
+    CHECK(devSettings.relayPresetCombo()->findData(static_cast<int>(ui::RelayPreset::Development)) >= 0);
+
+    // Prod build: SettingsDialog hides Development and coerces any persisted Development setting to Official (Production)
+    AppSettingsData staleDev = devEnv.services->settings().data();
+    staleDev.relayPreset = static_cast<int>(ui::RelayPreset::Development);
+    devEnv.services->settings().update(staleDev);
+
+    SettingsDialog prodSettings(devEnv.services->settings(), devEnv.services->probe(), devEnv.ui, nullptr, nullptr,
+                                QStringLiteral("1.2.3"));
+    CHECK(prodSettings.relayPresetCombo()->findData(static_cast<int>(ui::RelayPreset::Development)) == -1);
+    CHECK(prodSettings.relayPresetCombo()->currentData().toInt() == static_cast<int>(ui::RelayPreset::Production));
+
+    AppServicesOptions prodOpts;
+    prodOpts.store = std::make_unique<MemoryKeyValueStore>();
+    prodOpts.appVersion = QStringLiteral("1.2.3");
+    prodOpts.demo = true;
+    AppServices prodServices(std::move(prodOpts));
+    AppSettingsData prodData = prodServices.settings().data();
+    prodData.relayPreset = static_cast<int>(ui::RelayPreset::Development);
+    prodServices.settings().update(prodData);
+    CHECK_FALSE(prodServices.multiplayer().isDevBuild());
+    CHECK(prodServices.multiplayer().configuredRelayPreset() == static_cast<int>(ui::RelayPreset::Production));
+    CHECK(prodServices.multiplayer().configuredRelayHost() == QString::fromStdString(ui::productionRelayHost()));
+
+#ifdef WPIEMU_HAS_CLIENT_UI
+    QTemporaryDir tmpSettings;
+    const QString iniPath = tmpSettings.filePath(QStringLiteral("prod_client.ini"));
+    {
+        QSettings seed(iniPath, QSettings::IniFormat);
+        seed.setValue(QStringLiteral("client/relayPreset"), static_cast<int>(ui::RelayPreset::Development));
+        seed.sync();
+    }
+    host::HostMatchRegistries regs{&devEnv.services->plugins(), &devEnv.services->mechanisms(),
+                                   &devEnv.services->drivetrains(), &devEnv.services->tireModels(), nullptr, nullptr};
+    client::ClientWindow devClient(regs, QStringLiteral("0.0.0"), nullptr,
+                                   tmpSettings.filePath(QStringLiteral("dev_client.ini")));
+    CHECK(devClient.relayPresetCombo()->findData(static_cast<int>(ui::RelayPreset::Development)) >= 0);
+
+    client::ClientWindow prodClient(regs, QStringLiteral("1.2.3"), nullptr, iniPath);
+    CHECK(prodClient.relayPresetCombo()->findData(static_cast<int>(ui::RelayPreset::Development)) == -1);
+    CHECK(prodClient.relayPresetCombo()->currentData().toInt() == static_cast<int>(ui::RelayPreset::Production));
+#endif
+}
+
+TEST_CASE("MainWindow opens live 3D multiplayer page and keeps hosting alive when modeless lobby closes") {
+    GuiEnvironment env;
+    ShellController controller(*env.services);
+    MainWindow win(*env.services, controller, env.ui, createShellPages(*env.services, env.ui, &controller));
+    CHECK(win.currentPage() == MainWindow::PageId::Welcome);
+
+    win.showMultiplayerDialog();
+    REQUIRE(win.multiplayerDialog() != nullptr);
+
+    sdk::RobotConfig cfg = env.services->multiplayer().activeRobotConfig();
+    REQUIRE(env.services->multiplayer()
+                .startHosting(QStringLiteral("Host"), false, QString(), 0, true, QString(), cfg,
+                              QStringLiteral("127.0.0.1"))
+                .ok());
+    CHECK(win.currentPage() == MainWindow::PageId::Multiplayer);
+    CHECK(env.services->multiplayer().runtimeHost().latestSnapshot() != nullptr);
+
+    // Closing the modeless lobby dialog must NOT stop hosting.
+    win.multiplayerDialog()->close();
+    CHECK(env.services->multiplayer().hosting());
+    CHECK(win.currentPage() == MainWindow::PageId::Multiplayer);
+
+    env.services->multiplayer().stopHosting();
+    CHECK_FALSE(env.services->multiplayer().active());
+    CHECK(win.currentPage() == MainWindow::PageId::Welcome);
 }

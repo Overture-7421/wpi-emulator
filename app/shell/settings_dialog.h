@@ -22,7 +22,7 @@ class SettingsDialog : public QDialog {
     Q_OBJECT
 public:
     SettingsDialog(AppSettings& settings, const ISystemProbe& probe, const UiResources& ui, QWidget* parent = nullptr,
-                   ToolchainProvisioner* java = nullptr);
+                   ToolchainProvisioner* java = nullptr, QString appVersion = {});
 
     AppSettingsData collect() const;
     // Problems in the current input; non-empty disables OK.
@@ -53,6 +53,7 @@ private:
     AppSettings& settings_;
     const ISystemProbe& probe_;
     ToolchainProvisioner* java_;
+    QString appVersion_;
     QLabel* javaStatus_ = nullptr;
     QPushButton* removeJava_ = nullptr;
     QComboBox* theme_;

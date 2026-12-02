@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -102,6 +103,9 @@ public:
     void setHostJoysticks(const std::array<sdk::proto::JoystickState, 6>& joysticks);
 
     // ---- local robot IPC hook (for host player running unmodified WPILib robot code) ------
+    using LocalRobotHook = std::function<void(core::match::MatchWorld& world, sdk::RobotId localRobotId,
+                                              const sdk::proto::DsState& ds, bool preTick)>;
+    void setLocalRobotHook(LocalRobotHook hook);
     void applyHostActuatorFrame(const sdk::proto::ActuatorFrame& frame);
     bool buildHostSensorFrame(sdk::proto::SensorFrame& out, bool fullFrame);
     sdk::proto::DsState hostDriverStation() const;
@@ -168,6 +172,7 @@ private:
     bool spectatorsEnabled_ = true;
     std::array<sdk::proto::JoystickState, 6> hostJoysticks_{};
     core::match::ManualBrain* hostManualBrain_ = nullptr;
+    LocalRobotHook localRobotHook_;
     std::string hostConfigJson_;
 
     std::map<sdk::net::PeerId, PeerSlot> peers_;

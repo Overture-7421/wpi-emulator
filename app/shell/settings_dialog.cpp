@@ -14,11 +14,18 @@
 
 namespace wpiemu::app {
 
-SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe, const UiResources& ui, QWidget* parent, ToolchainProvisioner* java)
+SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe, const UiResources& ui, QWidget* parent, ToolchainProvisioner* java, QString appVersion)
     : QDialog(parent),
       settings_(settings),
       probe_(probe),
       java_(java),
+      appVersion_(appVersion.isEmpty()
+#ifdef WPIEMU_APP_VERSION
+                      ? QStringLiteral(WPIEMU_APP_VERSION)
+#else
+                      ? QStringLiteral("0.0.0")
+#endif
+                      : std::move(appVersion)),
       theme_(ui::quietWheel(new QComboBox)),
       units_(ui::quietWheel(new QComboBox)),
       rate_(ui::quietWheel(new QComboBox)),
@@ -115,9 +122,13 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
     generalLayout->addSpacing(12);
     generalLayout->addWidget(makeLabel(tr("Experimental"), "section"));
     generalLayout->addWidget(multiplayer_);
-    relayPreset_->addItem(tr("Official (Production)"), 0);
-    relayPreset_->addItem(tr("Development (Testing)"), 1);
-    relayPreset_->addItem(tr("Custom server"), 2);
+    const bool devBuild = ui::isDevBuild(appVersion_.toStdString());
+    relayPreset_->addItem(devBuild ? tr("Official (Production)") : tr("Official (Automatic)"),
+                          static_cast<int>(ui::RelayPreset::Production));
+    if (devBuild) {
+        relayPreset_->addItem(tr("Development (Testing)"), static_cast<int>(ui::RelayPreset::Development));
+    }
+    relayPreset_->addItem(tr("Custom server"), static_cast<int>(ui::RelayPreset::Custom));
     customRelayHost_->setPlaceholderText(tr("relay.example.com"));
     relayForm_ = new QFormLayout;
     relayForm_->addRow(tr("Relay server"), relayPreset_);
@@ -184,9 +195,10 @@ void SettingsDialog::load(const AppSettingsData& d) {
     volume_->setValue(d.soundVolumePercent);
     volume_->setEnabled(d.soundEffects);
     multiplayer_->setChecked(d.experimentalMultiplayer);
-    relayPreset_->setCurrentIndex(std::max(0, relayPreset_->findData(d.relayPreset)));
+    const auto effectivePreset = ui::effectiveRelayPreset(d.relayPreset, appVersion_.toStdString());
+    relayPreset_->setCurrentIndex(std::max(0, relayPreset_->findData(static_cast<int>(effectivePreset))));
     customRelayHost_->setText(d.customRelayHost);
-    if (relayForm_ != nullptr) relayForm_->setRowVisible(customRelayHost_, d.relayPreset == 2);
+    if (relayForm_ != nullptr) relayForm_->setRowVisible(customRelayHost_, effectivePreset == ui::RelayPreset::Custom);
 }
 
 AppSettingsData SettingsDialog::collect() const {
