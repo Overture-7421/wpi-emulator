@@ -29,6 +29,8 @@ public:
 
     // 0 = refused (body cap reached or the world refused the body).
     std::uint32_t spawn(const sdk::Vec3& position, const SpawnOptions& options);
+    // Spawns a fuel body at an explicit stable id (client replica reconciliation).
+    bool spawnWithId(std::uint32_t id, const sdk::Vec3& position, const SpawnOptions& options);
     void despawn(std::uint32_t id);
     void clear();
     // Restores robot collisions of ghosted fuel whose time has come.
@@ -36,6 +38,8 @@ public:
 
     bool alive(std::uint32_t id) const;
     sdk::Vec3 position(std::uint32_t id) const;
+    sdk::Vec3 velocity(std::uint32_t id) const;
+    void setState(std::uint32_t id, const sdk::Vec3& position, const sdk::Vec3& velocity);
     sdk::BodyId bodyOf(std::uint32_t id) const { return alive(id) ? slots_[id - 1].body : sdk::BodyId{}; }
     std::size_t count() const { return alive_; }
 
@@ -44,6 +48,16 @@ public:
     void forEach(Fn&& fn) const {
         for (std::size_t i = 0; i < slots_.size(); ++i)
             if (slots_[i].alive) fn(static_cast<std::uint32_t>(i + 1), world_.pose(slots_[i].body).position);
+    }
+
+    // fn(id, position, velocity) for every live fuel in id order.
+    template <class Fn>
+    void forEachState(Fn&& fn) const {
+        for (std::size_t i = 0; i < slots_.size(); ++i)
+            if (slots_[i].alive) {
+                const sdk::BodyId b = slots_[i].body;
+                fn(static_cast<std::uint32_t>(i + 1), world_.pose(b).position, world_.linearVelocity(b));
+            }
     }
 
 private:

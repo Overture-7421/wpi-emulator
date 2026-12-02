@@ -83,6 +83,79 @@ void Game2026State::buildZones(sdk::SimContext& ctx) {
     }
 }
 
+void Game2026State::buildRobotZones(RobotFuelState& rf, const sdk::RobotConfig& cfg) {
+    rf.zones.clear();
+    rf.intakes.clear();
+    rf.shooters.clear();
+    for (const sdk::ZoneConfig& zone : cfg.zones) {
+        if (zone.kind == kPickupKind) {
+            auto pickup = std::make_unique<PickupZoneRuntime>(zone);
+            rf.intakes.push_back(pickup.get());
+            rf.zones.push_back(std::move(pickup));
+        } else if (zone.kind == kShooterKind) {
+            auto shooter = std::make_unique<ShooterZoneRuntime>(zone);
+            rf.shooters.push_back(shooter.get());
+            rf.zones.push_back(std::move(shooter));
+        }
+    }
+}
+
+Game2026State::RobotFuelState* Game2026State::findRobotFuel(sdk::RobotId id) {
+    for (RobotFuelState& rf : robotStates_)
+        if (rf.id == id) return &rf;
+    return nullptr;
+}
+
+const Game2026State::RobotFuelState* Game2026State::findRobotFuel(sdk::RobotId id) const {
+    for (const RobotFuelState& rf : robotStates_)
+        if (rf.id == id) return &rf;
+    return nullptr;
+}
+
+void Game2026State::onRobotAdded(sdk::SimContext& ctx, const sdk::RobotView& robot) {
+    if (!robot.id.valid()) return;
+    if (findRobotFuel(robot.id) != nullptr) return;
+    RobotFuelState rf;
+    rf.id = robot.id;
+    GameConfig rcfg = config_;
+    if (robot.config != nullptr) {
+        if (const sdk::PluginSection* sec = robot.config->findPlugin(game_2026::pluginId()))
+            rcfg = parseConfig(sec->data);
+        buildRobotZones(rf, *robot.config);
+    }
+    rf.capacity = rcfg.capacity;
+    rf.preload = rcfg.preloadFuel;
+    rf.meter = std::min(rf.preload, rf.capacity);
+    robotStates_.push_back(std::move(rf));
+    syncPrimaryMeters(ctx);
+}
+
+void Game2026State::onRobotRemoved(sdk::SimContext& ctx, sdk::RobotId robot) {
+    std::erase_if(robotStates_, [&](const RobotFuelState& rf) { return rf.id == robot; });
+    syncPrimaryMeters(ctx);
+}
+
+void Game2026State::syncPrimaryMeters(sdk::SimContext& ctx) {
+    if (ctx.robots() == nullptr) return;
+    const sdk::RobotView* primary = ctx.robots()->primary();
+    if (!primary) return;
+    ownAlliance_ = primary->alliance();
+    if (const RobotFuelState* rf = findRobotFuel(primary->id)) {
+        meter_ = rf->meter;
+        shots_ = rf->shots;
+    }
+}
+
+int Game2026State::fuelInRobot(sdk::RobotId robot) const {
+    if (const RobotFuelState* rf = findRobotFuel(robot)) return rf->meter;
+    return meter_;
+}
+
+int Game2026State::shotsFired(sdk::RobotId robot) const {
+    if (const RobotFuelState* rf = findRobotFuel(robot)) return rf->shots;
+    return shots_;
+}
+
 void Game2026State::stepZones(sdk::SimContext& ctx, double dt) {
     sdk::IMechanismDirectory* dir = ctx.mechanisms();
     std::vector<std::string> missing;
@@ -101,6 +174,10 @@ void Game2026State::stepZones(sdk::SimContext& ctx, double dt) {
 
 void Game2026State::reset(sdk::SimContext& ctx) {
     buildZones(ctx);
+    robotStates_.clear();
+    if (ctx.robots() != nullptr) {
+        for (const sdk::RobotView& r : ctx.robots()->robots()) onRobotAdded(ctx, r);
+    }
     pool_.clear();
     pending_.clear();
     hits_.clear();
@@ -116,6 +193,7 @@ void Game2026State::reset(sdk::SimContext& ctx) {
     for (OutpostState& o : outposts_) o = OutpostState{config_.outpostChuteFuel, 0.0};
 
     for (const sdk::Vec3& p : initialFuelPositions(config_, layout_)) pool_.spawn(p, {});
+    syncPrimaryMeters(ctx);
     refreshPositions();
 }
 
@@ -155,9 +233,24 @@ void Game2026State::step(sdk::SimContext& ctx, double dt) {
 
     handleSensorEvents(ctx);
     despawnOutOfPlay(ctx);
-    stepZones(ctx, dt);
-    stepShooters(ctx);
-    stepIntakes(ctx);
+    if (ctx.robots() != nullptr) {
+        for (const sdk::RobotView& view : ctx.robots()->robots()) {
+            RobotFuelState* rf = findRobotFuel(view.id);
+            if (!rf) {
+                onRobotAdded(ctx, view);
+                rf = findRobotFuel(view.id);
+            }
+            if (!rf) continue;
+            stepRobotZones(ctx, *rf, view, dt);
+            stepRobotShooters(ctx, *rf, view);
+            stepRobotIntakes(ctx, *rf, view);
+        }
+        syncPrimaryMeters(ctx);
+    } else {
+        stepZones(ctx, dt);
+        stepShooters(ctx);
+        stepIntakes(ctx);
+    }
     stepRecycling(ctx, dt);
     stepHumanPlayers(ctx, dt);
     refreshPositions();
@@ -344,9 +437,177 @@ void Game2026State::stepHumanPlayers(sdk::SimContext& ctx, double dt) {
     }
 }
 
+void Game2026State::stepRobotZones(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view, double dt) {
+    sdk::IMechanismDirectory* dir = view.mechanisms;
+    sdk::SimContext robotCtx(sdk::SimContextServices{
+        ctx.physics(), ctx.clock(), ctx.devices(), ctx.logger(),
+        view.config != nullptr ? *view.config : ctx.config(), ctx.rng(),
+        view.driverStation != nullptr ? *view.driverStation : ctx.driverStation(),
+        view.chassisBody, dir, nullptr, &ctx.sounds(), ctx.robots()});
+    std::vector<std::string> missing;
+    for (const std::unique_ptr<FuelZoneRuntime>& zone : rf.zones) {
+        const sdk::ZoneConfig& cfg = zone->config();
+        sdk::Pose3 attachment;
+        if (!cfg.attachment.onChassis() && dir != nullptr)
+            if (const auto p = dir->linkPoseInChassis(cfg.attachment.parentMechanismId, cfg.attachment.parentLink))
+                attachment = *p;
+        missing.clear();
+        const bool held = sdk::evaluateActivation(cfg.activation, dir, &missing);
+        for (const std::string& mechanism : missing) zone->warnMissing(robotCtx, mechanism);
+        zone->update(robotCtx, attachment * cfg.local, held, dt);
+    }
+}
+
+void Game2026State::stepRobotShooters(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view) {
+    if (rf.shooters.empty() || !view.chassisBody.valid()) return;
+    const sdk::Pose3 chassis = ctx.physics().pose(view.chassisBody);
+    const sdk::SimTimeUs now = ctx.clock().simTimeUs();
+    const sdk::SimTimeUs ghostUntil = config_.shotGhostS > 0.f ? now + sdk::secondsToUs(config_.shotGhostS) : 0;
+    const float spacing = 2.f * dim::kFuelRadiusM + 0.01f;
+
+    for (IFuelShooterPort* shooter : rf.shooters) {
+        if (rf.meter <= 0) break;
+        if (!shooter->feeding()) continue;
+        const int shots = std::min(shooter->shotBudget(), rf.meter);
+        if (shots <= 0) continue;
+        const ShotSolution sol = shooter->solution();
+        const sdk::Vec3 muzzle = chassis.transformPoint(sol.muzzleInChassis);
+        const sdk::Vec3 baseDir = chassis.transformVector(sol.directionInChassis);
+        const sdk::Vec3 lateral = chassis.transformVector(sol.lateralInChassis);
+        const int lanes = std::max(1, sol.parallelBalls);
+
+        int fired = 0;
+        for (int k = 0; k < shots; ++k) {
+            const int row = k / lanes;
+            const int lane = k % lanes;
+            const int rowSize = std::min(lanes, shots - row * lanes);
+            const float offset = (static_cast<float>(lane) - 0.5f * static_cast<float>(rowSize - 1)) * spacing;
+            const sdk::Vec3 spawnPos = muzzle - baseDir * (spacing * static_cast<float>(row)) + lateral * offset;
+
+            sdk::Vec3 robotVelocity;
+            if (sol.inheritRobotVelocity) robotVelocity = ctx.physics().pointVelocity(view.chassisBody, spawnPos);
+
+            sdk::Vec3 dir = baseDir;
+            if (sol.aimJitterRad > 0.0) {
+                const double yawJitter = ctx.rng().uniform(-sol.aimJitterRad, sol.aimJitterRad);
+                const double pitchJitter = ctx.rng().uniform(-sol.aimJitterRad, sol.aimJitterRad);
+                dir = perturbDirection(dir, yawJitter, pitchJitter);
+            }
+            double speed = sol.exitSpeedMps;
+            if (sol.speedJitter > 0.0) speed *= 1.0 + ctx.rng().uniform(-sol.speedJitter, sol.speedJitter);
+
+            FuelPool::SpawnOptions options;
+            options.velocity = dir * static_cast<float>(speed) + robotVelocity;
+            options.fast = true;
+            options.ghostUntilUs = ghostUntil;
+            if (pool_.spawn(spawnPos, options) == 0) break;
+            ++fired;
+        }
+        rf.meter -= fired;
+        rf.shots += fired;
+        shooter->consumeShots(fired);
+    }
+}
+
+void Game2026State::stepRobotIntakes(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view) {
+    if (rf.intakes.empty() || !view.chassisBody.valid()) return;
+    const sdk::Pose3 chassis = ctx.physics().pose(view.chassisBody);
+    struct Candidate {
+        float distSq;
+        std::uint32_t id;
+    };
+    std::vector<Candidate> candidates;
+
+    for (IFuelIntakePort* intake : rf.intakes) {
+        const int room = rf.capacity - rf.meter;
+        if (room <= 0) break;
+        if (!intake->pickupActive()) continue;
+        const int budget = std::min(intake->pickupBudget(), room);
+        if (budget <= 0) continue;
+
+        const sdk::Box3 zone = intake->zoneInChassis();
+        const sdk::Pose3 inv = (chassis * zone.pose).inverse();
+        const sdk::Vec3 half = zone.sizeM * 0.5f;
+        candidates.clear();
+        pool_.forEach([&](std::uint32_t id, const sdk::Vec3& p) {
+            const sdk::Vec3 local = inv.transformPoint(p);
+            if (std::fabs(local.x) <= half.x && std::fabs(local.y) <= half.y && std::fabs(local.z) <= half.z)
+                candidates.push_back({sdk::dot(local, local), id});
+        });
+        if (candidates.empty()) continue;
+        std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+            return a.distSq != b.distSq ? a.distSq < b.distSq : a.id < b.id;
+        });
+        const int taken = std::min(budget, static_cast<int>(candidates.size()));
+        for (int i = 0; i < taken; ++i) pool_.despawn(candidates[static_cast<std::size_t>(i)].id);
+        rf.meter += taken;
+        intake->consumePickups(taken);
+    }
+}
+
 void Game2026State::refreshPositions() {
     fuelPositions_.clear();
-    pool_.forEach([&](std::uint32_t, const sdk::Vec3& p) { fuelPositions_.push_back(p); });
+    fuelIds_.clear();
+    pool_.forEach([&](std::uint32_t id, const sdk::Vec3& p) {
+        fuelIds_.push_back(id);
+        fuelPositions_.push_back(p);
+    });
+}
+
+void Game2026State::exportEntities(std::vector<sdk::ReplicatedEntity>& out) const {
+    pool_.forEachState([&](std::uint32_t id, const sdk::Vec3& p, const sdk::Vec3& v) {
+        sdk::ReplicatedEntity e;
+        e.id = id;
+        e.group = 0;
+        e.position = p;
+        e.velocity = v;
+        e.sleeping = sdk::dot(v, v) < 1e-4f;
+        out.push_back(e);
+    });
+}
+
+void Game2026State::reconcileEntities(sdk::SimContext&, std::span<const sdk::ReplicatedEntity> authoritative,
+                                      bool completeSet, float blendAlpha, float snapThresholdM) {
+    constexpr float kDeadbandM = 0.03f;
+    for (const sdk::ReplicatedEntity& e : authoritative) {
+        if (e.group != 0 || e.id == 0) continue;
+        if (!pool_.alive(e.id)) {
+            FuelPool::SpawnOptions opt;
+            opt.velocity = e.velocity;
+            (void)pool_.spawnWithId(e.id, e.position, opt);
+            continue;
+        }
+        const sdk::Vec3 curPos = pool_.position(e.id);
+        const sdk::Vec3 delta = e.position - curPos;
+        const float dist = sdk::length(delta);
+        if (dist > snapThresholdM) {
+            pool_.setState(e.id, e.position, e.velocity);
+        } else if (dist > kDeadbandM) {
+            const sdk::Vec3 curVel = pool_.velocity(e.id);
+            pool_.setState(e.id, curPos + delta * blendAlpha, curVel + (e.velocity - curVel) * blendAlpha);
+        }
+    }
+    if (completeSet) {
+        scratchIds_.clear();
+        pool_.forEach([&](std::uint32_t id, const sdk::Vec3&) {
+            const bool found = std::any_of(authoritative.begin(), authoritative.end(),
+                                           [id](const sdk::ReplicatedEntity& e) { return e.group == 0 && e.id == id; });
+            if (!found) scratchIds_.push_back(id);
+        });
+        for (const std::uint32_t id : scratchIds_) pool_.despawn(id);
+    }
+    refreshPositions();
+}
+
+std::optional<double> Game2026State::gameValueForRobot(sdk::RobotId robot, std::string_view id) const {
+    if (const RobotFuelState* rf = findRobotFuel(robot)) {
+        if (id == game_value::kFuelCount) return static_cast<double>(rf->meter);
+        if (id == game_value::kFuelCapacity) return static_cast<double>(rf->capacity);
+        if (id == game_value::kFuelFraction)
+            return rf->capacity > 0 ? static_cast<double>(rf->meter) / rf->capacity : 0.0;
+        return std::nullopt;
+    }
+    return gameValue(id);
 }
 
 std::optional<std::string> Game2026State::gameSpecificMessage() const {
@@ -369,6 +630,7 @@ void Game2026State::publish(sdk::SnapshotBuilder& out) const {
     fuel.radiusM = dim::kFuelRadiusM;
     fuel.color = "#ffd000";
     fuel.positions = fuelPositions_;
+    fuel.entityIds = fuelIds_;
     out.addEntityGroup(std::move(fuel));
     for (const std::unique_ptr<FuelZoneRuntime>& zone : zones_) out.addZone({zone->id(), zone->active()});
 

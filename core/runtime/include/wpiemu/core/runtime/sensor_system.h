@@ -29,6 +29,8 @@ public:
     bool empty() const { return config_.sensors.empty(); }
     // `state` may be null (no game plugin): every sensor then reads idle.
     void step(const sdk::IGameState* state, sdk::ISensorWriter& hub);
+    // Multi-robot variant reading IGameState::gameValueForRobot(robot, source).
+    void stepForRobot(sdk::RobotId robot, const sdk::IGameState* state, sdk::ISensorWriter& hub);
     // One warning per sensor whose source was unavailable in the last step ("sensor_source_unavailable").
     std::vector<sdk::HubWarning> warnings() const;
     // Adds every sensor's latest state to the snapshot (idle/unavailable before the first step).
