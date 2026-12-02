@@ -29,6 +29,9 @@ target_link_libraries(wpiemu_app PRIVATE
     wpiemu_app_common
     wpiemu_core wpiemu_ipc wpiemu_sdk wpiemu_plugins_builtin
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Quick3D Qt6::QuickWidgets)
+if(WIN32)
+    target_link_libraries(wpiemu_app PRIVATE winmm)
+endif()
 target_compile_definitions(wpiemu_app PRIVATE WPIEMU_APP_VERSION="${PROJECT_VERSION}")
 wpiemu_target_defaults(wpiemu_app)
 set_target_properties(wpiemu_app PROPERTIES

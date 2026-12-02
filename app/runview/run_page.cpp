@@ -161,6 +161,7 @@ void RunPage::build() {
     });
 
     pollTimer_ = new QTimer(this);
+    pollTimer_->setTimerType(Qt::PreciseTimer);
     cameraClock_.start();
     pollTimer_->setInterval(kPollMs);
     connect(pollTimer_, &QTimer::timeout, this, [this] { pollNow(); });
@@ -504,6 +505,9 @@ void RunPage::pollNow() {
         hud_.update(s);
         if (stateWindow_->isVisible()) stateWindow_->showSnapshot(s);
         refreshControls(s);
+    } else if (s != nullptr) {
+        // Sub-snapshot 144 Hz interpolation between physics/network frames so 144 Hz displays stay smooth.
+        scene_.advanceFrame(cameraDt);
     }
     scene_.advanceCamera(cameraDt);
 

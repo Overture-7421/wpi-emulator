@@ -68,6 +68,11 @@ public:
     virtual std::pair<int, int> allianceScores() const { return {0, 0}; }
     // Count of game pieces currently held by `robot` (for match replication without naming any season key).
     virtual std::uint16_t robotHeldPieceCount(RobotId /*robot*/) const { return 0; }
+    // Reconciles a robot's local held-piece count on a client replica from host-authoritative state.
+    virtual void reconcileRobotHeldPieces(RobotId /*robot*/, std::uint16_t /*authoritativeCount*/) {}
+    // True for HUD keys that belong to the focused/local robot (e.g. its own game-piece storage or
+    // shot counter) and must NOT be broadcast from the host robot to overwrite other players' HUDs.
+    virtual bool isRobotLocalHudKey(std::string_view /*key*/) const { return false; }
 };
 
 }  // namespace wpiemu::sdk

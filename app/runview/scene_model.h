@@ -149,6 +149,7 @@ public:
     // Updates the list from a snapshot's robots span. When `skipLocal` is true, omits the robot
     // flagged `isLocal` (rendered by the main SceneModel robot node).
     void update(std::span<const sdk::RobotSnapshot> robots, bool skipLocal);
+    void advanceFrame(float extrapS);
     void clear();
 
 private:
@@ -159,6 +160,9 @@ private:
         QColor allianceColor;
         QVector3D position;
         QQuaternion rotation;
+        sdk::Pose3 basePose;
+        sdk::Vec3 linearVelocity;
+        sdk::Vec3 angularVelocity;
         bool connected = true;
         bool enabled = false;
         std::shared_ptr<const sdk::RobotConfig> config;
@@ -307,6 +311,7 @@ public:
     void restoreView(const CameraView& view);
     void setDriverStation(sdk::Alliance alliance, int number);
     void setFollowRobot(bool follow);
+    void advanceFrame(double dtSeconds);
     void advanceCamera(double dtSeconds);
 
 signals:
@@ -343,6 +348,11 @@ private:
 
     QVector3D chassisPosition_;
     QQuaternion chassisRotation_;
+    sdk::Pose3 baseChassisPose_;
+    sdk::Vec3 chassisLinearVel_;
+    sdk::Vec3 chassisAngularVel_;
+    float extrapAgeS_ = 0.f;
+    bool paused_ = false;
     bool robotVisible_ = false;
     QVector3D cameraPosition_;
     QQuaternion cameraRotation_;

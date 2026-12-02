@@ -679,6 +679,18 @@ void MatchWorld::despawnEntities(std::span<const std::uint32_t> ids) {
     if (gameState_ && !ids.empty()) gameState_->despawnEntities(*worldCtx_, ids);
 }
 
+void MatchWorld::reconcileRobotHeldPieces(RobotId id, std::uint16_t authoritativeCount) {
+    if (gameState_ && id.valid()) gameState_->reconcileRobotHeldPieces(id, authoritativeCount);
+}
+
+void MatchWorld::setRobotPoseAndVelocity(RobotId id, const Pose3& pose, const Vec3& linearVel, const Vec3& angularVel) {
+    RobotSlot* r = findSlot(id);
+    if (!r || !r->chassis.body.valid()) return;
+    world_->setPose(r->chassis.body, pose);
+    world_->setLinearVelocity(r->chassis.body, linearVel);
+    world_->setAngularVelocity(r->chassis.body, angularVel);
+}
+
 ReconcileResult MatchWorld::reconcileRobot(RobotId id, const Pose3& targetPose, const Vec3& targetLinearVel,
                                            const Vec3& targetAngularVel, const ReconcileParams& params) {
     ReconcileResult res;

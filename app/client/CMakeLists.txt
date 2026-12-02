@@ -25,6 +25,9 @@ qt_add_executable(wpiemu_client main.cpp)
 target_link_libraries(wpiemu_client PRIVATE
     wpiemu_app_client
     wpiemu_plugins_builtin)
+if(WIN32)
+    target_link_libraries(wpiemu_client PRIVATE winmm)
+endif()
 target_compile_definitions(wpiemu_client PRIVATE WPIEMU_APP_VERSION="${PROJECT_VERSION}")
 wpiemu_target_defaults(wpiemu_client)
 set_target_properties(wpiemu_client PROPERTIES WIN32_EXECUTABLE OFF)

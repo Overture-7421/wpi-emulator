@@ -72,6 +72,10 @@ public:
         const int c = fuelInRobot(robot);
         return static_cast<std::uint16_t>(c > 0 ? c : 0);
     }
+    void reconcileRobotHeldPieces(sdk::RobotId robot, std::uint16_t authoritativeCount) override;
+    bool isRobotLocalHudKey(std::string_view key) const override {
+        return key == hud::kFuelCount || key == hud::kFuelCapacity || key == hud::kShots;
+    }
     // ---- read-only view for HUD, tests and tools ----------------------------------------------
     const GameConfig& config() const { return config_; }
     int fuelInRobot() const { return meter_; }
@@ -148,6 +152,7 @@ private:
     int meter_ = 0;
     int shots_ = 0;
     int lost_ = 0;
+    sdk::RobotId primaryRobotId_;
     std::vector<PendingRelease> pending_;
     std::array<OutpostState, 2> outposts_{};
 

@@ -321,6 +321,9 @@ void RemoteRobotModel::update(std::span<const sdk::RobotSnapshot> robots, bool s
             e.allianceColor = colorForStation(r.station);
             e.position = toQt(r.chassis.pose.position);
             e.rotation = toQt(r.chassis.pose.rotation);
+            e.basePose = r.chassis.pose;
+            e.linearVelocity = r.chassis.linearVelocity;
+            e.angularVelocity = r.chassis.angularVelocity;
             e.connected = r.connected;
             e.enabled = r.enabled;
             e.config = r.config ? r.config : fallbackConfig();
@@ -341,6 +344,9 @@ void RemoteRobotModel::update(std::span<const sdk::RobotSnapshot> robots, bool s
         const QQuaternion rot = toQt(r.chassis.pose.rotation);
         const QString name = QString::fromStdString(r.displayName);
         const QString st = formatStation(r.station);
+        e.basePose = r.chassis.pose;
+        e.linearVelocity = r.chassis.linearVelocity;
+        e.angularVelocity = r.chassis.angularVelocity;
         const bool changed = pos != e.position || rot != e.rotation || name != e.displayName || st != e.stationLabel ||
                              r.connected != e.connected || r.enabled != e.enabled;
         if (changed) {
@@ -356,6 +362,29 @@ void RemoteRobotModel::update(std::span<const sdk::RobotSnapshot> robots, bool s
         }
         if (e.rig.updateState(r.chassis.pose, r.wheels, r.mechanisms, true)) {
             e.parts->updatePoses(e.rig.parts(), e.rig.changed());
+        }
+    }
+}
+
+void RemoteRobotModel::advanceFrame(float extrapS) {
+    if (extrapS <= 0.f) return;
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+        Entry& e = entries_[i];
+        const float linSq = sdk::dot(e.linearVelocity, e.linearVelocity);
+        const float angAbs = std::abs(e.angularVelocity.z);
+        if (linSq < 1e-6f && angAbs < 1e-4f) continue;
+
+        const sdk::Vec3 p = e.basePose.position + e.linearVelocity * extrapS;
+        const sdk::Quat q =
+            angAbs > 1e-4f ? (sdk::Quat::fromYaw(e.angularVelocity.z * extrapS) * e.basePose.rotation).normalized()
+                           : e.basePose.rotation;
+        const QVector3D nextPos = toQt(p);
+        const QQuaternion nextRot = toQt(q);
+        if (nextPos != e.position || nextRot != e.rotation) {
+            e.position = nextPos;
+            e.rotation = nextRot;
+            const QModelIndex idx = index(static_cast<int>(i));
+            emit dataChanged(idx, idx, {PositionRole, RotationRole});
         }
     }
 }
@@ -486,6 +515,32 @@ void SceneModel::setFollowRobot(bool follow) {
     emit followRobotChanged();
 }
 
+void SceneModel::advanceFrame(double dtSeconds) {
+    if (paused_ || dtSeconds <= 0.0) return;
+    constexpr float kMaxExtrapS = 0.025f;
+    extrapAgeS_ = std::min(extrapAgeS_ + static_cast<float>(dtSeconds), kMaxExtrapS);
+
+    if (robotVisible_) {
+        const float linSq = sdk::dot(chassisLinearVel_, chassisLinearVel_);
+        const float angAbs = std::abs(chassisAngularVel_.z);
+        if (linSq > 1e-6f || angAbs > 1e-4f) {
+            const sdk::Vec3 p = baseChassisPose_.position + chassisLinearVel_ * extrapAgeS_;
+            const sdk::Quat q =
+                angAbs > 1e-4f ? (sdk::Quat::fromYaw(chassisAngularVel_.z * extrapAgeS_) * baseChassisPose_.rotation).normalized()
+                               : baseChassisPose_.rotation;
+            cameraRig_.setRobot(p);
+            const QVector3D pos = toQt(p);
+            const QQuaternion rot = toQt(q);
+            if (pos != chassisPosition_ || rot != chassisRotation_) {
+                chassisPosition_ = pos;
+                chassisRotation_ = rot;
+                emit poseChanged();
+            }
+        }
+    }
+    remoteRobots_.advanceFrame(extrapAgeS_);
+}
+
 void SceneModel::advanceCamera(double dtSeconds) {
     cameraRig_.advance(dtSeconds);
     refreshCamera();
@@ -503,7 +558,9 @@ void SceneModel::updateVision(const sdk::ISimSnapshot* snapshot) {
 
 void SceneModel::update(const sdk::ISimSnapshot* snapshot) {
     const bool hadRemote = hasRemoteRobots();
+    extrapAgeS_ = 0.f;
     if (snapshot != nullptr) {
+        paused_ = snapshot->paused();
         const auto allRobots = snapshot->robots();
         bool hasLocalRobot = allRobots.empty();
         for (const sdk::RobotSnapshot& r : allRobots) {
@@ -514,6 +571,9 @@ void SceneModel::update(const sdk::ISimSnapshot* snapshot) {
         }
         if (hasLocalRobot) {
             const sdk::Pose3& pose = snapshot->chassis().pose;
+            baseChassisPose_ = pose;
+            chassisLinearVel_ = snapshot->chassis().linearVelocity;
+            chassisAngularVel_ = snapshot->chassis().angularVelocity;
             cameraRig_.setRobot(pose.position);
             const QVector3D pos = toQt(pose.position);
             const QQuaternion rot = toQt(pose.rotation);
@@ -527,6 +587,8 @@ void SceneModel::update(const sdk::ISimSnapshot* snapshot) {
             updateZones(snapshot);
         } else if (robotVisible_) {
             cameraRig_.setRobot(std::nullopt);
+            chassisLinearVel_ = {};
+            chassisAngularVel_ = {};
             robotVisible_ = false;
             emit poseChanged();
         }
@@ -534,6 +596,9 @@ void SceneModel::update(const sdk::ISimSnapshot* snapshot) {
         entities_.update(snapshot->entityGroups());
         updateVision(snapshot);
     } else {
+        paused_ = true;
+        chassisLinearVel_ = {};
+        chassisAngularVel_ = {};
         if (robotVisible_) {
             cameraRig_.setRobot(std::nullopt);
             robotVisible_ = false;

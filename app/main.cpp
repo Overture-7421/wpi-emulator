@@ -7,6 +7,17 @@
 #include <cstring>
 #include <iostream>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <timeapi.h>
+#endif
+
 #include "common/app_services.h"
 #include "common/theme.h"
 #include "common/ui_resources.h"
@@ -23,6 +34,20 @@
 #endif
 
 namespace {
+
+struct HighResTimerGuard {
+    HighResTimerGuard() {
+#if defined(_WIN32)
+        active = (timeBeginPeriod(1) == TIMERR_NOERROR);
+#endif
+    }
+    ~HighResTimerGuard() {
+#if defined(_WIN32)
+        if (active) timeEndPeriod(1);
+#endif
+    }
+    bool active = false;
+};
 
 int printVersion() {
     wpiemu::sdk::GamePluginRegistry plugins;
@@ -42,6 +67,9 @@ int main(int argc, char* argv[]) {
     // Headless smoke path used by CTest; avoids creating any window.
     for (int i = 1; i < argc; ++i)
         if (std::strcmp(argv[i], "--version") == 0) return printVersion();
+
+    // 1 ms Windows timer resolution so the 144 Hz QTimer (7 ms) is not quantized to 15.6 ms (~64 Hz).
+    HighResTimerGuard timerGuard;
 
     // No vsync: the run view paces itself (RunPage poll timer, ~144 Hz cap).
     QSurfaceFormat format = QSurfaceFormat::defaultFormat();

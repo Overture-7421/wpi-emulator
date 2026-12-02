@@ -636,3 +636,112 @@ TEST_CASE("MultiplayerRobotBridge drives host and emulator client robots in lock
     host->setLocalRobotHook({});
     client->setLocalRobotHook({});
 }
+
+TEST_CASE("2026 multiplayer publishes per-robot zone activations and isolates each robot's fuel storage HUD") {
+    auto makeFuelBot = [](int preload, int capacity) {
+        sdk::RobotConfig cfg = makeSwerveBot();
+        sdk::PluginSection sec;
+        sec.data = sdk::Value::makeObject();
+        sec.data.object().set("preloadFuel", sdk::Value(preload));
+        sec.data.object().set("capacity", sdk::Value(capacity));
+        cfg.plugins["game_2026"] = std::move(sec);
+
+        sdk::ZoneConfig pickup;
+        pickup.id = "intake_zone";
+        pickup.kind = "game_2026.pickup";
+        pickup.label = "Intake";
+        pickup.sizeM = {0.4f, 0.6f, 0.2f};
+        pickup.local = sdk::Pose3{{0.5f, 0.f, 0.1f}, sdk::Quat{}};
+        // Empty condition list is always active so we deterministically verify snapshot zone publication!
+        cfg.zones.push_back(std::move(pickup));
+        return cfg;
+    };
+
+    E2ERegistries reg;
+    ManualWallClock clock;
+    net::ImpairedPacketHub hub(clock, net::NetworkImpairment{});
+
+    HostMatchOptions hopts;
+    hopts.appVersion = "1.0.0";
+    hopts.hostDisplayName = "HostBot";
+    hopts.hostStation = sdk::proto::AllianceStation::Red1;
+    hopts.hostRobotConfig = makeFuelBot(8, 30);
+    hopts.gamePluginId = "game_2026";
+    hopts.timeline = {0.05, 0.1, 0.0, 10.0};
+    hopts.socket = hub.bind("10.0.5.1", 7600);
+    hopts.wallClock = &clock;
+    auto host = MultiplayerHost::create(reg.view(), std::move(hopts)).value();
+
+    const auto invite = net::InviteLink::parse(host->inviteLinkString()).value();
+    ClientMatchOptions copts;
+    copts.invite = invite;
+    copts.appVersion = "1.0.0";
+    copts.displayName = "ClientBot";
+    copts.role = sdk::net::ClientRole::SimplifiedPlayer;
+    copts.preferredAlliance = sdk::Alliance::Blue;
+    copts.robotConfig = makeFuelBot(2, 15);
+    copts.inputMap = core::match::ManualInputMap::defaultFor(copts.robotConfig);
+    copts.socket = hub.bind("10.0.5.2", 7601);
+    copts.wallClock = &clock;
+    auto client = MultiplayerClient::create(reg.view(), std::move(copts)).value();
+
+    for (int i = 0; i < 80 && client->sessionState() != ClientSessionState::Joined; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(false);
+        client->stepOnce(false);
+    }
+    REQUIRE(client->sessionState() == ClientSessionState::Joined);
+    client->setReady(true);
+    for (int i = 0; i < 40 && !host->allPlayersReady(); ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(false);
+        client->stepOnce(false);
+    }
+    REQUIRE(host->startMatch());
+
+    for (int i = 0; i < 60; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        client->stepOnce(true);
+    }
+
+    auto findHud = [](const sdk::ISimSnapshot& s, std::string_view key) -> std::optional<double> {
+        for (const auto& hv : s.hud()) {
+            if (hv.key == key && hv.value.isNumber()) return hv.value.asDouble();
+        }
+        return std::nullopt;
+    };
+    auto findZone = [](const sdk::ISimSnapshot& s, std::string_view id) -> std::optional<bool> {
+        for (const auto& z : s.zones()) {
+            if (z.id == id) return z.active;
+        }
+        return std::nullopt;
+    };
+
+    const auto hostSnap = host->latestSnapshot();
+    const auto clientSnap = client->latestSnapshot();
+    REQUIRE(hostSnap != nullptr);
+    REQUIRE(clientSnap != nullptr);
+
+    // 1. Both host and client snapshots reflect active zone states!
+    CHECK(findZone(*hostSnap, "intake_zone").value_or(false));
+    CHECK(findZone(*clientSnap, "intake_zone").value_or(false));
+
+    // 2. Host and client have independent per-robot fuel storage & capacity HUD (client is NOT overwritten by host's 8/30!)
+    CHECK(findHud(*hostSnap, "game_2026.fuel.count").value_or(-1.0) == doctest::Approx(8.0));
+    CHECK(findHud(*hostSnap, "game_2026.fuel.capacity").value_or(-1.0) == doctest::Approx(30.0));
+    CHECK(findHud(*clientSnap, "game_2026.fuel.count").value_or(-1.0) == doctest::Approx(2.0));
+    CHECK(findHud(*clientSnap, "game_2026.fuel.capacity").value_or(-1.0) == doctest::Approx(15.0));
+
+    // 3. Authoritative host update to client's fuel storage syncs to client's HUD without affecting host's HUD!
+    host->world().reconcileRobotHeldPieces(client->assignedRobotId(), 5u);
+    for (int i = 0; i < 40; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        client->stepOnce(true);
+    }
+    const auto hostSnap2 = host->latestSnapshot();
+    const auto clientSnap2 = client->latestSnapshot();
+    CHECK(findHud(*hostSnap2, "game_2026.fuel.count").value_or(-1.0) == doctest::Approx(8.0));
+    CHECK(findHud(*clientSnap2, "game_2026.fuel.count").value_or(-1.0) == doctest::Approx(5.0));
+}

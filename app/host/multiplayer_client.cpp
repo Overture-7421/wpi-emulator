@@ -378,6 +378,7 @@ void MultiplayerClient::handleCoreSnapshot(const WorldCoreSnapshotMsg& snap) {
             continue;
         }
         (void)replica_->setRobotConnected(rw.robotId, rw.connected);
+        replica_->reconcileRobotHeldPieces(rw.robotId, rw.heldGamePieces);
 
         Pose3 target = rw.pose;
         target.position = target.position + rw.linearVelocity * extrapS;
@@ -562,10 +563,46 @@ void MultiplayerClient::publishClientSnapshotLocked() {
         d.driverStation = base->driverStation();
         d.physicsStats = base->physicsStats();
         d.robots.assign(base->robots().begin(), base->robots().end());
+
+        // Smoothly interpolate OTHER (remote) robots from the jitter-buffered SnapshotInterpolator so they
+        // glide at 144-200 FPS between 20 Hz network packets with zero tire-friction stair-stepping!
+        if (interpolator_.hasSnapshot()) {
+            const auto nowWallUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                                       wallClock_.now().time_since_epoch())
+                                       .count();
+            const SimTimeUs renderHostTimeUs =
+                clockSync_.synced()
+                    ? std::max<SimTimeUs>(0, clockSync_.estimatedHostSimTimeUs(nowWallUs) -
+                                                 interpolator_.interpolationDelayUs())
+                    : interpolator_.latestCore()->hostSimTimeUs;
+            WorldCoreSnapshotMsg sampled;
+            if (interpolator_.sampleCore(renderHostTimeUs, sampled)) {
+                for (RobotSnapshot& rs : d.robots) {
+                    if (rs.id == assignedRobotId_) continue;
+                    for (const RobotStateWire& rw : sampled.robots) {
+                        if (rw.robotId != rs.id) continue;
+                        rs.chassis.pose = rw.pose;
+                        rs.chassis.linearVelocity = rw.linearVelocity;
+                        rs.chassis.angularVelocity = rw.angularVelocity;
+                        const std::size_t nw = std::min(rs.wheels.size(), rw.wheelSteerRad.size());
+                        for (std::size_t i = 0; i < nw; ++i) {
+                            rs.wheels[i].steerAngleRad = rw.wheelSteerRad[i];
+                            if (i < rw.wheelSpinRad.size()) rs.wheels[i].spinAngleRad = rw.wheelSpinRad[i];
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
         d.matchInfo = minfo;
         for (const HudValue& hv : base->hud()) b.setHud(hv.key, hv.value);
-        // Host-authoritative HUD numbers (including scores) overwrite local estimates
-        for (const HudNumberWire& hn : lastHostHud_) b.setHud(hn.key, hn.value);
+        // Host-authoritative field-wide HUD numbers (scores, hubs, timers) overwrite local estimates,
+        // while robot-local keys (this robot's own fuel storage, capacity, shots) stay owned by this robot!
+        for (const HudNumberWire& hn : lastHostHud_) {
+            if (replica_->gameState() && replica_->gameState()->isRobotLocalHudKey(hn.key)) continue;
+            b.setHud(hn.key, hn.value);
+        }
         snapshotSlot_.publish(b.build());
         return;
     }
@@ -660,6 +697,25 @@ void MultiplayerClient::stepOnce(bool advanceSim) {
     if (!advanceSim) return;
 
     if (replica_ && assignedRobotId_.valid()) {
+        // Keep remote robot physics bodies tracking the smooth interpolated trajectory so they don't brake
+        // via tire friction between 20 Hz network packets (preserving smooth robot-vs-robot contact too).
+        if (interpolator_.hasSnapshot()) {
+            const auto nowWallUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                                       wallClock_.now().time_since_epoch())
+                                       .count();
+            const SimTimeUs physHostTimeUs =
+                clockSync_.synced() ? std::max<SimTimeUs>(0, clockSync_.estimatedHostSimTimeUs(nowWallUs))
+                                    : interpolator_.latestCore()->hostSimTimeUs;
+            WorldCoreSnapshotMsg sampled;
+            if (interpolator_.sampleCore(physHostTimeUs, sampled)) {
+                for (const RobotStateWire& rw : sampled.robots) {
+                    if (rw.robotId != assignedRobotId_ && replica_->bodyOf(rw.robotId).valid()) {
+                        replica_->setRobotPoseAndVelocity(rw.robotId, rw.pose, rw.linearVelocity, rw.angularVelocity);
+                    }
+                }
+            }
+        }
+
         // Update own DS state from host match phase (real-time, never paused)
         const proto::DsState ds = buildLocalDs();
         (void)replica_->setRobotDriverStation(assignedRobotId_, ds);
@@ -674,7 +730,7 @@ void MultiplayerClient::stepOnce(bool advanceSim) {
     }
 
     ++ticksSinceSnapshot_;
-    if (ticksSinceSnapshot_ >= 3) {  // ~66 Hz UI snapshot for smooth 60+ FPS rendering
+    if (ticksSinceSnapshot_ >= 1) {  // 200 Hz UI snapshot for 144+ FPS smooth rendering (incl. spectators!)
         ticksSinceSnapshot_ = 0;
         publishClientSnapshotLocked();
     }

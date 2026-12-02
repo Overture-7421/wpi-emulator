@@ -735,9 +735,9 @@ void MultiplayerHost::publishWorldBroadcastLocked() {
     }
 
     for (const sdk::HudValue& hv : snap->hud()) {
-        if (hv.value.isNumber() && coreMsg.hudNumbers.size() < kMaxHudEntries) {
-            coreMsg.hudNumbers.push_back({hv.key, hv.value.asDouble(0.0)});
-        }
+        if (!hv.value.isNumber() || coreMsg.hudNumbers.size() >= kMaxHudEntries) continue;
+        if (world_->gameState() && world_->gameState()->isRobotLocalHudKey(hv.key)) continue;
+        coreMsg.hudNumbers.push_back({hv.key, hv.value.asDouble(0.0)});
     }
 
     (void)link_->broadcastSnapshot(coreMsg);
@@ -811,7 +811,7 @@ void MultiplayerHost::stepOnce(bool advanceSim) {
     if (ticksSinceBroadcast_ >= 10) {  // 20 Hz network broadcast at 200 Hz sim tick
         ticksSinceBroadcast_ = 0;
         publishWorldBroadcastLocked();
-    } else if (ticksSinceUiSnapshot_ >= 3) {  // ~66 Hz local UI snapshot for smooth 60+ FPS rendering
+    } else if (ticksSinceUiSnapshot_ >= 1) {  // 200 Hz local UI snapshot for 144+ FPS display smoothness
         ticksSinceUiSnapshot_ = 0;
         int red = 0;
         int blue = 0;

@@ -138,11 +138,22 @@ void Game2026State::onRobotRemoved(sdk::SimContext& ctx, sdk::RobotId robot) {
 void Game2026State::syncPrimaryMeters(sdk::SimContext& ctx) {
     if (ctx.robots() == nullptr) return;
     const sdk::RobotView* primary = ctx.robots()->primary();
-    if (!primary) return;
+    if (!primary) {
+        primaryRobotId_ = sdk::RobotId{};
+        return;
+    }
+    primaryRobotId_ = primary->id;
     ownAlliance_ = primary->alliance();
     if (const RobotFuelState* rf = findRobotFuel(primary->id)) {
         meter_ = rf->meter;
         shots_ = rf->shots;
+    }
+}
+
+void Game2026State::reconcileRobotHeldPieces(sdk::RobotId robot, std::uint16_t authoritativeCount) {
+    if (RobotFuelState* rf = findRobotFuel(robot)) {
+        rf->meter = std::clamp(static_cast<int>(authoritativeCount), 0, std::max(0, rf->capacity));
+        if (robot == primaryRobotId_) meter_ = rf->meter;
     }
 }
 
@@ -664,12 +675,20 @@ void Game2026State::publish(sdk::SnapshotBuilder& out) const {
     fuel.positions = fuelPositions_;
     fuel.entityIds = fuelIds_;
     out.addEntityGroup(std::move(fuel));
-    for (const std::unique_ptr<FuelZoneRuntime>& zone : zones_) out.addZone({zone->id(), zone->active()});
 
-    out.setHud(hud::kFuelCount, meter_);
-    out.setHud(hud::kFuelCapacity, config_.capacity);
+    const RobotFuelState* primary = primaryRobotId_.valid() ? findRobotFuel(primaryRobotId_) : nullptr;
+    if (primary != nullptr) {
+        for (const std::unique_ptr<FuelZoneRuntime>& zone : primary->zones) out.addZone({zone->id(), zone->active()});
+        out.setHud(hud::kFuelCount, primary->meter);
+        out.setHud(hud::kFuelCapacity, primary->capacity);
+        out.setHud(hud::kShots, primary->shots);
+    } else {
+        for (const std::unique_ptr<FuelZoneRuntime>& zone : zones_) out.addZone({zone->id(), zone->active()});
+        out.setHud(hud::kFuelCount, meter_);
+        out.setHud(hud::kFuelCapacity, config_.capacity);
+        out.setHud(hud::kShots, shots_);
+    }
     out.setHud(hud::kFuelOnField, static_cast<int>(fuelPositions_.size()));
-    out.setHud(hud::kShots, shots_);
     if (matchTimed_ || matchResult_) {
         out.setHud(hud::kScoreRed, hub_.score(Alliance::Red).points());
         out.setHud(hud::kScoreBlue, hub_.score(Alliance::Blue).points());
