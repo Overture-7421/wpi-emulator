@@ -1,15 +1,31 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include "wpiemu/sdk/core/ids.h"
 #include "wpiemu/sdk/core/interface.h"
+#include "wpiemu/sdk/core/math.h"
+#include "wpiemu/sdk/game/robot_directory.h"
 
 namespace wpiemu::sdk {
 
 class SimContext;
 class SnapshotBuilder;
+
+// Generic dynamic game-piece sample exchanged between host and client replicas without exposing
+// plugin-specific types to core or net.
+struct ReplicatedEntity {
+    std::uint32_t id = 0;        // stable entity id while alive
+    std::uint8_t group = 0;      // plugin-defined group index (e.g. 0 = fuel)
+    Vec3 position;               // world frame, metres
+    Vec3 velocity;               // world frame, m/s
+    bool sleeping = false;
+};
 
 // Game entities and rules (fuel, hubs, scoring, active/inactive state...) for the loaded game
 // plugin. Created by IGameModule::createGameState AFTER the field exists, owned by the sim
@@ -35,6 +51,17 @@ public:
     // Live value of a game value declared by IGameModule::contributeGameValues(); nullopt = not published.
     // Read by core's sensors every tick after step().
     virtual std::optional<double> gameValue(std::string_view /*id*/) const { return std::nullopt; }
+    // Multi-robot seam: per-robot game value lookup (defaults to the single-robot value).
+    virtual std::optional<double> gameValueForRobot(RobotId /*robot*/, std::string_view id) const { return gameValue(id); }
+    // Multi-robot lifecycle hooks called when robots join or leave the shared world.
+    virtual void onRobotAdded(SimContext& /*ctx*/, const RobotView& /*robot*/) {}
+    virtual void onRobotRemoved(SimContext& /*ctx*/, RobotId /*robot*/) {}
+    // Replication seam (host -> client replicas): export all live dynamic game pieces.
+    virtual void exportEntities(std::vector<ReplicatedEntity>& /*out*/) const {}
+    // Replication seam (client replica): reconcile local dynamic game pieces against authoritative host state.
+    // When `completeSet` is true, local entities absent from `authoritative` are despawned.
+    virtual void reconcileEntities(SimContext& /*ctx*/, std::span<const ReplicatedEntity> /*authoritative*/,
+                                   bool /*completeSet*/, float /*blendAlpha*/, float /*snapThresholdM*/) {}
 };
 
 }  // namespace wpiemu::sdk

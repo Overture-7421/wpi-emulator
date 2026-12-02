@@ -17,17 +17,9 @@
 
 namespace wpiemu::core::runtime {
 
-// Monotonic wall clock; injectable so the watchdog and pacing are testable without sleeping.
-class IWallClock {
-    WPIEMU_INTERFACE(IWallClock)
-public:
-    virtual std::chrono::steady_clock::time_point now() const = 0;
-};
-
-class SteadyWallClock final : public IWallClock {
-public:
-    std::chrono::steady_clock::time_point now() const override { return std::chrono::steady_clock::now(); }
-};
+// Monotonic wall clock lives in the SDK so core and net share it.
+using sdk::IWallClock;
+using sdk::SteadyWallClock;
 
 struct RunnerOptions {
     double timeScale = 1.0;                     // 1 = real time, 0 = as fast as the robot allows, 0.5 = half speed
