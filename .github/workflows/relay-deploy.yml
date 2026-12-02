@@ -148,16 +148,32 @@ jobs:
       - id: deploy
         name: Deploy Bicep template
         run: |
-          out="$(az deployment group create \
-            --name "relay-${{ needs.plan.outputs.env }}-${{ github.run_number }}" \
-            --resource-group "${{ vars.RELAY_RESOURCE_GROUP }}" \
-            --template-file infra/relay/main.bicep \
-            --parameters "infra/relay/params.${{ needs.plan.outputs.env }}.bicepparam" \
-            --parameters \
-              dnsLabelSuffix="${{ vars.RELAY_DNS_SUFFIX }}" \
-              containerImage="${{ needs.build-image.outputs.image_ref }}" \
-              gitSha="${{ github.sha }}" \
-            --query properties.outputs -o json)"
+          deploy_cmd() {
+            az deployment group create \
+              --name "relay-${{ needs.plan.outputs.env }}-${{ github.run_number }}-$1" \
+              --resource-group "${{ vars.RELAY_RESOURCE_GROUP }}" \
+              --template-file infra/relay/main.bicep \
+              --parameters "infra/relay/params.${{ needs.plan.outputs.env }}.bicepparam" \
+              --parameters \
+                dnsLabelSuffix="${{ vars.RELAY_DNS_SUFFIX }}" \
+                containerImage="${{ needs.build-image.outputs.image_ref }}" \
+                gitSha="${{ github.sha }}" \
+              --query properties.outputs -o json
+          }
+          set +e
+          out="$(deploy_cmd 1 2>"$RUNNER_TEMP/deploy.err")"
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            cat "$RUNNER_TEMP/deploy.err" >&2
+            if [ "${{ needs.plan.outputs.env }}" = "dev" ] && grep -q "InvalidContainerGroupUpdate" "$RUNNER_TEMP/deploy.err"; then
+              echo "::notice::ACI immutable property changed on Dev; recreating ci-wpiemu-relay-dev cleanly."
+              az container delete --resource-group "${{ vars.RELAY_RESOURCE_GROUP }}" --name "ci-wpiemu-relay-dev" --yes --output none
+              out="$(deploy_cmd 2)"
+            else
+              exit "$rc"
+            fi
+          fi
           fqdn="$(echo "$out" | jq -r '.relayFqdn.value')"
           port="$(echo "$out" | jq -r '.relayUdpPort.value')"
           echo "fqdn=$fqdn" >> "$GITHUB_OUTPUT"

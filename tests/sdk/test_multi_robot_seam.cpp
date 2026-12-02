@@ -126,7 +126,8 @@ TEST_CASE("Drive kinematics drive a real mecanum ChassisSimulator in NWU +X, +Y,
         floorShape.local.position = {0.f, 0.f, -0.5f};
         world->addShape(floorId, floorShape);
 
-        core::physics::ChassisSimulatorArgs args{*world, chassis, spec, drivetrains, tireModels};
+        core::physics::ChassisSimulatorArgs args{*world, chassis, spec, drivetrains, tireModels, {}, {},
+                                                 {0.f, 0.f, -static_cast<float>(sdk::kDefaultGravityMps2)}};
         auto bot = core::physics::ChassisSimulator::create(args).value();
         const auto sp = sdk::computeWheelSetpoints(spec, cmd, 4.0);
         std::vector<sdk::WheelCommand> wcmd(4);

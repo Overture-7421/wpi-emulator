@@ -17,16 +17,19 @@
 
 namespace wpiemu::net {
 
+struct SnapshotBroadcasterOptions {
+    std::size_t maxChunksPerTick = 4;        // up to 4 * 60 = 240 pieces per 20 Hz tick
+    std::size_t sleepSweepPerTick = 30;      // sleeping pieces refreshed per tick (full sweep < 1 s)
+    float dirtyMoveThresholdM = 0.01f;       // > 1 cm since last broadcast = high priority
+};
+
 // Host-side broadcaster: produces broadcast-friendly MTU-safe entity chunks from full world state.
 class SnapshotBroadcaster {
 public:
-    struct Options {
-        std::size_t maxChunksPerTick = 4;        // up to 4 * 60 = 240 pieces per 20 Hz tick
-        std::size_t sleepSweepPerTick = 30;      // sleeping pieces refreshed per tick (full sweep < 1 s)
-        float dirtyMoveThresholdM = 0.01f;       // > 1 cm since last broadcast = high priority
-    };
+    using Options = SnapshotBroadcasterOptions;
 
-    explicit SnapshotBroadcaster(Options options = {});
+    SnapshotBroadcaster();
+    explicit SnapshotBroadcaster(Options options);
 
     // Given the full live list of dynamic game pieces at `hostSimTimeUs`, emits 0..maxChunksPerTick
     // MTU-bounded WorldEntityChunkMsg messages (moving pieces first, plus sleeping sweep & despawns).

@@ -50,8 +50,10 @@ TEST_CASE("Cross-language interop: C++ HostNetLink + 2 ClientNetLinks communicat
     REQUIRE(host.state() == LinkState::Ready);
 
     const InviteLink invite = host.inviteLink();
-    ClientNetLink c1({invite}, openUdpSocket("127.0.0.1", 0).value(), clock);
-    ClientNetLink c2({invite}, openUdpSocket("127.0.0.1", 0).value(), clock);
+    ClientLinkConfig ccfg;
+    ccfg.invite = invite;
+    ClientNetLink c1(ccfg, openUdpSocket("127.0.0.1", 0).value(), clock);
+    ClientNetLink c2(ccfg, openUdpSocket("127.0.0.1", 0).value(), clock);
     REQUIRE(c1.start().ok());
     REQUIRE(c2.start().ok());
 

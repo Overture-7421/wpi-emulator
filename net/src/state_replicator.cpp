@@ -35,6 +35,8 @@ Quat slerpQuat(const Quat& a, const Quat& b, float t) {
 
 // ---- SnapshotBroadcaster --------------------------------------------------------------------
 
+SnapshotBroadcaster::SnapshotBroadcaster() : options_{} {}
+
 SnapshotBroadcaster::SnapshotBroadcaster(Options options) : options_(options) {}
 
 void SnapshotBroadcaster::reset() {

@@ -1,6 +1,7 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <cstdio>
+#include <string_view>
 
 #include "client/client_window.h"
 #include "wpiemu/core/mechanisms/mechanism_templates.h"

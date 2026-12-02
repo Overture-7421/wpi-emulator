@@ -551,12 +551,17 @@ void MatchWorld::stepRobotPrePhysics(RobotSlot& r, double dt) {
             const WheelSpec& w = wheels[i];
             const WheelState& st = states[i];
             drivetrainCurrentA += std::abs(st.driveMotorCurrentA) + std::abs(st.steerMotorCurrentA);
-            MotorFeedback drive{st.driveWheelAngleRad, st.driveWheelOmegaRadPerSec};
+            MotorFeedback drive;
+            drive.shaftPositionRad = st.driveWheelAngleRad;
+            drive.shaftVelocityRadPerS = st.driveWheelOmegaRadPerSec;
             for (int m = 0; m < std::clamp(w.driveMotorCount, 1, kMaxMotorsPerAxis); ++m)
                 r.hub.writeMotorFeedback({slot_owner::kDrivetrain, driveSlotName(w.name, m)}, drive);
             const SlotAddress steerSlot{slot_owner::kDrivetrain, steerSlotName(w.name)};
             if (r.hub.isDeclared(steerSlot)) {
-                r.hub.writeMotorFeedback(steerSlot, {st.steerAngleRad, st.steerOmegaRadPerSec});
+                MotorFeedback steer;
+                steer.shaftPositionRad = st.steerAngleRad;
+                steer.shaftVelocityRadPerS = st.steerOmegaRadPerSec;
+                r.hub.writeMotorFeedback(steerSlot, steer);
                 r.hub.writeEncoder({slot_owner::kDrivetrain, steerEncoderSlotName(w.name)},
                                    {st.steerAngleRad, st.steerOmegaRadPerSec});
             }
