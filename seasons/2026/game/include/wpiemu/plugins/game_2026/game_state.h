@@ -64,6 +64,13 @@ public:
     void exportEntities(std::vector<sdk::ReplicatedEntity>& out) const override;
     void reconcileEntities(sdk::SimContext& ctx, std::span<const sdk::ReplicatedEntity> authoritative,
                            bool completeSet, float blendAlpha, float snapThresholdM) override;
+    std::pair<int, int> allianceScores() const override {
+        return {hub_.score(Alliance::Red).points(), hub_.score(Alliance::Blue).points()};
+    }
+    std::uint16_t robotHeldPieceCount(sdk::RobotId robot) const override {
+        const int c = fuelInRobot(robot);
+        return static_cast<std::uint16_t>(c > 0 ? c : 0);
+    }
     // ---- read-only view for HUD, tests and tools ----------------------------------------------
     const GameConfig& config() const { return config_; }
     int fuelInRobot() const { return meter_; }

@@ -62,6 +62,10 @@ public:
     // When `completeSet` is true, local entities absent from `authoritative` are despawned.
     virtual void reconcileEntities(SimContext& /*ctx*/, std::span<const ReplicatedEntity> /*authoritative*/,
                                    bool /*completeSet*/, float /*blendAlpha*/, float /*snapThresholdM*/) {}
+    // Authoritative alliance scores (red, blue) for match replication without naming any season key.
+    virtual std::pair<int, int> allianceScores() const { return {0, 0}; }
+    // Count of game pieces currently held by `robot` (for match replication without naming any season key).
+    virtual std::uint16_t robotHeldPieceCount(RobotId /*robot*/) const { return 0; }
 };
 
 }  // namespace wpiemu::sdk

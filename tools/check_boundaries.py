@@ -78,7 +78,7 @@ ALLOWED: dict[str, set[str]] = {
     "app/wizard": {"sdk", "core", "ipc", "app/common", "app/contract", "app/ui", SHARED_APP},
     "app/shell": {"sdk", "core", "ipc", "net", "app/common", "app/contract", "app/editor", "app/runview", "app/ui",
                   "app/wizard", SHARED_APP},
-    "app/client": {"sdk", "core", "net", "plugins", "app/ui", "app/runview", "app/contract", SHARED_APP},
+    "app/client": {"sdk", "core", "net", "plugins", "app/host", "app/ui", "app/runview", "app/contract", SHARED_APP},
 }
 # Any plugin ("plugins/<name>") may reference only these (plus itself).
 PLUGIN_ALLOWED = {"sdk"}
@@ -135,6 +135,7 @@ TARGET_OWNERS = {
     "wpiemu_app_common": "app/common",
     "wpiemu_app_ui": "app/ui",
     "wpiemu_app_host": "app/host",
+    "wpiemu_match_runtime": "app/host",
     "wpiemu_matchrunner": "app/host",
     "wpiemu_app_editor": "app/editor",
     "wpiemu_app_runview": "app/runview",

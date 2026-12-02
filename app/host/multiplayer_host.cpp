@@ -1,0 +1,738 @@
+#include "host/multiplayer_host.h"
+
+#include <algorithm>
+#include <cmath>
+#include <thread>
+
+#include "wpiemu/core/config/json_codec.h"
+#include "wpiemu/core/config/robot_config_codec.h"
+#include "wpiemu/core/physics/box3d_world.h"
+#include "wpiemu/sdk/config/remote_spec_limits.h"
+#include "wpiemu/sdk/game/default_field.h"
+
+namespace wpiemu::app::host {
+namespace {
+
+namespace wnet = wpiemu::net;
+namespace snet = wpiemu::sdk::net;
+namespace proto = wpiemu::sdk::proto;
+using sdk::Alliance;
+using sdk::ErrorCode;
+using sdk::IPhysicsWorld;
+using sdk::PhysicsConfig;
+using sdk::Result;
+using sdk::RobotConfig;
+using sdk::RobotId;
+using sdk::SoundCue;
+using sdk::Status;
+using sdk::Value;
+using sdk::createDefaultField;
+using sdk::makeError;
+using sdk::okStatus;
+using sdk::otherAlliance;
+using namespace wpiemu::sdk::net;
+
+MatchTimelineWire toWireTimeline(const core::match::MatchTimelineConfig& t) {
+    return {static_cast<float>(t.countdownSeconds), static_cast<float>(t.autoSeconds),
+            static_cast<float>(t.gapSeconds), static_cast<float>(t.teleopSeconds)};
+}
+
+}  // namespace
+
+MultiplayerHost::MultiplayerHost(HostMatchRegistries reg, HostMatchOptions opts)
+    : reg_(reg),
+      opts_(std::move(opts)),
+      wallClock_(opts_.wallClock != nullptr ? *opts_.wallClock : defaultWallClock_),
+      spectatorsEnabled_(opts_.spectatorsEnabled) {}
+
+MultiplayerHost::~MultiplayerHost() {
+    stopLoop();
+    if (link_) link_->close();
+}
+
+Result<std::unique_ptr<MultiplayerHost>> MultiplayerHost::create(const HostMatchRegistries& reg,
+                                                                 HostMatchOptions opts) {
+    if (reg.mechanisms == nullptr || reg.drivetrains == nullptr || reg.tireModels == nullptr)
+        return makeError(ErrorCode::InvalidArgument, "MultiplayerHost requires core registries");
+    std::unique_ptr<MultiplayerHost> h(new MultiplayerHost(reg, std::move(opts)));
+    if (Status s = h->init(); !s) return s.error();
+    return h;
+}
+
+std::string MultiplayerHost::encodeConfigJson(const RobotConfig& cfg) const {
+    core::config::RobotConfigCodec codec;
+    core::config::JsonValueCodec json;
+    return json.dump(codec.toValue(cfg), false);
+}
+
+Status MultiplayerHost::init() {
+    if (opts_.secret) {
+        secret_ = *opts_.secret;
+    } else {
+        auto s = wnet::InviteSecret::generate();
+        if (!s) return s.error();
+        secret_ = s.value();
+    }
+
+    // 1. Build shared MatchWorld
+    PhysicsConfig pcfg;
+    pcfg.workerCount = std::max(1, opts_.physicsWorkers);
+    core::match::MatchWorldParts wparts;
+    wparts.world = core::physics::createBox3dWorld(pcfg);
+    wparts.mechanisms = reg_.mechanisms;
+    wparts.drivetrains = reg_.drivetrains;
+    wparts.tireModels = reg_.tireModels;
+    wparts.plugins = reg_.plugins;
+    wparts.gamePluginId = opts_.gamePluginId;
+    wparts.fallbackField = [](IPhysicsWorld& w) { return createDefaultField(w); };
+    wparts.sounds = &soundQueue_;
+    wparts.seed = opts_.seed;
+    auto wres = core::match::MatchWorld::build(std::move(wparts));
+    if (!wres) return wres.error();
+    world_ = std::move(wres).value();
+
+    controller_ = std::make_unique<core::match::MatchController>(opts_.timeline, &soundQueue_);
+
+    // 2. Spawn host player's own robot (host always plays!)
+    core::match::RobotSpawnSpec hostSpec;
+    hostSpec.displayName = opts_.hostDisplayName.empty() ? "Host" : opts_.hostDisplayName;
+    hostSpec.station = opts_.hostStation;
+    hostSpec.config = opts_.hostRobotConfig;
+    hostSpec.isLocal = true;
+    hostConfigJson_ = encodeConfigJson(hostSpec.config);
+    if (opts_.hostActuatorSource) {
+        hostManualBrain_ = dynamic_cast<core::match::ManualBrain*>(opts_.hostActuatorSource.get());
+        hostSpec.actuatorSource = std::move(opts_.hostActuatorSource);
+    }
+    auto rid = world_->addRobot(std::move(hostSpec));
+    if (!rid) return rid.error();
+    hostRobotId_ = rid.value();
+
+    // 3. Open UDP socket & HostNetLink
+    std::unique_ptr<wnet::IPacketSocket> sock = std::move(opts_.socket);
+    if (!sock) {
+        auto sres = wnet::openUdpSocket(opts_.bindIp, opts_.bindPort);
+        if (!sres) return sres.error();
+        sock = std::move(sres).value();
+    }
+    wnet::HostLinkConfig lcfg;
+    lcfg.useRelay = opts_.useRelay;
+    lcfg.relayHost = opts_.relayHost;
+    lcfg.relayPort = opts_.relayPort;
+    lcfg.bindIp = opts_.bindIp;
+    lcfg.bindPort = opts_.bindPort;
+    lcfg.secret = secret_;
+    link_ = std::make_unique<wnet::HostNetLink>(std::move(lcfg), std::move(sock), wallClock_);
+    if (Status s = link_->start(); !s) return s;
+
+    snapshotSlot_.publish(world_->buildSnapshot(false, controller_->snapshotInfo(), hostRobotId_));
+    return okStatus();
+}
+
+void MultiplayerHost::startLoop() {
+    if (loopThread_.joinable()) return;
+    loopThread_.resetStop();
+    loopThread_.start([this](sdk::StopToken stop) {
+        const auto stepDur = std::chrono::microseconds(world_->clock().fixedStepUs());
+        auto nextTick = std::chrono::steady_clock::now();
+        while (!stop.stopRequested()) {
+            const auto now = std::chrono::steady_clock::now();
+            const bool due = now >= nextTick;
+            stepOnce(due);
+            if (due) {
+                nextTick += stepDur;
+                if (now - nextTick > std::chrono::milliseconds{50}) nextTick = now;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+    });
+}
+
+void MultiplayerHost::stopLoop() { loopThread_.stop(); }
+
+void MultiplayerHost::setHostReady(bool ready) {
+    std::lock_guard lock(mutex_);
+    hostReady_ = ready;
+    broadcastRosterLocked();
+}
+
+void MultiplayerHost::setSpectatorsEnabled(bool enabled) {
+    std::lock_guard lock(mutex_);
+    spectatorsEnabled_ = enabled;
+    broadcastRosterLocked();
+}
+
+bool MultiplayerHost::stationOccupied(proto::AllianceStation station, PeerId ignorePeer) const {
+    if (ignorePeer != kHostPeerId && opts_.hostStation == station) return true;
+    for (const auto& [pid, p] : peers_) {
+        if (pid == ignorePeer || p.role == ClientRole::Spectator) continue;
+        if (p.station == station) return true;
+    }
+    for (const PeerSlot& d : disconnectedSlots_) {
+        if (d.role != ClientRole::Spectator && d.station == station) return true;
+    }
+    return false;
+}
+
+std::optional<proto::AllianceStation> MultiplayerHost::pickFreeStation(Alliance preferred) const {
+    for (Alliance a : {preferred, otherAlliance(preferred)}) {
+        for (int num = 1; num <= 3; ++num) {
+            const auto st = proto::stationOf(a, num);
+            if (!stationOccupied(st)) return st;
+        }
+    }
+    return std::nullopt;
+}
+
+std::size_t MultiplayerHost::activeSpectatorCount() const {
+    std::size_t n = 0;
+    for (const auto& [pid, p] : peers_)
+        if (p.role == ClientRole::Spectator) ++n;
+    return n;
+}
+
+bool MultiplayerHost::assignStation(PeerId peerId, proto::AllianceStation station) {
+    std::lock_guard lock(mutex_);
+    if (controller_->active()) return false;
+    if (stationOccupied(station, peerId)) return false;
+    if (peerId == kHostPeerId) {
+        opts_.hostStation = station;
+        (void)world_->setRobotStation(hostRobotId_, station);
+        broadcastRosterLocked();
+        return true;
+    }
+    const auto it = peers_.find(peerId);
+    if (it == peers_.end() || it->second.role == ClientRole::Spectator) return false;
+    it->second.station = station;
+    (void)world_->setRobotStation(it->second.robotId, station);
+    broadcastRosterLocked();
+    return true;
+}
+
+bool MultiplayerHost::kickPeer(PeerId peerId) {
+    std::lock_guard lock(mutex_);
+    if (peerId == kHostPeerId) return false;
+    const auto it = peers_.find(peerId);
+    if (it == peers_.end()) return false;
+    if (it->second.robotId.valid()) (void)world_->removeRobot(it->second.robotId);
+    (void)link_->sendToPeer(peerId, JoinRejectMsg{JoinRejectReason::Kicked, "removed by host"});
+    link_->disconnectPeer(peerId, "kicked");
+    peers_.erase(it);
+    broadcastRosterLocked();
+    return true;
+}
+
+bool MultiplayerHost::allPlayersReady() const {
+    std::lock_guard lock(mutex_);
+    if (!hostReady_) return false;
+    for (const auto& [pid, p] : peers_) {
+        if (p.role != ClientRole::Spectator && p.connected && !p.ready) return false;
+    }
+    return true;
+}
+
+bool MultiplayerHost::startMatch() {
+    std::lock_guard lock(mutex_);
+    if (controller_->active()) return false;
+    if (!hostReady_) return false;
+    for (const auto& [pid, p] : peers_)
+        if (p.role != ClientRole::Spectator && p.connected && !p.ready) return false;
+
+    world_->reset();
+    broadcaster_.reset();
+    controller_->startMatch(world_->clock().simTimeUs());
+    broadcastMatchControlLocked();
+    broadcastRosterLocked();
+    return true;
+}
+
+void MultiplayerHost::abortMatch() {
+    std::lock_guard lock(mutex_);
+    controller_->abortMatch(world_->clock().simTimeUs());
+    broadcastMatchControlLocked();
+    broadcastRosterLocked();
+}
+
+void MultiplayerHost::returnToLobby() {
+    std::lock_guard lock(mutex_);
+    controller_->returnToLobby();
+    world_->reset();
+    broadcaster_.reset();
+    broadcastMatchControlLocked();
+    broadcastRosterLocked();
+}
+
+void MultiplayerHost::setHostJoysticks(const std::array<sdk::proto::JoystickState, 6>& joysticks) {
+    std::lock_guard lock(mutex_);
+    hostJoysticks_ = joysticks;
+    if (hostManualBrain_) hostManualBrain_->setExternalJoysticks(joysticks);
+}
+
+void MultiplayerHost::applyHostActuatorFrame(const sdk::proto::ActuatorFrame& frame) {
+    std::lock_guard lock(mutex_);
+    if (auto* hub = world_->hubOf(hostRobotId_)) hub->onActuatorFrame(frame);
+}
+
+bool MultiplayerHost::buildHostSensorFrame(sdk::proto::SensorFrame& out, bool fullFrame) {
+    std::lock_guard lock(mutex_);
+    return world_->buildSensorFrameFor(hostRobotId_, out, fullFrame);
+}
+
+sdk::proto::DsState MultiplayerHost::hostDriverStation() const {
+    std::lock_guard lock(mutex_);
+    const std::string gmsg = world_->gameSpecificMessage().value_or(std::string{});
+    auto ds = controller_->dsForRobot(opts_.hostStation, true, gmsg);
+    ds.joysticks = hostJoysticks_;
+    return ds;
+}
+
+wnet::LinkState MultiplayerHost::linkState() const {
+    std::lock_guard lock(mutex_);
+    return link_ ? link_->state() : wnet::LinkState::Closed;
+}
+
+std::string MultiplayerHost::inviteLinkString() const {
+    std::lock_guard lock(mutex_);
+    return link_ ? link_->inviteLink(opts_.advertiseHost).format() : std::string{};
+}
+
+core::match::MatchPhase MultiplayerHost::matchPhase() const {
+    std::lock_guard lock(mutex_);
+    return controller_->phase();
+}
+
+std::vector<RosterMemberInfo> MultiplayerHost::roster() const {
+    std::lock_guard lock(mutex_);
+    std::vector<RosterMemberInfo> out;
+    out.push_back({kHostPeerId, hostRobotId_, opts_.hostDisplayName, ClientRole::EmulatorPlayer,
+                   opts_.hostStation, hostReady_, true, 0.0});
+    for (const auto& [pid, p] : peers_) {
+        const auto st = link_->peerStats(pid);
+        out.push_back({pid, p.robotId, p.displayName, p.role, p.station, p.ready, p.connected,
+                       st ? st->rttMs : 0.0});
+    }
+    for (const PeerSlot& d : disconnectedSlots_) {
+        out.push_back({kInvalidPeerId, d.robotId, d.displayName, d.role, d.station, false, false, 0.0});
+    }
+    return out;
+}
+
+std::vector<SoundCue> MultiplayerHost::takeSoundCues(std::size_t maxCues) {
+    return soundQueue_.take(maxCues);
+}
+
+void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req) {
+    auto reject = [&](JoinRejectReason reason, std::string detail) {
+        (void)link_->sendToPeer(peerId, JoinRejectMsg{reason, std::move(detail)});
+    };
+
+    // 1. Exact version check
+    if (req.protocolVersion != kMatchProtocolVersion || req.appVersion != opts_.appVersion) {
+        reject(JoinRejectReason::VersionMismatch,
+               "host requires protocol " + std::to_string(kMatchProtocolVersion) + " and version " + opts_.appVersion);
+        return;
+    }
+
+    // 2. Check rejoin token for a previously disconnected player slot
+    if (req.hasRejoinToken) {
+        const auto dit = std::find_if(disconnectedSlots_.begin(), disconnectedSlots_.end(),
+                                      [&](const PeerSlot& d) { return d.rejoinToken == req.rejoinToken; });
+        if (dit != disconnectedSlots_.end()) {
+            PeerSlot restored = std::move(*dit);
+            disconnectedSlots_.erase(dit);
+            restored.peerId = peerId;
+            restored.connected = true;
+            if (!req.displayName.empty()) restored.displayName = req.displayName;
+            (void)world_->setRobotConnected(restored.robotId, true);
+
+            JoinAcceptMsg acc;
+            acc.assignedPeerId = peerId;
+            acc.assignedRobotId = restored.robotId;
+            acc.assignedStation = restored.station;
+            acc.role = restored.role;
+            acc.rejoinToken = restored.rejoinToken;
+            acc.gamePluginId = opts_.gamePluginId;
+            acc.timeline = toWireTimeline(controller_->config());
+            acc.broadcastKey = link_->broadcastKey();
+            acc.hostSignPublicKey = link_->hostSignPublicKey();
+            (void)link_->sendToPeer(peerId, acc);
+
+            peers_.emplace(peerId, std::move(restored));
+            syncAllRobotSpecsToPeerLocked(peerId);
+            broadcastRosterLocked();
+            broadcastMatchControlLocked();
+            return;
+        }
+    }
+
+    // 3. Spectator join
+    if (req.role == ClientRole::Spectator) {
+        if (!spectatorsEnabled_) {
+            reject(JoinRejectReason::SpectatorsDisabled, "spectators are disabled by the host");
+            return;
+        }
+        if (activeSpectatorCount() >= kMaxSpectatorsPerRoom) {
+            reject(JoinRejectReason::RoomFull, "spectator limit reached (max 6)");
+            return;
+        }
+        PeerSlot slot;
+        slot.peerId = peerId;
+        slot.displayName = req.displayName.empty() ? ("Spectator " + std::to_string(peerId)) : req.displayName;
+        slot.role = ClientRole::Spectator;
+        slot.ready = true;
+        slot.connected = true;
+        (void)wnet::fillRandomBytes(slot.rejoinToken);
+
+        JoinAcceptMsg acc;
+        acc.assignedPeerId = peerId;
+        acc.assignedRobotId = RobotId{};
+        acc.assignedStation = proto::AllianceStation::Blue1;
+        acc.role = ClientRole::Spectator;
+        acc.rejoinToken = slot.rejoinToken;
+        acc.gamePluginId = opts_.gamePluginId;
+        acc.timeline = toWireTimeline(controller_->config());
+        acc.broadcastKey = link_->broadcastKey();
+        acc.hostSignPublicKey = link_->hostSignPublicKey();
+        (void)link_->sendToPeer(peerId, acc);
+
+        peers_.emplace(peerId, std::move(slot));
+        syncAllRobotSpecsToPeerLocked(peerId);
+        broadcastRosterLocked();
+        broadcastMatchControlLocked();
+        return;
+    }
+
+    // 4. Player join (only while not mid-match, unless rejoining via token above)
+    if (controller_->active()) {
+        reject(JoinRejectReason::MatchInProgress, "match already in progress; join as spectator or wait for lobby");
+        return;
+    }
+
+    const auto freeStation = pickFreeStation(req.preferredAlliance);
+    if (!freeStation) {
+        reject(JoinRejectReason::RoomFull, "all 6 robot stations (3v3) are occupied");
+        return;
+    }
+
+    // 5. Decode and clamp/validate client's robot.json against plausible FRC limits
+    RobotConfig clientCfg = opts_.hostRobotConfig;
+    if (!req.robotConfigJson.empty()) {
+        core::config::JsonValueCodec json;
+        core::config::RobotConfigCodec codec;
+        auto parsed = json.parse(req.robotConfigJson);
+        if (!parsed) {
+            reject(JoinRejectReason::InvalidRobotSpec, "invalid robot.json: " + parsed.error().message);
+            return;
+        }
+        auto decoded = codec.fromValue(parsed.value());
+        if (!decoded) {
+            reject(JoinRejectReason::InvalidRobotSpec, "invalid robot config: " + decoded.error().message);
+            return;
+        }
+        clientCfg = std::move(decoded).value();
+    }
+    sdk::clampRemoteRobotSpec(clientCfg);
+    if (!sdk::validateRemoteRobotSpec(clientCfg).empty()) {
+        reject(JoinRejectReason::InvalidRobotSpec, "robot spec failed plausible FRC bounds check");
+        return;
+    }
+
+    // 6. Build actuator source (ManualBrain for simplified client, NetworkSlotActuatorSource for emulator client)
+    std::unique_ptr<core::match::IActuatorSource> actSrc;
+    core::match::ManualBrain* manualPtr = nullptr;
+    core::match::NetworkSlotActuatorSource* slotPtr = nullptr;
+
+    if (req.role == ClientRole::SimplifiedPlayer) {
+        core::match::ManualInputMap imap = core::match::ManualInputMap::defaultFor(clientCfg);
+        if (!req.manualInputMapJson.empty()) {
+            core::config::JsonValueCodec json;
+            if (auto pv = json.parse(req.manualInputMapJson); pv) {
+                imap = core::match::ManualInputMap::fromValue(pv.value(), clientCfg);
+            }
+        }
+        auto brain = std::make_unique<core::match::ManualBrain>(std::move(imap));
+        manualPtr = brain.get();
+        actSrc = std::move(brain);
+    } else {
+        auto netSrc = std::make_unique<core::match::NetworkSlotActuatorSource>();
+        slotPtr = netSrc.get();
+        actSrc = std::move(netSrc);
+    }
+
+    core::match::RobotSpawnSpec spawn;
+    spawn.displayName = req.displayName.empty() ? ("Player " + std::to_string(peerId)) : req.displayName;
+    spawn.station = *freeStation;
+    spawn.config = clientCfg;
+    spawn.isLocal = false;
+    spawn.connected = true;
+    spawn.actuatorSource = std::move(actSrc);
+    auto ridRes = world_->addRobot(std::move(spawn));
+    if (!ridRes) {
+        reject(JoinRejectReason::InvalidRobotSpec, "could not build remote robot: " + ridRes.error().message);
+        return;
+    }
+
+    PeerSlot slot;
+    slot.peerId = peerId;
+    slot.robotId = ridRes.value();
+    slot.displayName = req.displayName.empty() ? ("Player " + std::to_string(peerId)) : req.displayName;
+    slot.role = req.role;
+    slot.station = *freeStation;
+    slot.ready = false;
+    slot.connected = true;
+    slot.robotConfigJson = encodeConfigJson(clientCfg);
+    slot.manualBrain = manualPtr;
+    slot.slotSource = slotPtr;
+    (void)wnet::fillRandomBytes(slot.rejoinToken);
+
+    JoinAcceptMsg acc;
+    acc.assignedPeerId = peerId;
+    acc.assignedRobotId = slot.robotId;
+    acc.assignedStation = slot.station;
+    acc.role = slot.role;
+    acc.rejoinToken = slot.rejoinToken;
+    acc.gamePluginId = opts_.gamePluginId;
+    acc.timeline = toWireTimeline(controller_->config());
+    acc.broadcastKey = link_->broadcastKey();
+    acc.hostSignPublicKey = link_->hostSignPublicKey();
+    (void)link_->sendToPeer(peerId, acc);
+
+    // Broadcast this new robot's spec to existing peers, and send existing robot specs to the new peer
+    const RobotSpecSyncMsg newSpec{slot.robotId, slot.station, slot.displayName, slot.robotConfigJson};
+    link_->broadcastReliable(newSpec);
+    peers_.emplace(peerId, std::move(slot));
+    syncAllRobotSpecsToPeerLocked(peerId);
+    broadcastRosterLocked();
+    broadcastMatchControlLocked();
+}
+
+void MultiplayerHost::handleDisconnect(PeerId peerId) {
+    const auto it = peers_.find(peerId);
+    if (it == peers_.end()) return;
+    PeerSlot slot = std::move(it->second);
+    peers_.erase(it);
+
+    if (slot.role == ClientRole::Spectator) {
+        broadcastRosterLocked();
+        return;
+    }
+
+    if (controller_->active()) {
+        // Mid-match disconnect: robot stays in the world disabled, match continues, player may rejoin with rejoinToken!
+        slot.connected = false;
+        slot.ready = false;
+        slot.peerId = kInvalidPeerId;
+        (void)world_->setRobotConnected(slot.robotId, false);
+        disconnectedSlots_.push_back(std::move(slot));
+    } else {
+        // In lobby: free the slot cleanly
+        if (slot.robotId.valid()) (void)world_->removeRobot(slot.robotId);
+    }
+    broadcastRosterLocked();
+}
+
+void MultiplayerHost::handleNetEvent(const wnet::HostInboundEvent& ev) {
+    switch (ev.kind) {
+        case wnet::HostInboundEvent::Kind::PeerConnected:
+            break;
+        case wnet::HostInboundEvent::Kind::PeerDisconnected:
+            handleDisconnect(ev.peerId);
+            break;
+        case wnet::HostInboundEvent::Kind::Message: {
+            if (const auto* jr = std::get_if<JoinRequestMsg>(&ev.message)) {
+                handleJoinRequest(ev.peerId, *jr);
+            } else if (const auto* rs = std::get_if<ReadyStateMsg>(&ev.message)) {
+                if (auto it = peers_.find(ev.peerId); it != peers_.end()) {
+                    it->second.ready = rs->ready;
+                    broadcastRosterLocked();
+                }
+            } else if (const auto* ping = std::get_if<ClockPingMsg>(&ev.message)) {
+                const auto hostWallUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                                            wallClock_.now().time_since_epoch())
+                                            .count();
+                ClockPongMsg pong{ping->seq, ping->clientWallUs, hostWallUs, world_->clock().simTimeUs()};
+                (void)link_->sendToPeer(ev.peerId, pong);
+            } else if (const auto* inp = std::get_if<ClientInputFrameMsg>(&ev.message)) {
+                if (auto it = peers_.find(ev.peerId); it != peers_.end() && it->second.manualBrain != nullptr) {
+                    it->second.manualBrain->setExternalJoysticks(inp->joysticks);
+                }
+            } else if (const auto* act = std::get_if<ClientActuatorFrameMsg>(&ev.message)) {
+                if (auto it = peers_.find(ev.peerId); it != peers_.end() && it->second.slotSource != nullptr) {
+                    core::match::NetworkSlotActuatorSource::Frame f;
+                    f.sequence = act->sequence;
+                    f.clientTimeUs = act->clientSimTimeUs;
+                    f.slotVoltages.reserve(act->voltages.size());
+                    for (const auto& v : act->voltages) {
+                        f.slotVoltages.emplace_back(sdk::SlotAddress{v.owner, v.slot},
+                                                    static_cast<double>(v.milliVolts) * 0.001);
+                    }
+                    it->second.slotSource->pushFrame(std::move(f), world_->clock().simTimeUs());
+                }
+            }
+            break;
+        }
+    }
+}
+
+void MultiplayerHost::syncAllRobotSpecsToPeerLocked(PeerId peerId) {
+    (void)link_->sendToPeer(peerId, RobotSpecSyncMsg{hostRobotId_, opts_.hostStation, opts_.hostDisplayName, hostConfigJson_});
+    for (const auto& [pid, p] : peers_) {
+        if (p.role != ClientRole::Spectator && p.robotId.valid()) {
+            (void)link_->sendToPeer(peerId, RobotSpecSyncMsg{p.robotId, p.station, p.displayName, p.robotConfigJson});
+        }
+    }
+    for (const PeerSlot& d : disconnectedSlots_) {
+        if (d.role != ClientRole::Spectator && d.robotId.valid()) {
+            (void)link_->sendToPeer(peerId, RobotSpecSyncMsg{d.robotId, d.station, d.displayName, d.robotConfigJson});
+        }
+    }
+}
+
+void MultiplayerHost::broadcastRosterLocked() {
+    RosterUpdateMsg msg;
+    msg.hostPeerId = kHostPeerId;
+    msg.spectatorsEnabled = spectatorsEnabled_;
+    msg.matchPhase = static_cast<std::uint8_t>(controller_->phase());
+    msg.entries.push_back({kHostPeerId, hostRobotId_, opts_.hostDisplayName, ClientRole::EmulatorPlayer,
+                           opts_.hostStation, hostReady_, true});
+    for (const auto& [pid, p] : peers_) {
+        msg.entries.push_back({pid, p.robotId, p.displayName, p.role, p.station, p.ready, p.connected});
+    }
+    for (const PeerSlot& d : disconnectedSlots_) {
+        msg.entries.push_back({kInvalidPeerId, d.robotId, d.displayName, d.role, d.station, false, false});
+    }
+    link_->broadcastReliable(msg);
+}
+
+void MultiplayerHost::broadcastMatchControlLocked() {
+    MatchControlMsg msg;
+    msg.matchPhase = static_cast<std::uint8_t>(controller_->phase());
+    msg.hostSimTimeUs = world_->clock().simTimeUs();
+    msg.scheduledStartHostTimeUs = world_->clock().simTimeUs();
+    msg.timeline = toWireTimeline(controller_->config());
+    msg.gameSpecificMessage = world_->gameSpecificMessage().value_or(std::string{});
+    if (world_->gameState()) {
+        const auto [red, blue] = world_->gameState()->allianceScores();
+        msg.redScore = red;
+        msg.blueScore = blue;
+    }
+    link_->broadcastReliable(msg);
+}
+
+void MultiplayerHost::publishWorldBroadcastLocked() {
+    const std::uint32_t seq = ++snapshotSeq_;
+    const sdk::SimTimeUs simUs = world_->clock().simTimeUs();
+    auto snap = world_->buildSnapshot(false, controller_->snapshotInfo(), hostRobotId_);
+
+    WorldCoreSnapshotMsg coreMsg;
+    coreMsg.snapshotSeq = seq;
+    coreMsg.hostSimTimeUs = simUs;
+    coreMsg.matchPhase = static_cast<std::uint8_t>(controller_->phase());
+    coreMsg.phaseRemainingMs = static_cast<std::uint32_t>(std::max(0.0, controller_->phaseRemainingS() * 1000.0));
+    coreMsg.gameSpecificMessage = world_->gameSpecificMessage().value_or(std::string{});
+    if (world_->gameState()) {
+        const auto [red, blue] = world_->gameState()->allianceScores();
+        coreMsg.redScore = red;
+        coreMsg.blueScore = blue;
+    }
+
+    for (const sdk::RobotSnapshot& r : snap->robots()) {
+        RobotStateWire rw;
+        rw.robotId = r.id;
+        rw.station = r.station;
+        rw.connected = r.connected;
+        rw.enabled = r.enabled;
+        rw.pose = r.chassis.pose;
+        rw.linearVelocity = r.chassis.linearVelocity;
+        rw.angularVelocity = r.chassis.angularVelocity;
+        if (world_->gameState()) {
+            rw.heldGamePieces = world_->gameState()->robotHeldPieceCount(r.id);
+        }
+        for (const sdk::WheelSample& ws : r.wheels) {
+            rw.wheelSteerRad.push_back(static_cast<float>(ws.steerAngleRad));
+            rw.wheelSpinRad.push_back(static_cast<float>(ws.spinAngleRad));
+        }
+        for (const sdk::MechanismState& ms : r.mechanisms) {
+            double pos = 0.0;
+            for (const sdk::NamedValue& nv : ms.values) {
+                if (nv.name == sdk::value_name::kPosition) {
+                    pos = nv.value;
+                    break;
+                }
+            }
+            rw.mechanismPositions.push_back(static_cast<float>(pos));
+        }
+        coreMsg.robots.push_back(std::move(rw));
+    }
+
+    for (const sdk::HudValue& hv : snap->hud()) {
+        if (hv.value.isNumber() && coreMsg.hudNumbers.size() < kMaxHudEntries) {
+            coreMsg.hudNumbers.push_back({hv.key, hv.value.asDouble(0.0)});
+        }
+    }
+
+    (void)link_->broadcastSnapshot(coreMsg);
+
+    std::vector<sdk::ReplicatedEntity> entities;
+    world_->exportEntities(entities);
+    const auto chunks = broadcaster_.buildEntityChunks(seq, simUs, entities);
+    for (const WorldEntityChunkMsg& ch : chunks) {
+        (void)link_->broadcastSnapshot(ch);
+    }
+
+    // Update snapshot for host's own UI with authoritative scores
+    auto info = controller_->snapshotInfo(coreMsg.redScore, coreMsg.blueScore);
+    snapshotSlot_.publish(world_->buildSnapshot(false, info, hostRobotId_));
+}
+
+void MultiplayerHost::stepOnce(bool advanceSim) {
+    std::lock_guard lock(mutex_);
+    std::vector<wnet::HostInboundEvent> events;
+    link_->poll(events);
+    for (const auto& ev : events) handleNetEvent(ev);
+
+    if (!advanceSim) return;
+
+    const auto prevPhase = controller_->phase();
+    const std::string gmsg = world_->gameSpecificMessage().value_or(std::string{});
+
+    // Apply per-robot DS state (host + all remote peers + disconnected robots forced disabled)
+    {
+        auto hostDs = controller_->dsForRobot(opts_.hostStation, true, gmsg);
+        hostDs.joysticks = hostJoysticks_;
+        (void)world_->setRobotDriverStation(hostRobotId_, hostDs);
+    }
+    for (const auto& [pid, p] : peers_) {
+        if (p.role != ClientRole::Spectator && p.robotId.valid()) {
+            (void)world_->setRobotDriverStation(p.robotId, controller_->dsForRobot(p.station, p.connected, gmsg));
+        }
+    }
+    for (const PeerSlot& d : disconnectedSlots_) {
+        if (d.robotId.valid()) {
+            (void)world_->setRobotDriverStation(d.robotId, controller_->dsForRobot(d.station, false, gmsg));
+        }
+    }
+
+    world_->tick();
+    controller_->step(world_->clock().fixedStepUs(), world_->clock().simTimeUs());
+
+    if (controller_->phase() != prevPhase) {
+        broadcastMatchControlLocked();
+        broadcastRosterLocked();
+    }
+
+    // Forward any newly triggered sound cues to all remote clients & spectators (while keeping them for host too!)
+    const auto cues = soundQueue_.take(16);
+    for (const SoundCue& c : cues) {
+        link_->broadcastReliable(SoundCueEventMsg{c.id, c.simTimeUs});
+        soundQueue_.post(c);  // re-queue for host UI playback
+    }
+
+    ++ticksSinceBroadcast_;
+    if (ticksSinceBroadcast_ >= 10) {  // 20 Hz at 200 Hz sim tick
+        ticksSinceBroadcast_ = 0;
+        publishWorldBroadcastLocked();
+    }
+}
+
+}  // namespace wpiemu::app::host
