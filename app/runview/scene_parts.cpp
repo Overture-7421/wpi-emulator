@@ -19,11 +19,6 @@ const sdk::MechanismState* findState(std::span<const sdk::MechanismState> mechan
     return nullptr;
 }
 
-const sdk::MechanismState* findState(const sdk::ISimSnapshot* snapshot, std::string_view id) {
-    if (snapshot == nullptr) return nullptr;
-    return findState(snapshot->mechanisms(), id);
-}
-
 sdk::LinkPoseSource linkSource(const sdk::RobotConfig& config, std::span<const sdk::MechanismState> mechanisms) {
     return [&config, mechanisms](std::string_view mechanism, std::string_view link) -> std::optional<sdk::Pose3> {
         if (config.findMechanism(mechanism) == nullptr) return std::nullopt;

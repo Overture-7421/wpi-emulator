@@ -31,11 +31,16 @@ def main() -> int:
     args = ap.parse_args()
 
     repo = Path(__file__).resolve().parent.parent
+    relay_proj = repo / "relay" / "src" / "WpiEmu.Relay" / "WpiEmu.Relay.csproj"
+    probe_proj = repo / "relay" / "src" / "WpiEmu.Relay.Probe" / "WpiEmu.Relay.Probe.csproj"
     relay_dll = repo / "relay" / "src" / "WpiEmu.Relay" / "bin" / args.config / "net9.0" / "WpiEmu.Relay.dll"
     probe_dll = repo / "relay" / "src" / "WpiEmu.Relay.Probe" / "bin" / args.config / "net9.0" / "WpiEmu.Relay.Probe.dll"
-    if not relay_dll.exists():
-        print(f"Missing relay binary: {relay_dll}", file=sys.stderr)
-        return 2
+    for proj, dll in ((relay_proj, relay_dll), (probe_proj, probe_dll)):
+        if not dll.exists():
+            b = subprocess.run(["dotnet", "build", str(proj), "-c", args.config, "--nologo"])
+            if b.returncode != 0 or not dll.exists():
+                print(f"Failed to build {proj}", file=sys.stderr)
+                return 2
 
     udp_port = pick_free_udp_port()
     health_port = pick_free_tcp_port()
