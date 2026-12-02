@@ -18,11 +18,14 @@ The [glossary](GLOSSARY.md) defines shared terms. For background on the technolo
 | `core/mechanisms/` | Mechanism templates, motor drives, and physical plants |
 | `core/physics/` | Drivetrains, tire models, chassis, and the Box3D adapter |
 | `ipc/` | Local transport and binary message codec |
+| `net/` | Qt-free UDP transport, RUDP channels, Monocypher E2E crypto, relay/direct links, replication, and clock sync |
+| `relay/` | Standalone .NET 9 opaque UDP relay, probe CLI, xUnit suite, and Dockerfile |
+| `infra/relay/` | Azure Container Instances Bicep templates, dev/prod parameter files, and preset parity tests |
 | `hal_abi/` | Per-HAL-ABI headers, HAL clock and SimDevice constants for the robot-process modules |
 | `halsim_ext/` | Extension loaded into the robot process; HAL timing, message handling, and bridge lifecycle |
 | `bridges/` | HAL, vendor SimDevice, and camera adapters; `builtin_bridges.cpp` aggregates them |
 | `seasons/` | Season packs: `<year>/season.json` plus an optional `game/` plugin, `abi/<id>.json` HAL profiles; `builtin_plugins.cpp` aggregates the plugins and CMake generates the season catalog |
-| `app/` | Qt composition root, shell, setup wizard, editor, run view, and process host |
+| `app/` | Qt composition root, shell, setup wizard, editor, run view, process/match host, and standalone `wpiemu_client` |
 | `tests/` | Shared SDK, runtime, mechanism, bridge, plugin, and editor tests |
 | `halsim_ext/tests/` | Extension lifecycle, lock-step, bridge, and reconnect tests |
 | `samples/` | Unmodified-style WPILib robot projects used for examples and integration checks |

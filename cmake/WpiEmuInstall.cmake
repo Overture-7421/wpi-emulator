@@ -81,6 +81,12 @@ if(TARGET wpiemu_matchrunner)
         RUNTIME DESTINATION "${WPIEMU_INSTALL_APP_DIR}" COMPONENT Runtime)
 endif()
 
+# ---- standalone simplified multiplayer client (no robot process, JVM, or WPILib) -------------------------------------
+if(TARGET wpiemu_client)
+    install(TARGETS wpiemu_client
+        RUNTIME DESTINATION "${WPIEMU_INSTALL_APP_DIR}" COMPONENT Runtime)
+endif()
+
 # ---- C++ runtime for the extension (loaded by the robot's JVM, which may not have loaded the VC++ runtime) -------------
 if(WIN32)
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${WPIEMU_INSTALL_EXTENSION_DIR}")

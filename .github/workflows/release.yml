@@ -228,6 +228,8 @@ jobs:
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           & "$dest\bin\wpiemu_app.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "wpiemu_app --version failed ($LASTEXITCODE)" }
+          & "$dest\bin\wpiemu_client.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "wpiemu_client --version failed ($LASTEXITCODE)" }
           foreach ($f in $files) {
             if (-not (Test-Path "$dest\$f")) { throw "missing in installed tree: $f" }
           }

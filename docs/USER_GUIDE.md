@@ -214,6 +214,13 @@ depends on the installed package and platform; development builds and `--demo` d
 Disable the startup check in **File > Settings… > General**. For download verification,
 installation, and platform details, see [Updates](reference/app.md#updates).
 
+## Multiplayer matches (experimental)
+
+Enable **Enable experimental 3v3 multiplayer (Host / Join)** in **File > Settings… > General** to
+host or join 3v3 practice matches with other `wpiemu_app` instances or the standalone simplified
+client (`wpiemu_client`), over direct LAN IP or the Azure UDP relay. See the
+[Multiplayer guide](guides/multiplayer.md).
+
 ## Troubleshooting and limits
 
 - **Robot does not start:** check Console and Validation; confirm the wrapper and its JARs,

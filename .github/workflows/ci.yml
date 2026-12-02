@@ -163,6 +163,7 @@ jobs:
         run: |
           cmake --install build/${{ matrix.preset }} --config Release --prefix "$PWD/stage"
           stage/bin/wpiemu_app --version
+          stage/bin/wpiemu_client --version
           python tools/seasons.py extensions --layout linux | while read -r f; do test -f "stage/$f"; done
 
       - name: Install smoke test (Windows)
@@ -172,6 +173,8 @@ jobs:
           cmake --install build/${{ matrix.preset }} --config Release --prefix "$PWD/stage"
           & "$PWD/stage/bin/wpiemu_app.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "wpiemu_app --version failed ($LASTEXITCODE)" }
+          & "$PWD/stage/bin/wpiemu_client.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "wpiemu_client --version failed ($LASTEXITCODE)" }
           foreach ($f in @(python tools/seasons.py extensions --layout windows)) {
             if (-not (Test-Path "stage/$f")) { throw "Missing installed extension: stage/$f" }
           }

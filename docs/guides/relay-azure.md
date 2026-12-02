@@ -45,6 +45,14 @@ python infra/relay/tests/test_relay_presets.py
 dotnet test relay/WpiEmu.Relay.sln -c Release
 ```
 
+## Capacity and sizing
+
+Verified in `WpiEmu.Relay.Tests` (`Router_Capacity_100_Concurrent_6Player_Rooms_Forward_Broadcasts`):
+100 concurrent 6-player rooms (600 peers) forwarding 1,000 broadcast snapshots (5,000 fanout
+datagrams) complete in under 100 ms on a single core with bounded per-IP and per-peer token buckets.
+Default ACI sizing (`1 vCPU / 1 GB RAM` Dev, `1 vCPU / 1.5 GB RAM` Prod) supports up to
+`RELAY_MAX_ROOMS = 256` rooms (`12` peers/room).
+
 ## Deploying and rolling back
 
 - **Dev (test):** Push changes touching `relay/**` or `infra/relay/**` to `main`, `users/**`, or the

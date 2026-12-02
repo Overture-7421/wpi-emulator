@@ -19,11 +19,12 @@ Season-specific game behavior belongs in game plugins; WPILib support for a year
 - Season and WPILib facts live in the season packs and per-ABI sources. Never write a season year or an `#if`
   on a year/ABI outside `seasons/`, tests, samples and docs; read the generated `SeasonRegistry`, put HAL
   differences in `abi/<abi>/` sources, and run `python tools\check_seasons.py`.
-- The SDK is header-only and standard-library-only. Keep Qt out of the SDK, core, IPC, bridges,
-  and plugins. Plugins depend only on the SDK. The app uses the plugin aggregator; the extension
-  uses the bridge aggregator. Do not couple the app directly to a season plugin or the extension
-  directly to a bridge. Non-app public headers must avoid Qt macro names such as `signals`,
-  `slots`, `emit`, and `foreach`.
+- The SDK is header-only and standard-library-only. Keep Qt out of the SDK, core, IPC, net, bridges,
+  and plugins. Only `net/` may link or include Monocypher. Plugins depend only on the SDK. The app
+  uses the plugin aggregator; the extension uses the bridge aggregator. Do not couple the app
+  directly to a season plugin or the extension directly to a bridge. Non-app public headers must
+  avoid Qt macro names such as `signals`, `slots`, `emit`, and `foreach`. `relay/` (.NET) and
+  `infra/relay/` (Bicep) remain independent of app CI and releases.
 - `RobotSession` owns Qt-free process orchestration. `SimulationSession` owns synchronous
   simulation. `SessionRunner` adds queues, IPC, and pacing. The emulator owns the clock and allows
   one outstanding tick. Preserve session/epoch rejection, acknowledgements, reset/reconnect, and

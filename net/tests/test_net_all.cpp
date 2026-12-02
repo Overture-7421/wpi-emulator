@@ -484,3 +484,30 @@ TEST_CASE("HostNetLink and ClientNetLink complete real UDP loopback handshake, 3
     CHECK(hostGotLargeJoin);
     CHECK(clientGotBroadcast);
 }
+
+TEST_CASE("Adversarial fuzz: single-byte mutations on snapshots and malformed RUDP packets never crash") {
+    WorldCoreSnapshotMsg snap;
+    snap.snapshotSeq = 9;
+    snap.redScore = 10;
+    RobotStateWire r;
+    r.robotId = sdk::RobotId{1};
+    r.pose.position = {4.f, 3.f, 0.2f};
+    snap.robots.push_back(r);
+    std::vector<std::byte> wire;
+    REQUIRE(encodeMatchMessage(snap, wire).ok());
+
+    for (std::size_t i = 0; i < wire.size(); ++i) {
+        std::vector<std::byte> mutated = wire;
+        mutated[i] ^= std::byte{0xFF};
+        (void)decodeMatchMessage(mutated);
+    }
+
+    ManualClock clock;
+    RudpPeer peer(clock.now());
+    std::mt19937_64 rng(777);
+    for (int trial = 0; trial < 400; ++trial) {
+        std::vector<std::byte> junk(rng() % 128);
+        for (auto& b : junk) b = static_cast<std::byte>(rng() & 0xFFu);
+        (void)peer.onIncoming(junk, clock.now());
+    }
+}

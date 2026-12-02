@@ -88,7 +88,7 @@ if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
     cmake "${cmake_args[@]}"
 
     step "build (Release)"
-    cmake --build "$BUILD_DIR" --config Release --target wpiemu_app wpiemu_matchrunner halsim_wpiemu
+    cmake --build "$BUILD_DIR" --config Release --target wpiemu_app wpiemu_client wpiemu_matchrunner halsim_wpiemu
 fi
 
 VERSION="$(sed -n 's/^CMAKE_PROJECT_VERSION:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt")"

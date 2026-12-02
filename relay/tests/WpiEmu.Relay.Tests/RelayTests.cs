@@ -222,4 +222,97 @@ public sealed class RelayTests
             await runTask;
         }
     }
+
+    [Fact]
+    public void Router_Enforces_PerIp_And_PerPeer_RateLimits_And_Survives_Fuzzing()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var opts = new RelayOptions { MaxPacketsPerSecondPerIp = 20.0, MaxPacketsPerSecondPerPeer = 15.0 };
+        var router = new RelayRouter(opts, now);
+        var outb = new List<OutboundDatagram>();
+
+        // 1. Per-IP flood drops packets above bucket capacity while another IP stays unaffected
+        byte[] pingPayload = new byte[RelayEnvelope.MinProbePingBytes - RelayEnvelope.HeaderBytes];
+        byte[] ping = RelayEnvelope.Encode(new RelayHeader(RelayPacketType.ProbePing, 0, RoomId.Zero, 0, 0), pingPayload);
+        int accepted = 0;
+        for (int i = 0; i < 60; i++)
+        {
+            outb.Clear();
+            router.HandleDatagram(AttackerEp, ping, now, outb);
+            if (outb.Count == 1) accepted++;
+        }
+        Assert.InRange(accepted, 10, 25);
+        Assert.True(router.DroppedRateLimited >= 35);
+
+        outb.Clear();
+        router.HandleDatagram(HostEp, ping, now, outb);
+        Assert.Single(outb);
+
+        // 2. Hostile fuzzing: 2000 random malformed datagrams never throw
+        var rng = new Random(98765);
+        var fuzzRouter = new RelayRouter(new RelayOptions { MaxPacketsPerSecondPerIp = 100_000, MaxPacketsPerSecondGlobal = 100_000 }, now);
+        for (int i = 0; i < 2000; i++)
+        {
+            byte[] junk = new byte[rng.Next(0, 1300)];
+            rng.NextBytes(junk);
+            outb.Clear();
+            fuzzRouter.HandleDatagram(AttackerEp, junk, now, outb);
+        }
+        Assert.Equal(0, fuzzRouter.ActiveRoomCount);
+    }
+
+    [Fact]
+    public void Router_Capacity_100_Concurrent_6Player_Rooms_Forward_Broadcasts()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var opts = new RelayOptions { MaxRooms = 128, MaxPacketsPerSecondPerIp = 100_000, MaxPacketsPerSecondPerPeer = 100_000, MaxPacketsPerSecondGlobal = 500_000 };
+        var router = new RelayRouter(opts, now);
+        var outb = new List<OutboundDatagram>();
+
+        byte[] hostTok = Enumerable.Repeat((byte)0x33, 32).ToArray();
+        byte[] clientTok = Enumerable.Repeat((byte)0x44, 32).ToArray();
+        var rooms = new List<(RoomId Id, IPEndPoint Host)>(100);
+
+        for (int r = 0; r < 100; r++)
+        {
+            var roomId = new RoomId((ulong)(r + 1), 0xABCDEF0123456789UL);
+            var hostEp = new IPEndPoint(IPAddress.Parse($"10.1.{r}.1"), 40000);
+            byte[] hc = ObtainCookie(router, hostEp, now);
+            byte[] cp = new byte[97];
+            hc.CopyTo(cp, 0);
+            hostTok.CopyTo(cp, 32);
+            clientTok.CopyTo(cp, 64);
+            cp[96] = 6;
+            outb.Clear();
+            router.HandleDatagram(hostEp, RelayEnvelope.Encode(new RelayHeader(RelayPacketType.CreateRoom, 0, roomId, 0, 0), cp), now, outb);
+
+            for (int p = 0; p < 5; p++)
+            {
+                var cep = new IPEndPoint(IPAddress.Parse($"10.1.{r}.{p + 2}"), 40001 + p);
+                byte[] cc = ObtainCookie(router, cep, now);
+                byte[] jp = new byte[64];
+                cc.CopyTo(jp, 0);
+                clientTok.CopyTo(jp, 32);
+                outb.Clear();
+                router.HandleDatagram(cep, RelayEnvelope.Encode(new RelayHeader(RelayPacketType.JoinRoom, 0, roomId, 0, 0), jp), now, outb);
+            }
+            rooms.Add((roomId, hostEp));
+        }
+
+        Assert.Equal(100, router.ActiveRoomCount);
+        Assert.Equal(600, router.ActivePeerCount);
+
+        // Broadcast 10 snapshots per room (1000 host uploads -> 5000 client fanout datagrams)
+        byte[] payload = new byte[400];
+        for (int tick = 0; tick < 10; tick++)
+        {
+            foreach (var (id, hostEp) in rooms)
+            {
+                outb.Clear();
+                router.HandleDatagram(hostEp, RelayEnvelope.Encode(new RelayHeader(RelayPacketType.ForwardBroadcast, 0, id, RelayEnvelope.HostPeerId, RelayEnvelope.BroadcastPeerId), payload), now, outb);
+                Assert.Equal(5, outb.Count);
+            }
+        }
+        Assert.Equal(5000, router.ForwardedPackets);
+    }
 }
