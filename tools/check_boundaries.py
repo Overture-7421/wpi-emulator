@@ -41,13 +41,13 @@ CMAKE_NAMES = {"CMakeLists.txt"}
 CMAKE_EXTS = {".cmake"}
 
 # Top-level directories that are not scanned.
-IGNORED_TOP = {"docs", "spikes", "packaging", "tools", "cmake", "build", "out", "node_modules"}
+IGNORED_TOP = {"docs", "spikes", "packaging", "tools", "cmake", "build", "out", "node_modules", "relay", "infra"}
 IGNORED_PARTS = {"_deps", ".fetchcontent-cache", ".git", ".github", ".vs", ".idea"}
 
 # app/ is split by directory so its internal layering is enforced too (see docs/reference/app.md): the host contract,
 # the shared scene support (ui) and the page libraries link only the SDK (plus Qt and, for pages, ui and the contract);
 # common/host/wizard/shell compose them.
-APP_DIRS = ("common", "host", "shell", "wizard", "editor", "runview", "contract", "ui")
+APP_DIRS = ("common", "host", "shell", "wizard", "editor", "runview", "contract", "ui", "client")
 APP_ALL = {f"app/{d}" for d in APP_DIRS}
 # Qt-free header-only helpers that live in app/common but are shared with the page libraries; they are checked as
 # their own owner (SDK only) and every app layer may include them.
@@ -59,6 +59,7 @@ ALLOWED: dict[str, set[str]] = {
     "sdk": set(),
     "core": {"sdk"},
     "ipc": {"sdk"},
+    "net": {"sdk"},
     "hal_abi": set(),   # per-HAL-ABI headers; they include WPILib, so only robot-process modules may use them
     "halsim_ext": {"sdk", "ipc", "bridges", "hal_abi"},
     "bridges": {"sdk", "bridges/hal", "bridges/vendor", "bridges/vision"},
@@ -66,17 +67,18 @@ ALLOWED: dict[str, set[str]] = {
     "bridges/vendor": {"sdk", "hal_abi"},
     "bridges/vision": {"sdk", "hal_abi"},
     # Top-level app files (main.cpp, app/tests): the composition root and its tests may see every app layer.
-    "app": {"sdk", "core", "ipc", "plugins", SHARED_APP} | APP_ALL,
+    "app": {"sdk", "core", "ipc", "net", "plugins", SHARED_APP} | APP_ALL,
     SHARED_APP: {"sdk"},
     "app/contract": {"sdk"},
     "app/ui": {"sdk"},
     "app/editor": {"sdk", "app/ui", SHARED_APP},
     "app/runview": {"sdk", "app/contract", "app/ui", SHARED_APP},
-    "app/host": {"sdk", "core", "ipc", "plugins"},
-    "app/common": {"sdk", "core", "ipc", "plugins", "app/host", "app/contract", "app/ui", SHARED_APP},
+    "app/host": {"sdk", "core", "ipc", "net", "plugins"},
+    "app/common": {"sdk", "core", "ipc", "net", "plugins", "app/host", "app/contract", "app/ui", SHARED_APP},
     "app/wizard": {"sdk", "core", "ipc", "app/common", "app/contract", "app/ui", SHARED_APP},
-    "app/shell": {"sdk", "core", "ipc", "app/common", "app/contract", "app/editor", "app/runview", "app/ui", "app/wizard",
-                  SHARED_APP},
+    "app/shell": {"sdk", "core", "ipc", "net", "app/common", "app/contract", "app/editor", "app/runview", "app/ui",
+                  "app/wizard", SHARED_APP},
+    "app/client": {"sdk", "core", "net", "plugins", "app/ui", "app/runview", "app/contract", SHARED_APP},
 }
 # Any plugin ("plugins/<name>") may reference only these (plus itself).
 PLUGIN_ALLOWED = {"sdk"}
@@ -86,8 +88,8 @@ PLUGIN_ALLOWED = {"sdk"}
 AGGREGATOR = "plugins"
 AGGREGATOR_ALLOWED = {"sdk", AGGREGATOR, "plugins/*"}
 
-MODULE_OWNERS = ["sdk", "core", "ipc", "hal_abi", "halsim_ext", "bridges", "bridges/hal", "bridges/vendor", "bridges/vision", "app",
-                 SHARED_APP, *sorted(APP_ALL)]
+MODULE_OWNERS = ["sdk", "core", "ipc", "net", "hal_abi", "halsim_ext", "bridges", "bridges/hal", "bridges/vendor",
+                 "bridges/vision", "app", SHARED_APP, *sorted(APP_ALL)]
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.MULTILINE)
 QT_KEYWORD_RE = re.compile(r"\b(signals|slots|emit|foreach|Q_SIGNALS|Q_SLOTS|Q_EMIT|Q_FOREACH)\b")
@@ -112,6 +114,9 @@ TARGET_OWNERS = {
     "wpiemu_sdk": "sdk",
     "wpiemu_core": "core",
     "wpiemu_ipc": "ipc",
+    "wpiemu_net": "net",
+    "wpiemu_net_tests": "net",
+    "wpiemu_third_party_monocypher": "monocypher",
     "wpiemu_hal_abi": "hal_abi",
     "halsim_wpiemu": "halsim_ext",
     "wpiemu_halsim_core": "halsim_ext",
@@ -133,6 +138,8 @@ TARGET_OWNERS = {
     "wpiemu_matchrunner": "app/host",
     "wpiemu_app_editor": "app/editor",
     "wpiemu_app_runview": "app/runview",
+    "wpiemu_app_client": "app/client",
+    "wpiemu_client": "app/client",
     "wpiemu_app_tests": "app",
     "wpiemu_e2e_tests": "app/host",
     "wpiemu_season_e2e_tests": "app/host",
@@ -184,7 +191,7 @@ def owner_of_path(rel: str) -> str | None:
         if len(parts) >= 3 and parts[1] in APP_DIRS:
             return f"app/{parts[1]}"
         return "app"
-    if parts[0] in ("sdk", "core", "ipc", "halsim_ext", "hal_abi"):
+    if parts[0] in ("sdk", "core", "ipc", "net", "halsim_ext", "hal_abi"):
         return parts[0]
     return None
 
@@ -254,6 +261,10 @@ def classify_include(src_rel: str, target: str, quoted: bool, known: set[str]) -
             return f"bridges/{m.group(4)}"
         return m.group(5)
 
+    # Third-party crypto library header is private to the net module.
+    if posixpath.basename(t) == "monocypher.h":
+        return "monocypher"
+
     # Textual fallbacks for path-style includes ("../seasons/2026/game/y.h").
     norm = posixpath.normpath(posixpath.join(src_dir, t)) if quoted else posixpath.normpath(t)
     for candidate in (norm, posixpath.normpath(t)):
@@ -262,7 +273,7 @@ def classify_include(src_rel: str, target: str, quoted: bool, known: set[str]) -
             return "plugins/_template" if parts[1] == "_template" else f"plugins/game_{parts[1]}"
         if len(parts) >= 3 and parts[0] == "bridges":
             return f"bridges/{parts[1]}"
-        if len(parts) >= 2 and quoted and parts[0] in ("core", "app", "ipc", "sdk", "halsim_ext", "hal_abi"):
+        if len(parts) >= 2 and quoted and parts[0] in ("core", "app", "ipc", "net", "sdk", "halsim_ext", "hal_abi"):
             # An include inside app/ that matched nothing above is generated or third-party, not another module.
             if parts[0] == "app" and src_rel.startswith("app/"):
                 continue
@@ -280,6 +291,8 @@ def scan_source(rel: str, text: str, known: set[str]) -> list[str]:
         quoted = m.group(1) == '"'
         target = m.group(2)
         dep = classify_include(rel, target, quoted, known)
+        if dep == "monocypher" and owner == "net":
+            continue
         if dep is None or (permits(allowed, dep) and not (dep in (AGGREGATOR, "bridges") and owner != dep)):
             continue
         line = text.count("\n", 0, m.start()) + 1
@@ -329,8 +342,8 @@ def scan_cmake(rel: str, text: str) -> list[str]:
                 errors.append(f"{rel}:{line}: first-party dependency '{name}' has no mapped owner; "
                               f"see TARGET_OWNERS in tools/check_boundaries.py")
                 continue
-            # WPILib is a private robot-process backend, not a general module dependency.
-            if test_only or permits(allowed, dep) or (owner in WPILIB_USERS and dep == "wpilib"):
+            # WPILib is a private robot-process backend; Monocypher is private to net.
+            if test_only or permits(allowed, dep) or (owner in WPILIB_USERS and dep == "wpilib") or (owner == "net" and dep == "monocypher"):
                 continue
             errors.append(
                 f"{rel}:{line}: '{owner}' must not link '{name}' (belongs to '{dep}'); "
@@ -574,6 +587,14 @@ def self_test() -> int:
         ("app/ui/scene_support.cpp", '#include "wpiemu/core/c.h"\n', 1),
         ("app/contract/runtime_host.cpp", '#include "ui/scene_support.h"\n', 1),
         ("app/host/robot_session.cpp", '#include "ui/scene_support.h"\n', 1),
+        # net module & Monocypher isolation + app/client boundaries
+        ("net/src/crypto.cpp", '#include <wpiemu/sdk/a.h>\n#include <monocypher.h>\n', 0),
+        ("net/src/crypto.cpp", '#include "wpiemu/core/c.h"\n', 1),
+        ("core/src/c.cpp", '#include <wpiemu/net/x.h>\n#include <monocypher.h>\n', 2),
+        ("app/host/robot_session.cpp", '#include <wpiemu/net/x.h>\n', 0),
+        ("app/host/robot_session.cpp", '#include <monocypher.h>\n', 1),
+        ("app/client/main.cpp", '#include <wpiemu/net/x.h>\n#include "wpiemu/core/c.h"\n#include "runview/run_page.h"\n', 0),
+        ("app/client/main.cpp", '#include "shell/page_factory.h"\n#include <monocypher.h>\n', 2),
     ]
     failures = 0
     for rel, text, expected in cases:
@@ -711,6 +732,20 @@ def self_test() -> int:
          "target_link_libraries(wpiemu_app_common PUBLIC wpiemu_sdk wpiemu_app_ui)\n", 0),
         ("app/runview/CMakeLists.txt",
          "add_library(wpiemu_app_ui STATIC a.cpp)\n", 1),
+        ("net/CMakeLists.txt",
+         "add_library(wpiemu_net STATIC a.cpp)\ntarget_link_libraries(wpiemu_net PUBLIC wpiemu_sdk PRIVATE wpiemu_third_party_monocypher)\n", 0),
+        ("net/CMakeLists.txt",
+         "target_link_libraries(wpiemu_net PRIVATE wpiemu_core)\n", 1),
+        ("core/CMakeLists.txt",
+         "target_link_libraries(wpiemu_core PRIVATE wpiemu_net wpiemu_third_party_monocypher)\n", 2),
+        ("app/host/CMakeLists.txt",
+         "target_link_libraries(wpiemu_app_host PUBLIC wpiemu_net)\n", 0),
+        ("app/host/CMakeLists.txt",
+         "target_link_libraries(wpiemu_app_host PRIVATE wpiemu_third_party_monocypher)\n", 1),
+        ("app/client/CMakeLists.txt",
+         "qt_add_executable(wpiemu_client main.cpp)\ntarget_link_libraries(wpiemu_client PRIVATE wpiemu_sdk wpiemu_core wpiemu_net wpiemu_app_runview wpiemu_app_ui wpiemu_plugins_builtin)\n", 0),
+        ("app/client/CMakeLists.txt",
+         "target_link_libraries(wpiemu_client PRIVATE wpiemu_app_common wpiemu_third_party_monocypher)\n", 2),
     ]
     for rel, text, expected in cmake_cases:
         got = len(scan_cmake(rel, text))

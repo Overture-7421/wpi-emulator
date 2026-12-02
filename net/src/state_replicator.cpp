@@ -1,0 +1,270 @@
+#include "wpiemu/net/state_replicator.h"
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_set>
+
+namespace wpiemu::net {
+namespace {
+
+using namespace wpiemu::sdk;
+using namespace wpiemu::sdk::net;
+
+Quat slerpQuat(const Quat& a, const Quat& b, float t) {
+    float dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+    Quat target = b;
+    if (dot < 0.f) {
+        dot = -dot;
+        target = {-b.x, -b.y, -b.z, -b.w};
+    }
+    Quat out{a.x + (target.x - a.x) * t, a.y + (target.y - a.y) * t,
+             a.z + (target.z - a.z) * t, a.w + (target.w - a.w) * t};
+    const float len = std::sqrt(out.x * out.x + out.y * out.y + out.z * out.z + out.w * out.w);
+    if (len > 1e-6f) {
+        out.x /= len;
+        out.y /= len;
+        out.z /= len;
+        out.w /= len;
+    } else {
+        out = Quat{};
+    }
+    return out;
+}
+
+}  // namespace
+
+// ---- SnapshotBroadcaster --------------------------------------------------------------------
+
+SnapshotBroadcaster::SnapshotBroadcaster(Options options) : options_(options) {}
+
+void SnapshotBroadcaster::reset() {
+    tracked_.clear();
+    sweepCursor_ = 0;
+}
+
+std::vector<WorldEntityChunkMsg> SnapshotBroadcaster::buildEntityChunks(
+    std::uint32_t snapshotSeq, SimTimeUs hostSimTimeUs, std::span<const ReplicatedEntity> liveEntities) {
+    // 1. Identify despawned ids (were tracked, no longer live)
+    std::unordered_set<std::uint32_t> liveSet;
+    liveSet.reserve(liveEntities.size());
+    for (const ReplicatedEntity& e : liveEntities) liveSet.insert(e.id);
+
+    std::vector<std::uint32_t> despawned;
+    for (auto it = tracked_.begin(); it != tracked_.end();) {
+        if (liveSet.find(it->first) == liveSet.end()) {
+            despawned.push_back(it->first);
+            it = tracked_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // 2. Partition live entities into high-priority (new or moved > threshold) vs sleeping sweep candidates
+    const float threshSq = options_.dirtyMoveThresholdM * options_.dirtyMoveThresholdM;
+    std::vector<EntityStateWire> selected;
+    std::vector<const ReplicatedEntity*> idle;
+    idle.reserve(liveEntities.size());
+
+    for (const ReplicatedEntity& e : liveEntities) {
+        const auto it = tracked_.find(e.id);
+        bool dirty = (it == tracked_.end());
+        if (!dirty) {
+            const Vec3 d = e.position - it->second.lastSentPos;
+            if (dot(d, d) > threshSq || !e.sleeping || (e.sleeping != it->second.lastSleeping)) dirty = true;
+        }
+        if (dirty) {
+            selected.push_back({e.id, e.group, e.sleeping, e.position, e.velocity});
+            tracked_[e.id] = {e.position, e.sleeping};
+        } else {
+            idle.push_back(&e);
+        }
+    }
+
+    // 3. Round-robin sweep of sleeping/idle entities so late joiners & packet loss converge smoothly
+    const std::size_t budget = options_.maxChunksPerTick * kMaxEntitiesPerChunk;
+    const std::size_t sweepCount = std::min({options_.sleepSweepPerTick, idle.size(),
+                                             selected.size() < budget ? (budget - selected.size()) : std::size_t{0}});
+    for (std::size_t k = 0; k < sweepCount; ++k) {
+        const ReplicatedEntity* e = idle[(sweepCursor_ + k) % idle.size()];
+        selected.push_back({e->id, e->group, e->sleeping, e->position, e->velocity});
+        tracked_[e->id] = {e->position, e->sleeping};
+    }
+    if (!idle.empty()) sweepCursor_ = (sweepCursor_ + sweepCount) % idle.size();
+
+    if (selected.size() > budget) selected.resize(budget);
+
+    // 4. Slice into MTU-safe chunks (<= kMaxEntitiesPerChunk each)
+    std::vector<WorldEntityChunkMsg> chunks;
+    if (selected.empty() && despawned.empty()) return chunks;
+
+    const std::size_t entityChunks =
+        selected.empty() ? 0 : ((selected.size() + kMaxEntitiesPerChunk - 1) / kMaxEntitiesPerChunk);
+    const std::size_t despawnChunks =
+        despawned.empty() ? 0 : ((despawned.size() + kMaxDespawnsPerChunk - 1) / kMaxDespawnsPerChunk);
+    const std::size_t totalChunks = std::max<std::size_t>(1, std::max(entityChunks, despawnChunks));
+
+    chunks.reserve(totalChunks);
+    for (std::size_t ci = 0; ci < totalChunks; ++ci) {
+        WorldEntityChunkMsg chunk;
+        chunk.snapshotSeq = snapshotSeq;
+        chunk.hostSimTimeUs = hostSimTimeUs;
+        chunk.chunkIndex = static_cast<std::uint8_t>(ci);
+        chunk.totalChunks = static_cast<std::uint8_t>(totalChunks);
+        chunk.completeSweep = (totalChunks == 1 && selected.size() == liveEntities.size());
+
+        const std::size_t eBegin = ci * kMaxEntitiesPerChunk;
+        if (eBegin < selected.size()) {
+            const std::size_t eEnd = std::min(selected.size(), eBegin + kMaxEntitiesPerChunk);
+            chunk.entities.assign(selected.begin() + static_cast<std::ptrdiff_t>(eBegin),
+                                  selected.begin() + static_cast<std::ptrdiff_t>(eEnd));
+        }
+        const std::size_t dBegin = ci * kMaxDespawnsPerChunk;
+        if (dBegin < despawned.size()) {
+            const std::size_t dEnd = std::min(despawned.size(), dBegin + kMaxDespawnsPerChunk);
+            chunk.despawnedIds.assign(despawned.begin() + static_cast<std::ptrdiff_t>(dBegin),
+                                      despawned.begin() + static_cast<std::ptrdiff_t>(dEnd));
+        }
+        chunks.push_back(std::move(chunk));
+    }
+    return chunks;
+}
+
+// ---- SnapshotInterpolator -------------------------------------------------------------------
+
+SnapshotInterpolator::SnapshotInterpolator(SimTimeUs interpolationDelayUs)
+    : delayUs_(interpolationDelayUs) {}
+
+void SnapshotInterpolator::reset() {
+    coreHistory_.clear();
+    entities_.clear();
+}
+
+void SnapshotInterpolator::pushCoreSnapshot(const WorldCoreSnapshotMsg& snap) {
+    if (!coreHistory_.empty() &&
+        static_cast<std::int32_t>(snap.snapshotSeq - coreHistory_.back().snapshotSeq) <= 0) {
+        return;
+    }
+    coreHistory_.push_back(snap);
+    while (coreHistory_.size() > 32) coreHistory_.pop_front();
+}
+
+void SnapshotInterpolator::pushEntityChunk(const WorldEntityChunkMsg& chunk) {
+    for (std::uint32_t id : chunk.despawnedIds) entities_.erase(id);
+
+    if (chunk.completeSweep) {
+        std::unordered_set<std::uint32_t> keep;
+        keep.reserve(chunk.entities.size());
+        for (const EntityStateWire& e : chunk.entities) keep.insert(e.id);
+        for (auto it = entities_.begin(); it != entities_.end();) {
+            if (keep.find(it->first) == keep.end()) it = entities_.erase(it);
+            else ++it;
+        }
+    }
+
+    for (const EntityStateWire& e : chunk.entities) {
+        auto& tr = entities_[e.id];
+        if (tr.id == 0) {
+            tr.id = e.id;
+            tr.group = e.group;
+            tr.sleeping = e.sleeping;
+            tr.currTimeUs = chunk.hostSimTimeUs;
+            tr.currPos = e.position;
+            tr.currVel = e.velocity;
+            tr.hasPrev = false;
+        } else if (chunk.hostSimTimeUs >= tr.currTimeUs) {
+            tr.prevTimeUs = tr.currTimeUs;
+            tr.prevPos = tr.currPos;
+            tr.prevVel = tr.currVel;
+            tr.hasPrev = true;
+            tr.currTimeUs = chunk.hostSimTimeUs;
+            tr.currPos = e.position;
+            tr.currVel = e.velocity;
+            tr.sleeping = e.sleeping;
+        }
+    }
+}
+
+bool SnapshotInterpolator::sampleCore(SimTimeUs renderHostTimeUs, WorldCoreSnapshotMsg& out) const {
+    if (coreHistory_.empty()) return false;
+    if (coreHistory_.size() == 1 || renderHostTimeUs <= coreHistory_.front().hostSimTimeUs) {
+        out = coreHistory_.front();
+        return true;
+    }
+    if (renderHostTimeUs >= coreHistory_.back().hostSimTimeUs) {
+        // Clamp mild extrapolation to 120 ms so packets lost briefly don't freeze visuals or fly off-field
+        out = coreHistory_.back();
+        const float dtS = static_cast<float>(
+            std::clamp<SimTimeUs>(renderHostTimeUs - out.hostSimTimeUs, 0, 120'000)) * 1e-6f;
+        for (RobotStateWire& r : out.robots) {
+            r.pose.position = r.pose.position + r.linearVelocity * dtS;
+            const float dyaw = r.angularVelocity.z * dtS;
+            if (std::abs(dyaw) > 1e-5f) r.pose.rotation = Quat::fromYaw(dyaw) * r.pose.rotation;
+        }
+        return true;
+    }
+
+    // Find bracketing pair [a, b]
+    std::size_t bIdx = 1;
+    while (bIdx < coreHistory_.size() && coreHistory_[bIdx].hostSimTimeUs < renderHostTimeUs) ++bIdx;
+    const WorldCoreSnapshotMsg& a = coreHistory_[bIdx - 1];
+    const WorldCoreSnapshotMsg& b = coreHistory_[bIdx];
+    const SimTimeUs span = std::max<SimTimeUs>(1, b.hostSimTimeUs - a.hostSimTimeUs);
+    const float t = std::clamp(static_cast<float>(renderHostTimeUs - a.hostSimTimeUs) / static_cast<float>(span), 0.f, 1.f);
+
+    out = b;
+    for (RobotStateWire& rb : out.robots) {
+        for (const RobotStateWire& ra : a.robots) {
+            if (ra.robotId != rb.robotId) continue;
+            rb.pose.position = ra.pose.position + (rb.pose.position - ra.pose.position) * t;
+            rb.pose.rotation = slerpQuat(ra.pose.rotation, rb.pose.rotation, t);
+            rb.linearVelocity = ra.linearVelocity + (rb.linearVelocity - ra.linearVelocity) * t;
+            rb.angularVelocity = ra.angularVelocity + (rb.angularVelocity - ra.angularVelocity) * t;
+            const std::size_t nw = std::min(ra.wheelSteerRad.size(), rb.wheelSteerRad.size());
+            for (std::size_t i = 0; i < nw; ++i)
+                rb.wheelSteerRad[i] = ra.wheelSteerRad[i] + (rb.wheelSteerRad[i] - ra.wheelSteerRad[i]) * t;
+            const std::size_t nm = std::min(ra.mechanismPositions.size(), rb.mechanismPositions.size());
+            for (std::size_t i = 0; i < nm; ++i)
+                rb.mechanismPositions[i] =
+                    ra.mechanismPositions[i] + (rb.mechanismPositions[i] - ra.mechanismPositions[i]) * t;
+            break;
+        }
+    }
+    return true;
+}
+
+void SnapshotInterpolator::sampleEntities(SimTimeUs renderHostTimeUs, std::vector<ReplicatedEntity>& out) const {
+    out.clear();
+    out.reserve(entities_.size());
+    for (const auto& [id, tr] : entities_) {
+        ReplicatedEntity e;
+        e.id = tr.id;
+        e.group = tr.group;
+        e.sleeping = tr.sleeping;
+        if (tr.hasPrev && renderHostTimeUs >= tr.prevTimeUs && renderHostTimeUs <= tr.currTimeUs &&
+            tr.currTimeUs > tr.prevTimeUs) {
+            const float t = static_cast<float>(renderHostTimeUs - tr.prevTimeUs) /
+                            static_cast<float>(tr.currTimeUs - tr.prevTimeUs);
+            e.position = tr.prevPos + (tr.currPos - tr.prevPos) * t;
+            e.velocity = tr.prevVel + (tr.currVel - tr.prevVel) * t;
+        } else if (!tr.sleeping && renderHostTimeUs > tr.currTimeUs) {
+            const float dtS =
+                static_cast<float>(std::clamp<SimTimeUs>(renderHostTimeUs - tr.currTimeUs, 0, 100'000)) * 1e-6f;
+            e.position = tr.currPos + tr.currVel * dtS;
+            e.velocity = tr.currVel;
+        } else {
+            e.position = tr.currPos;
+            e.velocity = tr.currVel;
+        }
+        out.push_back(e);
+    }
+}
+
+void SnapshotInterpolator::latestEntities(std::vector<ReplicatedEntity>& out) const {
+    out.clear();
+    out.reserve(entities_.size());
+    for (const auto& [id, tr] : entities_) {
+        out.push_back({tr.id, tr.group, tr.currPos, tr.currVel, tr.sleeping});
+    }
+}
+
+}  // namespace wpiemu::net
