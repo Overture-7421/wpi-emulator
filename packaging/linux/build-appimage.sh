@@ -25,7 +25,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PACKAGE="${PACKAGE:-app}"
 case "$PACKAGE" in
     app)
-        EXE=wpiemu_app; BUILD_TARGETS=(wpiemu_app halsim_wpiemu); APPDIR_NAME=AppDir; DIST_NAME=dist
+        EXE=wpiemu_app; BUILD_TARGETS=(wpiemu_app wpiemu_matchrunner halsim_wpiemu); APPDIR_NAME=AppDir; DIST_NAME=dist
         DESKTOP_FILE=wpiemu.desktop; ICON_FILE=wpiemu.png; ARTIFACT_PREFIX=wpi-emulator; INSTALL_COMPONENT=() ;;
     client)
         EXE=wpiemu_client; BUILD_TARGETS=(wpiemu_client); APPDIR_NAME=AppDir-client; DIST_NAME=dist-client

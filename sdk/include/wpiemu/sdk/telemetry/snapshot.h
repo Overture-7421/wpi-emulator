@@ -46,6 +46,9 @@ struct WheelSample {
     float slipRatio = 0.f;
     float slipAngleTan = 0.f;
     bool airborne = false;
+    double driveMotorCurrentA = 0.0;
+    double steerMotorCurrentA = 0.0;
+    Vec3 force;
 };
 
 // A homogeneous set of simple entities drawn with instancing (fuel balls, ...).
@@ -138,6 +141,11 @@ public:
     virtual std::span<const HubWarning> warnings() const = 0;
 
     virtual double batteryVoltageV() const = 0;
+    virtual double batteryCurrentA() const { return 0.0; }
+    virtual double drivetrainCurrentA() const { return 0.0; }
+    virtual double mechanismCurrentA() const { return 0.0; }
+    virtual bool brownedOut() const { return false; }
+    virtual std::uint64_t brownoutCount() const { return 0; }
     virtual const proto::DsState& driverStation() const = 0;
     virtual const PhysicsStats& physicsStats() const = 0;
 
@@ -167,6 +175,11 @@ struct SimSnapshotData {
     std::vector<DiscoveredDevice> devices;
     std::vector<HubWarning> warnings;
     double batteryVoltageV = 12.6;
+    double batteryCurrentA = 0.0;
+    double drivetrainCurrentA = 0.0;
+    double mechanismCurrentA = 0.0;
+    bool brownedOut = false;
+    std::uint64_t brownoutCount = 0;
     proto::DsState driverStation;
     PhysicsStats physicsStats;
     std::vector<RobotSample> remoteRobots;
@@ -195,6 +208,11 @@ public:
     std::span<const DiscoveredDevice> devices() const override { return d_.devices; }
     std::span<const HubWarning> warnings() const override { return d_.warnings; }
     double batteryVoltageV() const override { return d_.batteryVoltageV; }
+    double batteryCurrentA() const override { return d_.batteryCurrentA; }
+    double drivetrainCurrentA() const override { return d_.drivetrainCurrentA; }
+    double mechanismCurrentA() const override { return d_.mechanismCurrentA; }
+    bool brownedOut() const override { return d_.brownedOut; }
+    std::uint64_t brownoutCount() const override { return d_.brownoutCount; }
     const proto::DsState& driverStation() const override { return d_.driverStation; }
     const PhysicsStats& physicsStats() const override { return d_.physicsStats; }
 

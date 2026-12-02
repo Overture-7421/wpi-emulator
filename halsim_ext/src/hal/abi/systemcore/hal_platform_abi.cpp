@@ -48,6 +48,43 @@ void setGameMessage(const std::string& message) {
 
 std::size_t maxJoysticks() { return HAL_MAX_JOYSTICKS; }
 
+namespace {
+
+// The emulator's canonical JoystickState uses the roboRIO / XInput slot layout (see app/runview/joystick_types.cpp):
+//   Axes:    0=LX, 1=LY, 2=LT, 3=RT, 4=RX, 5=RY
+//   Buttons: 0=A, 1=B, 2=X, 3=Y, 4=LB, 5=RB, 6=Back, 7=Start, 8=LS, 9=RS, 10..31=extra
+// WPILib 2027 (systemcore) XboxController / FIRST DS uses SDL3 standard gamepad ordering:
+//   Axes:    0=LX, 1=LY, 2=RX, 3=RY, 4=LT, 5=RT
+//   Buttons: 0=A, 1=B, 2=X, 3=Y, 4=View(Back), 5=Xbox, 6=Menu(Start), 7=LS, 8=RS,
+//            9=LB, 10=RB, 11=DpadUp, 12=DpadDown, 13=DpadLeft, 14=DpadRight
+constexpr std::size_t mapCanonicalAxisToSystemcore(std::size_t canonicalAxis) {
+    switch (canonicalAxis) {
+        case 2: return 4;  // Left trigger
+        case 3: return 5;  // Right trigger
+        case 4: return 2;  // Right stick X
+        case 5: return 3;  // Right stick Y
+        default: return canonicalAxis;
+    }
+}
+
+constexpr int mapCanonicalButtonToSystemcore(int canonicalButton) {
+    switch (canonicalButton) {
+        case 0: return 0;   // A
+        case 1: return 1;   // B
+        case 2: return 2;   // X
+        case 3: return 3;   // Y
+        case 4: return 9;   // Left bumper
+        case 5: return 10;  // Right bumper
+        case 6: return 4;   // Back -> View
+        case 7: return 6;   // Start -> Menu
+        case 8: return 7;   // Left stick
+        case 9: return 8;   // Right stick
+        default: return canonicalButton + 5;  // Extra buttons start after DpadRight (14) at bit 15
+    }
+}
+
+}  // namespace
+
 void setJoystick(int index, const proto::JoystickState& j) {
     HAL_JoystickAxes axes{};
     HAL_JoystickPOVs povs{};
@@ -55,11 +92,13 @@ void setJoystick(int index, const proto::JoystickState& j) {
     HAL_JoystickDescriptor descriptor{};
     if (j.present) {
         const auto axisCount = std::min<std::size_t>(j.axes.size(), HAL_MAX_JOYSTICK_AXES);
-        axes.available = static_cast<std::uint16_t>((1u << axisCount) - 1u);
         for (std::size_t a = 0; a < axisCount; ++a) {
+            const std::size_t dst = mapCanonicalAxisToSystemcore(a);
+            if (dst >= HAL_MAX_JOYSTICK_AXES) continue;
             const float value = std::clamp(j.axes[a], -1.0f, 1.0f);
-            axes.axes[a] = value;
-            axes.raw[a] = static_cast<std::int16_t>(std::lround(value * 32767.0f));
+            axes.available |= static_cast<std::uint16_t>(1u << dst);
+            axes.axes[dst] = value;
+            axes.raw[dst] = static_cast<std::int16_t>(std::lround(value * 32767.0f));
         }
         const auto povCount = std::min<std::size_t>(j.povs.size(), HAL_MAX_JOYSTICK_POVS);
         povs.available = static_cast<std::uint8_t>((1u << povCount) - 1u);
@@ -70,10 +109,24 @@ void setJoystick(int index, const proto::JoystickState& j) {
             const int degrees = j.povs[p];
             povs.povs[p] = degrees >= 0 && degrees < 360 ? hats[((degrees + 22) / 45) % 8] : HAL_JOYSTICK_POV_CENTERED;
         }
-        const auto buttonCount = std::clamp<int>(j.buttonCount, 0, 32);
-        buttons.available = (std::uint64_t{1} << buttonCount) - 1;
-        buttons.buttons = j.buttons & buttons.available;
+        const int buttonCount = std::clamp<int>(j.buttonCount, 0, 32);
+        for (int b = 0; b < buttonCount; ++b) {
+            const int dst = mapCanonicalButtonToSystemcore(b);
+            if (dst < 0 || dst >= 64) continue;
+            const std::uint64_t mask = std::uint64_t{1} << dst;
+            buttons.available |= mask;
+            if ((j.buttons & (std::uint32_t{1} << b)) != 0) buttons.buttons |= mask;
+        }
+        if (povCount > 0) {
+            buttons.available |= (std::uint64_t{1} << 11) | (std::uint64_t{1} << 12) |
+                                 (std::uint64_t{1} << 13) | (std::uint64_t{1} << 14);
+            if ((povs.povs[0] & HAL_JOYSTICK_POV_UP) != 0) buttons.buttons |= (std::uint64_t{1} << 11);
+            if ((povs.povs[0] & HAL_JOYSTICK_POV_DOWN) != 0) buttons.buttons |= (std::uint64_t{1} << 12);
+            if ((povs.povs[0] & HAL_JOYSTICK_POV_LEFT) != 0) buttons.buttons |= (std::uint64_t{1} << 13);
+            if ((povs.povs[0] & HAL_JOYSTICK_POV_RIGHT) != 0) buttons.buttons |= (std::uint64_t{1} << 14);
+        }
         descriptor.isGamepad = 1;
+        descriptor.gamepadType = 1;  // Standard gamepad (SDL3 / WPILib 2027 XboxController)
         std::snprintf(descriptor.name, sizeof(descriptor.name), "WPI Emulator gamepad %d", index);
     }
     HALSIM_SetJoystickDescriptor(index, &descriptor);

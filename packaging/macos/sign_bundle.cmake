@@ -51,6 +51,15 @@ foreach(_fw IN LISTS _frameworks)
     _wpiemu_codesign("${_fw}")
 endforeach()
 
+# Auxiliary CLI executables inside Contents/MacOS (e.g. wpiemu_matchrunner) must be signed before the bundle.
+file(GLOB _helpers "${_app}/Contents/MacOS/*")
+foreach(_helper IN LISTS _helpers)
+    get_filename_component(_helper_name "${_helper}" NAME)
+    if(NOT IS_SYMLINK "${_helper}" AND NOT _helper_name STREQUAL "wpiemu_app" AND NOT _helper_name STREQUAL "wpiemu_client")
+        _wpiemu_codesign("${_helper}" --entitlements "${_entitlements}")
+    endif()
+endforeach()
+
 _wpiemu_codesign("${_app}" --entitlements "${_entitlements}")
 
 execute_process(COMMAND codesign --verify --deep --strict --verbose=2 "${_app}" RESULT_VARIABLE _rc)

@@ -119,6 +119,17 @@ if(TARGET wpiemu_app)
     wpiemu_install_qt_deploy(wpiemu_app Runtime)
 endif()
 
+# ---- headless match runner CLI (shipped alongside the app for automated stress-testing) ------------------------------
+if(TARGET wpiemu_matchrunner)
+    if(APPLE)
+        set(_wpiemu_matchrunner_dir "wpiemu_app.app/Contents/MacOS")
+    else()
+        set(_wpiemu_matchrunner_dir "${WPIEMU_INSTALL_APP_DIR}")
+    endif()
+    install(TARGETS wpiemu_matchrunner
+        RUNTIME DESTINATION "${_wpiemu_matchrunner_dir}" COMPONENT Runtime)
+endif()
+
 # ---- the practice-match client (own packages; see "Client packages" below) -----------------------------------------------
 # Every client install rule is EXCLUDE_FROM_ALL: a plain `cmake --install` and the app's installer / dmg / AppImage stay
 # exactly as they were, and only CPackClientConfig.cmake (or `cmake --install --component Client`) pulls the client in.

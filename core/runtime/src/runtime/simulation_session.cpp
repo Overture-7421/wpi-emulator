@@ -276,6 +276,8 @@ void SimulationSession::reset() {
     battery_.reset();
     hub_.setBatteryVoltage(battery_.voltageV());
     lastVelocity_ = Vec3{};
+    lastDrivetrainCurrentA_ = 0.0;
+    lastMechanismCurrentA_ = 0.0;
     brownoutWarned_ = false;
     std::erase_if(sessionWarnings_, [](const HubWarning& w) { return w.code == "brownout"; });
     remote_->reset();
@@ -375,6 +377,8 @@ void SimulationSession::tick(proto::SensorFrame& out, bool fullFrame) {
     }
     double drivetrainCurrentA = 0.0;
     stepDrivetrain(dt, drivetrainCurrentA);
+    lastDrivetrainCurrentA_ = drivetrainCurrentA;
+    lastMechanismCurrentA_ = mechanismCurrentA;
 
     // Remote robots join the same step: their inputs due this tick are applied and their forces added before the ONE
     // world step; completeStep follows it. The host drivetrain above has already applied its forces.
@@ -435,6 +439,11 @@ std::shared_ptr<const ISimSnapshot> SimulationSession::buildSnapshot(bool paused
     d.warnings.insert(d.warnings.end(), sensorWarnings.begin(), sensorWarnings.end());
     d.warnings.insert(d.warnings.end(), extraWarnings.begin(), extraWarnings.end());
     d.batteryVoltageV = battery_.voltageV();
+    d.batteryCurrentA = battery_.currentA();
+    d.drivetrainCurrentA = lastDrivetrainCurrentA_;
+    d.mechanismCurrentA = lastMechanismCurrentA_;
+    d.brownedOut = battery_.brownedOut();
+    d.brownoutCount = battery_.brownoutCount();
     d.driverStation = ds_;
     d.physicsStats = world_->stats();
     if (gameState_) gameState_->publish(builder);

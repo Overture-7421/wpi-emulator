@@ -151,6 +151,7 @@ TARGET_OWNERS = {
     "wpiemu_app_common": "app/common",
     "wpiemu_app_ui": "app/ui",
     "wpiemu_app_host": "app/host",
+    "wpiemu_matchrunner": "app/host",
     "wpiemu_app_editor": "app/editor",
     "wpiemu_app_runview": "app/runview",
     "wpiemu_app_client": "app/client",

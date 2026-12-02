@@ -42,29 +42,42 @@ TEST_CASE("2027 HAL: driver station converts modes, joystick masks and POV hats"
     ds.gameSpecificMessage = "ABC";
     auto& joystick = ds.joysticks[0];
     joystick.present = true;
-    joystick.axes = {-1.0f, 0.5f};
-    joystick.povs = {-1, 45, 180, 315};
-    joystick.buttonCount = 32;
-    joystick.buttons = 0x80000001u;
+    // Canonical gamepad layout: 0=LX, 1=LY, 2=LT, 3=RT, 4=RX, 5=RY
+    joystick.axes = {-1.0f, 0.5f, 0.25f, 0.75f, -0.4f, 0.8f};
+    joystick.povs = {45, 180, 315, -1};
+    joystick.buttonCount = 12;
+    // Press A(0), LB(4), RB(5), Back(6), Start(7), LS(8), RS(9), extra Button 11(10)
+    joystick.buttons = (1u << 0) | (1u << 4) | (1u << 5) | (1u << 6) | (1u << 7) | (1u << 8) | (1u << 9) | (1u << 10);
     platform.driverStation().apply(ds);
     CHECK(HALSIM_GetDriverStationRobotMode() == HAL_ROBOT_MODE_AUTONOMOUS);
     CHECK(HALSIM_GetDriverStationEnabled());
     CHECK(HALSIM_GetDriverStationAllianceStationId() == HAL_ALLIANCE_STATION_BLUE_2);
     HAL_JoystickAxes axes{};
     HALSIM_GetJoystickAxes(0, &axes);
-    CHECK(axes.available == 3);
+    // SystemCore / SDL3 layout: 0=LX, 1=LY, 2=RX, 3=RY, 4=LT, 5=RT
+    CHECK(axes.available == 0x3fu);
+    CHECK(axes.axes[0] == doctest::Approx(-1.0));
     CHECK(axes.axes[1] == doctest::Approx(0.5));
+    CHECK(axes.axes[2] == doctest::Approx(-0.4));
+    CHECK(axes.axes[3] == doctest::Approx(0.8));
+    CHECK(axes.axes[4] == doctest::Approx(0.25));
+    CHECK(axes.axes[5] == doctest::Approx(0.75));
     HAL_JoystickPOVs povs{};
     HALSIM_GetJoystickPOVs(0, &povs);
     CHECK(povs.available == 15);
-    CHECK(povs.povs[0] == HAL_JOYSTICK_POV_CENTERED);
-    CHECK(povs.povs[1] == HAL_JOYSTICK_POV_RIGHT_UP);
-    CHECK(povs.povs[2] == HAL_JOYSTICK_POV_DOWN);
-    CHECK(povs.povs[3] == HAL_JOYSTICK_POV_LEFT_UP);
+    CHECK(povs.povs[0] == HAL_JOYSTICK_POV_RIGHT_UP);
+    CHECK(povs.povs[1] == HAL_JOYSTICK_POV_DOWN);
+    CHECK(povs.povs[2] == HAL_JOYSTICK_POV_LEFT_UP);
+    CHECK(povs.povs[3] == HAL_JOYSTICK_POV_CENTERED);
     HAL_JoystickButtons buttons{};
     HALSIM_GetJoystickButtons(0, &buttons);
-    CHECK(buttons.available == 0xffffffffu);
-    CHECK(buttons.buttons == 0x80000001u);
+    // SystemCore XboxController buttons: A(0), View(4), Menu(6), LS(7), RS(8), LB(9), RB(10),
+    // DpadUp(11) & DpadRight(14) from povs[0]=45 deg, extra Button 11(15).
+    const std::uint64_t expectedButtons = (1ull << 0) | (1ull << 4) | (1ull << 6) | (1ull << 7) | (1ull << 8) |
+                                          (1ull << 9) | (1ull << 10) | (1ull << 11) | (1ull << 14) | (1ull << 15);
+    CHECK(buttons.buttons == expectedButtons);
+    CHECK((buttons.available & expectedButtons) == expectedButtons);
+    CHECK((buttons.available & (1ull << 5)) == 0);  // Xbox guide button not exposed by canonical layout
     HAL_GameData game{};
     HALSIM_GetGameData(&game);
     CHECK(std::string(game.gameData) == "ABC");
