@@ -115,14 +115,14 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
     generalLayout->addSpacing(12);
     generalLayout->addWidget(makeLabel(tr("Experimental"), "section"));
     generalLayout->addWidget(multiplayer_);
-    relayPreset_->addItem(tr("Production (%1)").arg(QString::fromStdString(ui::productionRelayHost())), 0);
-    relayPreset_->addItem(tr("Development (%1)").arg(QString::fromStdString(ui::developmentRelayHost())), 1);
-    relayPreset_->addItem(tr("Custom"), 2);
-    customRelayHost_->setPlaceholderText(QString::fromStdString(ui::productionRelayHost()));
-    auto* relayRow = new QFormLayout;
-    relayRow->addRow(tr("Relay server"), relayPreset_);
-    relayRow->addRow(tr("Custom relay host"), customRelayHost_);
-    generalLayout->addLayout(relayRow);
+    relayPreset_->addItem(tr("Official (Production)"), 0);
+    relayPreset_->addItem(tr("Development (Testing)"), 1);
+    relayPreset_->addItem(tr("Custom server"), 2);
+    customRelayHost_->setPlaceholderText(tr("relay.example.com"));
+    relayForm_ = new QFormLayout;
+    relayForm_->addRow(tr("Relay server"), relayPreset_);
+    relayForm_->addRow(tr("Custom server address"), customRelayHost_);
+    generalLayout->addLayout(relayForm_);
     generalLayout->addStretch(1);
     tabs->addTab(general, ui.icon(QStringLiteral("settings")), tr("General"));
 
@@ -137,7 +137,8 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
     connect(jdk_, &QLineEdit::textChanged, this, &SettingsDialog::validate);
     connect(sound_, &QCheckBox::toggled, volume_, &QWidget::setEnabled);
     connect(relayPreset_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
-        customRelayHost_->setEnabled(relayPreset_->currentData().toInt() == 2);
+        const bool isCustom = relayPreset_->currentData().toInt() == 2;
+        if (relayForm_ != nullptr) relayForm_->setRowVisible(customRelayHost_, isCustom);
     });
 
     load(settings_.data());
@@ -185,7 +186,7 @@ void SettingsDialog::load(const AppSettingsData& d) {
     multiplayer_->setChecked(d.experimentalMultiplayer);
     relayPreset_->setCurrentIndex(std::max(0, relayPreset_->findData(d.relayPreset)));
     customRelayHost_->setText(d.customRelayHost);
-    customRelayHost_->setEnabled(d.relayPreset == 2);
+    if (relayForm_ != nullptr) relayForm_->setRowVisible(customRelayHost_, d.relayPreset == 2);
 }
 
 AppSettingsData SettingsDialog::collect() const {

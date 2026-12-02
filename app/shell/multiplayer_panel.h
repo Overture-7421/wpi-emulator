@@ -6,10 +6,12 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QSpinBox>
 
 #include "common/app_services.h"
 #include "common/multiplayer_service.h"
@@ -23,10 +25,15 @@ public:
     ~MultiplayerDialog() override;
 
     MultiplayerPanelModel& model() { return model_; }
+    QComboBox* hostConnectionCombo() const { return modeCombo_; }
+    QWidget* hostCustomServerWidget() const { return customRelayRow_; }
+    QLineEdit* shareCodeEdit() const { return inviteOutEdit_; }
 
 private:
     void buildHostTab(QWidget* tab);
     void buildJoinTab(QWidget* tab);
+    void updateHostConnectionFields();
+    void updateJoinServerFields();
     void refreshUi();
     sdk::RobotConfig activeRobotConfig() const;
 
@@ -34,12 +41,18 @@ private:
     MultiplayerPanelModel model_;
 
     // Host tab widgets
+    QFormLayout* hostForm_ = nullptr;
     QLineEdit* hostNameEdit_ = nullptr;
     QComboBox* modeCombo_ = nullptr;
+    QWidget* customRelayRow_ = nullptr;
     QLineEdit* relayHostEdit_ = nullptr;
+    QSpinBox* relayPortSpin_ = nullptr;
+    QLineEdit* directAdvertiseEdit_ = nullptr;
     QComboBox* gameCombo_ = nullptr;
     QCheckBox* spectatorsCheck_ = nullptr;
     QPushButton* hostToggleBtn_ = nullptr;
+    QLabel* shareCodeTitle_ = nullptr;
+    QLabel* shareCodeHint_ = nullptr;
     QLineEdit* inviteOutEdit_ = nullptr;
     QPushButton* copyInviteBtn_ = nullptr;
     QLabel* hostStatusLabel_ = nullptr;
@@ -52,9 +65,14 @@ private:
     QPushButton* lobbyBtn_ = nullptr;
 
     // Join tab widgets
+    QFormLayout* joinForm_ = nullptr;
     QLineEdit* joinNameEdit_ = nullptr;
     QLineEdit* joinInviteEdit_ = nullptr;
     QComboBox* joinAllianceCombo_ = nullptr;
+    QComboBox* joinServerCombo_ = nullptr;
+    QWidget* joinCustomServerRow_ = nullptr;
+    QLineEdit* joinCustomHostEdit_ = nullptr;
+    QSpinBox* joinCustomPortSpin_ = nullptr;
     QPushButton* joinToggleBtn_ = nullptr;
     QPushButton* clientReadyBtn_ = nullptr;
     QLabel* clientStatusLabel_ = nullptr;

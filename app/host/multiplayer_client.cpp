@@ -4,6 +4,16 @@
 #include <cmath>
 #include <thread>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include "wpiemu/core/config/json_codec.h"
 #include "wpiemu/core/config/robot_config_codec.h"
 #include "wpiemu/core/physics/box3d_world.h"
@@ -48,6 +58,44 @@ std::string encodeInputMapJson(const core::match::ManualInputMap& map) {
     return json.dump(map.toValue(), false);
 }
 
+class ClientLoopSleeper {
+public:
+    ClientLoopSleeper() {
+#if defined(_WIN32)
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+        constexpr DWORD kHighRes = 0x00000002;
+#else
+        constexpr DWORD kHighRes = CREATE_WAITABLE_TIMER_HIGH_RESOLUTION;
+#endif
+        timer_ = CreateWaitableTimerExW(nullptr, nullptr, kHighRes, TIMER_ALL_ACCESS);
+#endif
+    }
+    ~ClientLoopSleeper() {
+#if defined(_WIN32)
+        if (timer_ != nullptr) CloseHandle(timer_);
+#endif
+    }
+    void sleepUs(std::int64_t us) {
+        if (us <= 0) return;
+#if defined(_WIN32)
+        if (timer_ != nullptr) {
+            LARGE_INTEGER due{};
+            due.QuadPart = -us * 10;
+            if (SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, FALSE)) {
+                WaitForSingleObject(timer_, INFINITE);
+                return;
+            }
+        }
+#endif
+        std::this_thread::sleep_for(std::chrono::microseconds(us));
+    }
+
+private:
+#if defined(_WIN32)
+    HANDLE timer_ = nullptr;
+#endif
+};
+
 }  // namespace
 
 MultiplayerClient::MultiplayerClient(HostMatchRegistries reg, ClientMatchOptions opts)
@@ -85,17 +133,24 @@ void MultiplayerClient::startLoop() {
     if (loopThread_.joinable()) return;
     loopThread_.resetStop();
     loopThread_.start([this](sdk::StopToken stop) {
+        ClientLoopSleeper sleeper;
         const auto stepDur = std::chrono::microseconds(kDefaultStepUs);
         auto nextTick = std::chrono::steady_clock::now();
         while (!stop.stopRequested()) {
             const auto now = std::chrono::steady_clock::now();
-            const bool due = now >= nextTick;
-            stepOnce(due);
-            if (due) {
+            int steps = 0;
+            while (now >= nextTick && steps < 8) {
+                stepOnce(true);
                 nextTick += stepDur;
-                if (now - nextTick > std::chrono::milliseconds{50}) nextTick = now;
+                ++steps;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            if (steps == 0) stepOnce(false);
+            if (now - nextTick > std::chrono::milliseconds{50}) nextTick = now;
+
+            const auto remUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                                   nextTick - std::chrono::steady_clock::now())
+                                   .count();
+            sleeper.sleepUs(std::clamp<std::int64_t>(remUs, 500, 1500));
         }
     });
 }
@@ -340,19 +395,33 @@ void MultiplayerClient::handleEntityChunk(const WorldEntityChunkMsg& chunk) {
     interpolator_.pushEntityChunk(chunk);
     if (!replica_) return;
 
+    if (!chunk.despawnedIds.empty()) {
+        replica_->despawnEntities(chunk.despawnedIds);
+    }
+
+    // Forward-extrapolate moving game pieces by estimated one-way latency so client physics is never
+    // yanked backwards in time on every 20 Hz snapshot.
+    const float extrapS = static_cast<float>(std::clamp<std::int64_t>(clockSync_.oneWayLatencyUs(), 0, 80'000)) * 1e-6f;
+    constexpr float kGravityMps2 = 9.81f;
+    constexpr float kFloorMinZM = 0.075f;
+
     std::vector<ReplicatedEntity> auth;
     auth.reserve(chunk.entities.size());
     for (const EntityStateWire& e : chunk.entities) {
-        auth.push_back({e.id, e.group, e.position, e.velocity, e.sleeping});
+        sdk::Vec3 pos = e.position;
+        sdk::Vec3 vel = e.velocity;
+        if (!e.sleeping && extrapS > 0.f) {
+            pos = pos + vel * extrapS;
+            if (pos.z > kFloorMinZM + 0.02f || std::abs(vel.z) > 0.15f) {
+                pos.z -= 0.5f * kGravityMps2 * extrapS * extrapS;
+                vel.z -= kGravityMps2 * extrapS;
+            }
+            if (pos.z < kFloorMinZM) pos.z = kFloorMinZM;
+        }
+        auth.push_back({e.id, e.group, pos, vel, e.sleeping});
     }
-    if (!auth.empty()) {
-        replica_->reconcileEntities(auth, chunk.completeSweep, 0.35f, 0.40f);
-    }
-    if (!chunk.despawnedIds.empty()) {
-        // Reconcile full live set from interpolator when despawns arrive so removed pieces disappear immediately.
-        std::vector<ReplicatedEntity> full;
-        interpolator_.latestEntities(full);
-        replica_->reconcileEntities(full, true, 0.35f, 0.40f);
+    if (!auth.empty() || chunk.completeSweep) {
+        replica_->reconcileEntities(auth, chunk.completeSweep, 0.30f, 0.45f);
     }
 }
 
@@ -399,9 +468,10 @@ void MultiplayerClient::handleNetEvent(const wnet::ClientInboundEvent& ev) {
                 handleRobotSpecSync(*sp);
             } else if (const auto* mc = std::get_if<MatchControlMsg>(&ev.message)) {
                 const auto next = static_cast<core::match::MatchPhase>(mc->matchPhase);
-                if (next == core::match::MatchPhase::Countdown || next == core::match::MatchPhase::Lobby) {
-                    if (replica_) replica_->reset();
-                }
+                const bool enteringResetPhase =
+                    (next == core::match::MatchPhase::Countdown && matchPhase_ != core::match::MatchPhase::Countdown) ||
+                    (next == core::match::MatchPhase::Lobby && matchPhase_ != core::match::MatchPhase::Lobby);
+                if (enteringResetPhase && replica_) replica_->reset();
                 matchPhase_ = next;
                 gameSpecificMessage_ = mc->gameSpecificMessage;
                 redScore_ = mc->redScore;

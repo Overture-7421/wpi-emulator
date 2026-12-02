@@ -151,13 +151,19 @@ sdk::Vec3 FuelPool::velocity(std::uint32_t id) const {
     return alive(id) ? world_.linearVelocity(slots_[id - 1].body) : sdk::Vec3{};
 }
 
-void FuelPool::setState(std::uint32_t id, const sdk::Vec3& position, const sdk::Vec3& velocity) {
+void FuelPool::setState(std::uint32_t id, const sdk::Vec3& position, const sdk::Vec3& velocity, bool resetSpin) {
     if (!alive(id)) return;
     const sdk::BodyId b = slots_[id - 1].body;
     sdk::Pose3 p = world_.pose(b);
     p.position = position;
     world_.setPose(b, p);
     world_.setLinearVelocity(b, velocity);
+    if (resetSpin) world_.setAngularVelocity(b, sdk::Vec3{});
+}
+
+void FuelPool::setVelocity(std::uint32_t id, const sdk::Vec3& velocity) {
+    if (!alive(id)) return;
+    world_.setLinearVelocity(slots_[id - 1].body, velocity);
 }
 
 }  // namespace wpiemu::plugins::game_2026

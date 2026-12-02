@@ -7,12 +7,14 @@
 //         match phase/score bar, RTT readout, Ready/Rejoin/Leave buttons, and roster list).
 
 #include <QComboBox>
+#include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMainWindow>
 #include <QPushButton>
 #include <QSettings>
+#include <QSpinBox>
 #include <QStackedWidget>
 
 #include "client/remote_runtime_host.h"
@@ -34,6 +36,9 @@ public:
     runview::RunPage* runPage() const { return runPage_; }
     QLineEdit* inviteEdit() const { return inviteEdit_; }
     QComboBox* roleCombo() const { return roleCombo_; }
+    QComboBox* relayPresetCombo() const { return relayPresetCombo_; }
+    QWidget* customServerWidget() const { return customServerRow_; }
+    QLineEdit* relayHostEdit() const { return relayHostEdit_; }
     QPushButton* joinButton() const { return joinBtn_; }
     QPushButton* readyButton() const { return readyBtn_; }
 
@@ -42,6 +47,9 @@ private:
     void buildMatchPage();
     void loadSettings();
     void saveSettings() const;
+    void updateServerFields();
+    QString activeRelayHost() const;
+    std::uint16_t activeRelayPort() const;
     void pickRobotFile();
     void editControls();
     void testRelayReachability();
@@ -62,8 +70,11 @@ private:
     QComboBox* roleCombo_ = nullptr;
     QComboBox* allianceCombo_ = nullptr;
     QLineEdit* inviteEdit_ = nullptr;
+    QFormLayout* serverForm_ = nullptr;
     QComboBox* relayPresetCombo_ = nullptr;
+    QWidget* customServerRow_ = nullptr;
     QLineEdit* relayHostEdit_ = nullptr;
+    QSpinBox* relayPortSpin_ = nullptr;
     QLabel* relayProbeLabel_ = nullptr;
     QLabel* robotFileLabel_ = nullptr;
     QPushButton* pickRobotBtn_ = nullptr;

@@ -45,9 +45,10 @@ private:
     std::array<std::uint8_t, 16> raw_{};
 };
 
-// Parsed invite URI or manual connection target:
-//   wpiemu://relay/<host>:<port>/<secret>
-//   wpiemu://direct/<host>:<port>/<secret>
+// Parsed invite URI or room code connection target:
+//   Plain room code: <secret>  (resolved against the configured relay host & port)
+//   Direct shorthand: <host>:<port>/<secret>
+//   Full URI: wpiemu://relay/<host>:<port>/<secret> or wpiemu://direct/<host>:<port>/<secret>
 struct InviteLink {
     bool useRelay = true;
     std::string host;
@@ -56,6 +57,8 @@ struct InviteLink {
 
     std::string format() const;
     static sdk::Result<InviteLink> parse(std::string_view uri);
+    static sdk::Result<InviteLink> parseCodeOrUri(std::string_view input, std::string_view defaultRelayHost,
+                                                  std::uint16_t defaultRelayPort = 7777);
 };
 
 // Sliding 2048-bit anti-replay window for 64-bit monotonic packet sequence numbers.

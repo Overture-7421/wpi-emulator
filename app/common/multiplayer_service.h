@@ -42,9 +42,13 @@ public:
     // ---- host controls -------------------------------------------------------------------
     sdk::Status startHosting(const QString& displayName, bool useRelay, const QString& relayHost,
                              std::uint16_t port, bool spectatorsEnabled, const QString& gamePluginId,
-                             const sdk::RobotConfig& robotConfig, const QString& advertiseHost = {});
+                             const sdk::RobotConfig& robotConfig, const QString& advertiseHost = {},
+                             bool customRelay = false);
     void stopHosting();
     bool hosting() const { return host_ != nullptr; }
+    bool hostingWithBuiltInRelay() const { return host_ != nullptr && hostUsesBuiltInRelay_; }
+    QString roomCode() const;
+    QString shareCode() const;
     QString inviteLink() const;
     QString hostStatusText() const;
     bool allPlayersReady() const;
@@ -56,8 +60,9 @@ public:
     bool kickPeer(sdk::net::PeerId peerId);
 
     // ---- emulator client controls --------------------------------------------------------
-    sdk::Status joinAsEmulator(const QString& inviteUri, const QString& displayName,
-                               sdk::Alliance preferredAlliance, const sdk::RobotConfig& robotConfig);
+    sdk::Status joinAsEmulator(const QString& roomCodeOrUri, const QString& displayName,
+                               sdk::Alliance preferredAlliance, const sdk::RobotConfig& robotConfig,
+                               const QString& relayHostOverride = {}, std::uint16_t relayPort = 7777);
     void leaveMatch();
     bool joinedAsClient() const { return client_ != nullptr; }
     void setClientReady(bool ready);
@@ -67,6 +72,8 @@ public:
     // ---- shared observation --------------------------------------------------------------
     std::vector<MultiplayerRosterRow> roster() const;
     core::match::MatchPhase matchPhase() const;
+    int configuredRelayPreset() const;
+    QString configuredRelayLabel() const;
     QString configuredRelayHost() const;
 
 signals:
@@ -78,6 +85,7 @@ private:
     AppServices& services_;
     std::unique_ptr<host::MultiplayerHost> host_;
     std::unique_ptr<host::MultiplayerClient> client_;
+    bool hostUsesBuiltInRelay_ = false;
     QTimer pollTimer_;
 };
 

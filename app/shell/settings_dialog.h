@@ -4,6 +4,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QSlider>
@@ -66,6 +67,7 @@ private:
     QCheckBox* multiplayer_;
     QComboBox* relayPreset_;
     QLineEdit* customRelayHost_;
+    QFormLayout* relayForm_ = nullptr;
     QSlider* volume_;
     QLabel* problemLabel_;
     QDialogButtonBox* buttons_;

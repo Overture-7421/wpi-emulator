@@ -664,6 +664,10 @@ void MatchWorld::reconcileEntities(std::span<const ReplicatedEntity> authoritati
     if (gameState_) gameState_->reconcileEntities(*worldCtx_, authoritative, completeSet, blendAlpha, snapThresholdM);
 }
 
+void MatchWorld::despawnEntities(std::span<const std::uint32_t> ids) {
+    if (gameState_ && !ids.empty()) gameState_->despawnEntities(*worldCtx_, ids);
+}
+
 ReconcileResult MatchWorld::reconcileRobot(RobotId id, const Pose3& targetPose, const Vec3& targetLinearVel,
                                            const Vec3& targetAngularVel, const ReconcileParams& params) {
     ReconcileResult res;

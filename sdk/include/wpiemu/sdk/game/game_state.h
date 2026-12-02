@@ -62,6 +62,8 @@ public:
     // When `completeSet` is true, local entities absent from `authoritative` are despawned.
     virtual void reconcileEntities(SimContext& /*ctx*/, std::span<const ReplicatedEntity> /*authoritative*/,
                                    bool /*completeSet*/, float /*blendAlpha*/, float /*snapThresholdM*/) {}
+    // Explicitly removes replicated entities by id (used when incremental despawn lists arrive).
+    virtual void despawnEntities(SimContext& /*ctx*/, std::span<const std::uint32_t> /*ids*/) {}
     // Authoritative alliance scores (red, blue) for match replication without naming any season key.
     virtual std::pair<int, int> allianceScores() const { return {0, 0}; }
     // Count of game pieces currently held by `robot` (for match replication without naming any season key).

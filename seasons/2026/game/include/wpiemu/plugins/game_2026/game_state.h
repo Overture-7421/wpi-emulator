@@ -64,6 +64,7 @@ public:
     void exportEntities(std::vector<sdk::ReplicatedEntity>& out) const override;
     void reconcileEntities(sdk::SimContext& ctx, std::span<const sdk::ReplicatedEntity> authoritative,
                            bool completeSet, float blendAlpha, float snapThresholdM) override;
+    void despawnEntities(sdk::SimContext& ctx, std::span<const std::uint32_t> ids) override;
     std::pair<int, int> allianceScores() const override {
         return {hub_.score(Alliance::Red).points(), hub_.score(Alliance::Blue).points()};
     }

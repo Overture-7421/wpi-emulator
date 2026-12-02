@@ -133,6 +133,7 @@ public:
     void exportEntities(std::vector<sdk::ReplicatedEntity>& out) const;
     void reconcileEntities(std::span<const sdk::ReplicatedEntity> authoritative, bool completeSet,
                            float blendAlpha = 0.35f, float snapThresholdM = 0.40f);
+    void despawnEntities(std::span<const std::uint32_t> ids);
     ReconcileResult reconcileRobot(sdk::RobotId id, const sdk::Pose3& targetPose,
                                    const sdk::Vec3& targetLinearVel, const sdk::Vec3& targetAngularVel,
                                    const ReconcileParams& params = {});

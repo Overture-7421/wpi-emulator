@@ -255,6 +255,28 @@ sdk::Result<InviteLink> InviteLink::parse(std::string_view uri) {
     return out;
 }
 
+sdk::Result<InviteLink> InviteLink::parseCodeOrUri(std::string_view input, std::string_view defaultRelayHost,
+                                                   std::uint16_t defaultRelayPort) {
+    while (!input.empty() && std::isspace(static_cast<unsigned char>(input.front()))) input.remove_prefix(1);
+    while (!input.empty() && std::isspace(static_cast<unsigned char>(input.back()))) input.remove_suffix(1);
+    if (input.empty()) return sdk::makeError(sdk::ErrorCode::InvalidArgument, "enter a room code");
+
+    if (input.starts_with("wpiemu://")) return parse(input);
+    if (input.find('/') != std::string_view::npos) return parse(std::string("wpiemu://direct/") + std::string(input));
+
+    auto sec = InviteSecret::parse(input);
+    if (!sec) return sdk::makeError(sdk::ErrorCode::InvalidArgument, "invalid room code");
+    if (defaultRelayHost.empty() || defaultRelayPort == 0)
+        return sdk::makeError(sdk::ErrorCode::InvalidArgument, "no relay server configured for this room code");
+
+    InviteLink out;
+    out.useRelay = true;
+    out.host = std::string(defaultRelayHost);
+    out.port = defaultRelayPort;
+    out.secret = sec.value();
+    return out;
+}
+
 // ---- ReplayWindow ---------------------------------------------------------------------------
 
 void ReplayWindow::reset() {

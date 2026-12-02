@@ -568,7 +568,9 @@ void Game2026State::exportEntities(std::vector<sdk::ReplicatedEntity>& out) cons
 
 void Game2026State::reconcileEntities(sdk::SimContext&, std::span<const sdk::ReplicatedEntity> authoritative,
                                       bool completeSet, float blendAlpha, float snapThresholdM) {
-    constexpr float kDeadbandM = 0.03f;
+    constexpr float kSleepDeadbandM = 0.05f;
+    constexpr float kMoveDeadbandM = 0.06f;
+    constexpr float kVelocitySpringGain = 6.0f;
     for (const sdk::ReplicatedEntity& e : authoritative) {
         if (e.group != 0 || e.id == 0) continue;
         if (!pool_.alive(e.id)) {
@@ -578,13 +580,32 @@ void Game2026State::reconcileEntities(sdk::SimContext&, std::span<const sdk::Rep
             continue;
         }
         const sdk::Vec3 curPos = pool_.position(e.id);
+        const sdk::Vec3 curVel = pool_.velocity(e.id);
         const sdk::Vec3 delta = e.position - curPos;
         const float dist = sdk::length(delta);
+
+        if (e.sleeping) {
+            if (dist <= kSleepDeadbandM && sdk::dot(curVel, curVel) < 0.01f) continue;
+            if (dist > snapThresholdM) {
+                pool_.setState(e.id, e.position, sdk::Vec3{}, /*resetSpin=*/true);
+            } else {
+                pool_.setState(e.id, curPos + delta * blendAlpha, curVel * (1.f - blendAlpha), /*resetSpin=*/true);
+            }
+            continue;
+        }
+
         if (dist > snapThresholdM) {
-            pool_.setState(e.id, e.position, e.velocity);
-        } else if (dist > kDeadbandM) {
-            const sdk::Vec3 curVel = pool_.velocity(e.id);
-            pool_.setState(e.id, curPos + delta * blendAlpha, curVel + (e.velocity - curVel) * blendAlpha);
+            pool_.setState(e.id, e.position, e.velocity, /*resetSpin=*/true);
+        } else if (dist > kMoveDeadbandM) {
+            const sdk::Vec3 desiredVel = e.velocity + delta * kVelocitySpringGain;
+            const float velAlpha = std::clamp(blendAlpha * 1.5f, 0.f, 0.85f);
+            const sdk::Vec3 nextVel = curVel + (desiredVel - curVel) * velAlpha;
+            // Avoid teleporting a ball partway into a ramp/bump when vertical error is steep; steer velocity instead.
+            if (std::abs(delta.z) > 0.08f) {
+                pool_.setVelocity(e.id, nextVel);
+            } else {
+                pool_.setState(e.id, curPos + delta * (blendAlpha * 0.4f), nextVel, /*resetSpin=*/false);
+            }
         }
     }
     if (completeSet) {
@@ -597,6 +618,17 @@ void Game2026State::reconcileEntities(sdk::SimContext&, std::span<const sdk::Rep
         for (const std::uint32_t id : scratchIds_) pool_.despawn(id);
     }
     refreshPositions();
+}
+
+void Game2026State::despawnEntities(sdk::SimContext&, std::span<const std::uint32_t> ids) {
+    bool any = false;
+    for (std::uint32_t id : ids) {
+        if (pool_.alive(id)) {
+            pool_.despawn(id);
+            any = true;
+        }
+    }
+    if (any) refreshPositions();
 }
 
 std::optional<double> Game2026State::gameValueForRobot(sdk::RobotId robot, std::string_view id) const {

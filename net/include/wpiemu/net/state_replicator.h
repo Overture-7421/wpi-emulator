@@ -18,8 +18,8 @@
 namespace wpiemu::net {
 
 struct SnapshotBroadcasterOptions {
-    std::size_t maxChunksPerTick = 4;        // up to 4 * 60 = 240 pieces per 20 Hz tick
-    std::size_t sleepSweepPerTick = 30;      // sleeping pieces refreshed per tick (full sweep < 1 s)
+    std::size_t maxChunksPerTick = 6;        // up to 6 * 60 = 360 pieces per 20 Hz tick (full field in <= 100 ms)
+    std::size_t sleepSweepPerTick = 45;      // sleeping pieces refreshed per tick (full 408-piece sweep < 0.5 s)
     float dirtyMoveThresholdM = 0.01f;       // > 1 cm since last broadcast = high priority
 };
 
@@ -43,6 +43,7 @@ private:
     struct Tracked {
         sdk::Vec3 lastSentPos;
         bool lastSleeping = false;
+        std::uint32_t lastSentSeq = 0;
     };
 
     Options options_;

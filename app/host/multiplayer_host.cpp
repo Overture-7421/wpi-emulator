@@ -4,6 +4,16 @@
 #include <cmath>
 #include <thread>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include "wpiemu/core/config/json_codec.h"
 #include "wpiemu/core/config/robot_config_codec.h"
 #include "wpiemu/core/physics/box3d_world.h"
@@ -36,6 +46,45 @@ MatchTimelineWire toWireTimeline(const core::match::MatchTimelineConfig& t) {
     return {static_cast<float>(t.countdownSeconds), static_cast<float>(t.autoSeconds),
             static_cast<float>(t.gapSeconds), static_cast<float>(t.teleopSeconds)};
 }
+
+// High-resolution ~1 ms sleeper so Windows default 15.6 ms timer quantization never throttles 200 Hz physics.
+class LoopSleeper {
+public:
+    LoopSleeper() {
+#if defined(_WIN32)
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+        constexpr DWORD kHighRes = 0x00000002;
+#else
+        constexpr DWORD kHighRes = CREATE_WAITABLE_TIMER_HIGH_RESOLUTION;
+#endif
+        timer_ = CreateWaitableTimerExW(nullptr, nullptr, kHighRes, TIMER_ALL_ACCESS);
+#endif
+    }
+    ~LoopSleeper() {
+#if defined(_WIN32)
+        if (timer_ != nullptr) CloseHandle(timer_);
+#endif
+    }
+    void sleepUs(std::int64_t us) {
+        if (us <= 0) return;
+#if defined(_WIN32)
+        if (timer_ != nullptr) {
+            LARGE_INTEGER due{};
+            due.QuadPart = -us * 10;  // 100 ns units, negative = relative
+            if (SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, FALSE)) {
+                WaitForSingleObject(timer_, INFINITE);
+                return;
+            }
+        }
+#endif
+        std::this_thread::sleep_for(std::chrono::microseconds(us));
+    }
+
+private:
+#if defined(_WIN32)
+    HANDLE timer_ = nullptr;
+#endif
+};
 
 }  // namespace
 
@@ -133,17 +182,24 @@ void MultiplayerHost::startLoop() {
     if (loopThread_.joinable()) return;
     loopThread_.resetStop();
     loopThread_.start([this](sdk::StopToken stop) {
+        LoopSleeper sleeper;
         const auto stepDur = std::chrono::microseconds(world_->clock().fixedStepUs());
         auto nextTick = std::chrono::steady_clock::now();
         while (!stop.stopRequested()) {
             const auto now = std::chrono::steady_clock::now();
-            const bool due = now >= nextTick;
-            stepOnce(due);
-            if (due) {
+            int steps = 0;
+            while (now >= nextTick && steps < 8) {
+                stepOnce(true);
                 nextTick += stepDur;
-                if (now - nextTick > std::chrono::milliseconds{50}) nextTick = now;
+                ++steps;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            if (steps == 0) stepOnce(false);
+            if (now - nextTick > std::chrono::milliseconds{50}) nextTick = now;
+
+            const auto remUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                                   nextTick - std::chrono::steady_clock::now())
+                                   .count();
+            sleeper.sleepUs(std::clamp<std::int64_t>(remUs, 500, 1500));
         }
     });
 }
@@ -291,6 +347,11 @@ wnet::LinkState MultiplayerHost::linkState() const {
     return link_ ? link_->state() : wnet::LinkState::Closed;
 }
 
+std::string MultiplayerHost::roomCodeString() const {
+    std::lock_guard lock(mutex_);
+    return secret_.format();
+}
+
 std::string MultiplayerHost::inviteLinkString() const {
     std::lock_guard lock(mutex_);
     return link_ ? link_->inviteLink(opts_.advertiseHost).format() : std::string{};
@@ -358,6 +419,7 @@ void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req
             (void)link_->sendToPeer(peerId, acc);
 
             peers_.emplace(peerId, std::move(restored));
+            broadcaster_.reset();
             syncAllRobotSpecsToPeerLocked(peerId);
             broadcastRosterLocked();
             broadcastMatchControlLocked();
@@ -396,6 +458,7 @@ void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req
         (void)link_->sendToPeer(peerId, acc);
 
         peers_.emplace(peerId, std::move(slot));
+        broadcaster_.reset();
         syncAllRobotSpecsToPeerLocked(peerId);
         broadcastRosterLocked();
         broadcastMatchControlLocked();
@@ -501,6 +564,7 @@ void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req
     const RobotSpecSyncMsg newSpec{slot.robotId, slot.station, slot.displayName, slot.robotConfigJson};
     link_->broadcastReliable(newSpec);
     peers_.emplace(peerId, std::move(slot));
+    broadcaster_.reset();
     syncAllRobotSpecsToPeerLocked(peerId);
     broadcastRosterLocked();
     broadcastMatchControlLocked();

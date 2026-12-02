@@ -513,3 +513,58 @@ TEST_CASE("Adversarial fuzz: single-byte mutations on snapshots and malformed RU
         (void)peer.onIncoming(junk, clock.now());
     }
 }
+
+TEST_CASE("InviteLink::parseCodeOrUri resolves plain room codes, direct shorthand, and full URIs") {
+    const auto sec = InviteSecret::generate().value();
+    const std::string code = sec.format();
+
+    // Plain room code resolves against the configured relay server without exposing endpoints in the code.
+    auto fromCode = InviteLink::parseCodeOrUri(code, "relay.example.test", 7777);
+    REQUIRE(fromCode.ok());
+    CHECK(fromCode.value().useRelay);
+    CHECK(fromCode.value().host == "relay.example.test");
+    CHECK(fromCode.value().port == 7777);
+    CHECK(fromCode.value().secret == sec);
+
+    // Direct shorthand host:port/code
+    auto fromDirect = InviteLink::parseCodeOrUri("127.0.0.1:54321/" + code, "relay.example.test", 7777);
+    REQUIRE(fromDirect.ok());
+    CHECK_FALSE(fromDirect.value().useRelay);
+    CHECK(fromDirect.value().host == "127.0.0.1");
+    CHECK(fromDirect.value().port == 54321);
+    CHECK(fromDirect.value().secret == sec);
+
+    // Full URI still overrides defaults cleanly
+    auto fromUri = InviteLink::parseCodeOrUri("wpiemu://relay/other.example:8888/" + code, "relay.example.test", 7777);
+    REQUIRE(fromUri.ok());
+    CHECK(fromUri.value().useRelay);
+    CHECK(fromUri.value().host == "other.example");
+    CHECK(fromUri.value().port == 8888);
+    CHECK(fromUri.value().secret == sec);
+
+    CHECK_FALSE(InviteLink::parseCodeOrUri("not-a-valid-code", "relay.example.test", 7777).ok());
+}
+
+TEST_CASE("SnapshotBroadcaster never marks budget-truncated entities as sent and delivers all 408 pieces in 2 ticks") {
+    SnapshotBroadcaster broadcaster;
+    SnapshotInterpolator interp;
+
+    std::vector<sdk::ReplicatedEntity> live;
+    live.reserve(408);
+    for (std::uint32_t i = 1; i <= 408; ++i) {
+        live.push_back({i, 0, {1.f + 0.02f * static_cast<float>(i), 2.f, 0.075f}, {0.f, 0.f, 0.f}, true});
+    }
+
+    // Tick 1 delivers up to 360 entities; tick 2 MUST immediately deliver the remaining 48 (not drop them!).
+    const auto c1 = broadcaster.buildEntityChunks(1, 50'000, live);
+    for (const auto& ch : c1) interp.pushEntityChunk(ch);
+    std::vector<sdk::ReplicatedEntity> seen1;
+    interp.latestEntities(seen1);
+    CHECK(seen1.size() == 360);
+
+    const auto c2 = broadcaster.buildEntityChunks(2, 100'000, live);
+    for (const auto& ch : c2) interp.pushEntityChunk(ch);
+    std::vector<sdk::ReplicatedEntity> seen2;
+    interp.latestEntities(seen2);
+    CHECK(seen2.size() == 408);
+}

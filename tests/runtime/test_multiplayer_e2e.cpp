@@ -364,3 +364,99 @@ TEST_CASE("Latency acceptance (60ms RTT, +/-10ms jitter, 3% loss): EmulatorClien
     CHECK(metrics.ownSnaps <= 2);                       // smooth blending without visual stutter/glitches!
     CHECK(emu->rttMs() == doctest::Approx(60.0).epsilon(20.0));
 }
+
+TEST_CASE("2026 fuel rolling off the bump converges cleanly without reappearing on top or losing unseen pieces") {
+    E2ERegistries reg;
+    ManualWallClock clock;
+    net::NetworkImpairment imp;
+    imp.oneWayLatency = std::chrono::milliseconds{30};
+    imp.jitter = std::chrono::milliseconds{5};
+    imp.lossRate = 0.0;
+    imp.seed = 9001;
+    net::ImpairedPacketHub hub(clock, imp);
+
+    HostMatchOptions hopts;
+    hopts.appVersion = "1.0.0";
+    hopts.hostDisplayName = "Host";
+    hopts.hostStation = sdk::proto::AllianceStation::Red1;
+    hopts.hostRobotConfig = makeSwerveBot();
+    hopts.gamePluginId = "game_2026";
+    hopts.timeline = {0.1, 0.1, 0.0, 10.0};
+    hopts.socket = hub.bind("10.0.3.1", 7400);
+    hopts.wallClock = &clock;
+    auto host = MultiplayerHost::create(reg.view(), std::move(hopts)).value();
+    const auto invite = net::InviteLink::parse(host->inviteLinkString()).value();
+
+    ClientMatchOptions copts;
+    copts.invite = invite;
+    copts.appVersion = "1.0.0";
+    copts.displayName = "Client";
+    copts.role = sdk::net::ClientRole::SimplifiedPlayer;
+    copts.preferredAlliance = sdk::Alliance::Blue;
+    copts.robotConfig = makeSwerveBot();
+    copts.inputMap = core::match::ManualInputMap::defaultFor(copts.robotConfig);
+    copts.socket = hub.bind("10.0.3.2", 7401);
+    copts.wallClock = &clock;
+    auto client = MultiplayerClient::create(reg.view(), std::move(copts)).value();
+
+    for (int i = 0; i < 160 && client->sessionState() != ClientSessionState::Joined; ++i) {
+        clock.advance(std::chrono::milliseconds{10});
+        host->stepOnce(false);
+        client->stepOnce(false);
+    }
+    REQUIRE(client->sessionState() == ClientSessionState::Joined);
+    client->setReady(true);
+    for (int i = 0; i < 60 && !host->allPlayersReady(); ++i) {
+        clock.advance(std::chrono::milliseconds{10});
+        host->stepOnce(false);
+        client->stepOnce(false);
+    }
+    REQUIRE(host->startMatch());
+
+    // Let clock sync warm up and initial full fuel set replicate, then place fuel #1 near the top of the Blue bump
+    // (x = 4.6256, y = 2.51, z = 0.25) with a small nudge so it rolls down the ramp on both host and client!
+    for (int i = 0; i < 60; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        client->stepOnce(true);
+    }
+    const sdk::ReplicatedEntity bumpFuel{1u, 0u, {4.66f, 2.51f, 0.25f}, {0.35f, 0.f, 0.f}, false};
+    host->world().reconcileEntities({&bumpFuel, 1}, false, 1.0f, 0.0f);
+    client->replicaWorld()->reconcileEntities({&bumpFuel, 1}, false, 1.0f, 0.0f);
+
+    // Also despawn fuel #2 on the host: client MUST remove ONLY #2 without wiping the rest of the 407 pieces.
+    const std::uint32_t dropId = 2u;
+    host->world().despawnEntities({&dropId, 1});
+
+    float prevZ = 0.25f;
+    int upwardTeleports = 0;
+    for (int i = 0; i < 300; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        client->stepOnce(true);
+        std::vector<sdk::ReplicatedEntity> ce;
+        client->replicaWorld()->exportEntities(ce);
+        for (const auto& e : ce) {
+            if (e.id == 1u) {
+                if (e.position.z - prevZ > 0.08f) ++upwardTeleports;
+                prevZ = e.position.z;
+                break;
+            }
+        }
+    }
+
+    std::vector<sdk::ReplicatedEntity> hostEnts, clientEnts;
+    host->world().exportEntities(hostEnts);
+    client->replicaWorld()->exportEntities(clientEnts);
+    CHECK(clientEnts.size() == hostEnts.size());
+    CHECK(upwardTeleports == 0);
+
+    sdk::Vec3 hostP{}, clientP{};
+    for (const auto& e : hostEnts)
+        if (e.id == 1u) hostP = e.position;
+    for (const auto& e : clientEnts)
+        if (e.id == 1u) clientP = e.position;
+    CHECK(hostP.z < 0.12f);                               // rolled off the bump onto the carpet
+    CHECK(clientP.z < 0.12f);                             // client stayed on the carpet, did not reappear on top!
+    CHECK(sdk::length(hostP - clientP) < 0.25f);          // converged with host!
+}

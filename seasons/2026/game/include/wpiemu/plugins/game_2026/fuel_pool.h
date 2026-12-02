@@ -39,7 +39,8 @@ public:
     bool alive(std::uint32_t id) const;
     sdk::Vec3 position(std::uint32_t id) const;
     sdk::Vec3 velocity(std::uint32_t id) const;
-    void setState(std::uint32_t id, const sdk::Vec3& position, const sdk::Vec3& velocity);
+    void setState(std::uint32_t id, const sdk::Vec3& position, const sdk::Vec3& velocity, bool resetSpin = false);
+    void setVelocity(std::uint32_t id, const sdk::Vec3& velocity);
     sdk::BodyId bodyOf(std::uint32_t id) const { return alive(id) ? slots_[id - 1].body : sdk::BodyId{}; }
     std::size_t count() const { return alive_; }
 

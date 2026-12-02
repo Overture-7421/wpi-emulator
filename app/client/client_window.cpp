@@ -1,6 +1,7 @@
 #include "client/client_window.h"
 
 #include <QFileDialog>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -70,11 +71,18 @@ ClientWindow::~ClientWindow() {
 
 void ClientWindow::buildJoinPage() {
     auto* page = new QWidget(this);
-    auto* outer = new QVBoxLayout(page);
-    outer->setContentsMargins(32, 24, 32, 24);
+    auto* centerWrap = new QHBoxLayout(page);
+    centerWrap->setContentsMargins(24, 24, 24, 24);
+    auto* container = new QWidget(page);
+    container->setMaximumWidth(640);
+    auto* outer = new QVBoxLayout(container);
+    outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(14);
+    centerWrap->addStretch(1);
+    centerWrap->addWidget(container, 4);
+    centerWrap->addStretch(1);
 
-    auto* title = new QLabel(tr("Join a 3v3 Practice Match"), page);
+    auto* title = new QLabel(tr("Join a 3v3 Practice Match"), container);
     QFont f = title->font();
     f.setPointSize(16);
     f.setBold(true);
@@ -82,11 +90,21 @@ void ClientWindow::buildJoinPage() {
     outer->addWidget(title);
 
     auto* subtitle = ui::mutedLabel(
-        tr("Connect to a hosted match as a driver (no robot code required) or as a watch-only spectator."), page);
+        tr("Enter a room code from the host to drive a robot or spectate — no robot code required."), container);
     outer->addWidget(subtitle);
 
-    auto* playerGroup = new QGroupBox(tr("Player & Match"), page);
+    auto* playerGroup = new QGroupBox(tr("Room & Player"), container);
     auto* form = new QFormLayout(playerGroup);
+    form->setVerticalSpacing(10);
+
+    inviteEdit_ = new QLineEdit(playerGroup);
+    QFont codeFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    codeFont.setPointSize(11);
+    codeFont.setBold(true);
+    inviteEdit_->setFont(codeFont);
+    inviteEdit_->setPlaceholderText(tr("Enter room code (e.g. XXXX-XXXX-XXXX-...)"));
+    inviteEdit_->setToolTip(tr("Paste the room code from the host, or a full invite link for direct LAN / custom servers."));
+    form->addRow(tr("Room code:"), inviteEdit_);
 
     displayNameEdit_ = new QLineEdit(tr("Driver"), playerGroup);
     displayNameEdit_->setMaxLength(40);
@@ -102,51 +120,61 @@ void ClientWindow::buildJoinPage() {
     allianceCombo_->addItem(tr("Red Alliance"), static_cast<int>(sdk::Alliance::Red));
     form->addRow(tr("Preferred alliance:"), allianceCombo_);
 
-    inviteEdit_ = new QLineEdit(playerGroup);
-    inviteEdit_->setPlaceholderText(QStringLiteral("wpiemu://relay/... or wpiemu://direct/host:port/secret"));
-    form->addRow(tr("Invite link:"), inviteEdit_);
-
     outer->addWidget(playerGroup);
 
-    auto* robotGroup = new QGroupBox(tr("Robot & Controls"), page);
+    auto* robotGroup = new QGroupBox(tr("Robot & Controls"), container);
     auto* robotRow = new QHBoxLayout(robotGroup);
     robotFileLabel_ = new QLabel(tr("Built-in Standard Swerve"), robotGroup);
-    pickRobotBtn_ = new QPushButton(tr("Load robot.json..."), robotGroup);
-    controlsBtn_ = new QPushButton(tr("Configure Controls..."), robotGroup);
+    pickRobotBtn_ = new QPushButton(tr("Load robot.json…"), robotGroup);
+    controlsBtn_ = new QPushButton(tr("Configure Controls…"), robotGroup);
     robotRow->addWidget(robotFileLabel_, 1);
     robotRow->addWidget(pickRobotBtn_);
     robotRow->addWidget(controlsBtn_);
     outer->addWidget(robotGroup);
 
-    auto* relayGroup = new QGroupBox(tr("Relay Diagnostics"), page);
-    auto* relayForm = new QFormLayout(relayGroup);
-    relayPresetCombo_ = ui::quietWheel(new QComboBox(relayGroup));
-    relayPresetCombo_->addItem(tr("Production (Azure South Central US)"), static_cast<int>(ui::RelayPreset::Production));
-    relayPresetCombo_->addItem(tr("Development (Azure South Central US)"), static_cast<int>(ui::RelayPreset::Development));
-    relayPresetCombo_->addItem(tr("Custom"), static_cast<int>(ui::RelayPreset::Custom));
-    relayForm->addRow(tr("Relay preset:"), relayPresetCombo_);
+    auto* relayGroup = new QGroupBox(tr("Server"), container);
+    serverForm_ = new QFormLayout(relayGroup);
+    serverForm_->setVerticalSpacing(8);
 
-    auto* probeRow = new QWidget(relayGroup);
-    auto* ph = new QHBoxLayout(probeRow);
-    ph->setContentsMargins(0, 0, 0, 0);
-    relayHostEdit_ = new QLineEdit(QString::fromStdString(ui::productionRelayHost()), probeRow);
-    auto* probeBtn = new QPushButton(tr("Test UDP Reachability"), probeRow);
-    relayProbeLabel_ = ui::mutedLabel(QString(), probeRow);
-    ph->addWidget(relayHostEdit_, 1);
-    ph->addWidget(probeBtn);
-    relayForm->addRow(tr("Relay host:"), probeRow);
-    relayForm->addRow(QString(), relayProbeLabel_);
+    auto* presetRow = new QWidget(relayGroup);
+    auto* presetH = new QHBoxLayout(presetRow);
+    presetH->setContentsMargins(0, 0, 0, 0);
+    relayPresetCombo_ = ui::quietWheel(new QComboBox(presetRow));
+    relayPresetCombo_->addItem(tr("Official Relay"), static_cast<int>(ui::RelayPreset::Production));
+    relayPresetCombo_->addItem(tr("Development Relay"), static_cast<int>(ui::RelayPreset::Development));
+    relayPresetCombo_->addItem(tr("Custom Server"), static_cast<int>(ui::RelayPreset::Custom));
+    auto* probeBtn = new QPushButton(tr("Check Connection"), presetRow);
+    presetH->addWidget(relayPresetCombo_, 1);
+    presetH->addWidget(probeBtn);
+    serverForm_->addRow(tr("Server:"), presetRow);
+
+    customServerRow_ = new QWidget(relayGroup);
+    auto* customH = new QHBoxLayout(customServerRow_);
+    customH->setContentsMargins(0, 0, 0, 0);
+    relayHostEdit_ = new QLineEdit(customServerRow_);
+    relayHostEdit_->setPlaceholderText(tr("relay.example.com"));
+    relayPortSpin_ = new QSpinBox(customServerRow_);
+    relayPortSpin_->setRange(1, 65535);
+    relayPortSpin_->setValue(ui::kDefaultRelayPort);
+    relayPortSpin_->setPrefix(QStringLiteral(":"));
+    customH->addWidget(relayHostEdit_, 1);
+    customH->addWidget(relayPortSpin_);
+    serverForm_->addRow(tr("Server address:"), customServerRow_);
+
+    relayProbeLabel_ = ui::mutedLabel(QString(), relayGroup);
+    serverForm_->addRow(QString(), relayProbeLabel_);
     outer->addWidget(relayGroup);
 
-    joinErrorLabel_ = new QLabel(page);
+    joinErrorLabel_ = new QLabel(container);
     joinErrorLabel_->setStyleSheet(QStringLiteral("color: #e5484d;"));
     joinErrorLabel_->setWordWrap(true);
     outer->addWidget(joinErrorLabel_);
 
     auto* btnRow = new QHBoxLayout();
     btnRow->addStretch();
-    joinBtn_ = new QPushButton(tr("Join Match"), page);
-    joinBtn_->setMinimumHeight(36);
+    joinBtn_ = new QPushButton(tr("Join Match"), container);
+    joinBtn_->setMinimumHeight(38);
+    joinBtn_->setMinimumWidth(140);
     btnRow->addWidget(joinBtn_);
     outer->addLayout(btnRow);
     outer->addStretch();
@@ -158,12 +186,8 @@ void ClientWindow::buildJoinPage() {
         controlsBtn_->setEnabled(!isSpec);
     });
     connect(relayPresetCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
-        const auto preset = static_cast<ui::RelayPreset>(relayPresetCombo_->currentData().toInt());
-        if (preset == ui::RelayPreset::Production) {
-            relayHostEdit_->setText(QString::fromStdString(ui::productionRelayHost()));
-        } else if (preset == ui::RelayPreset::Development) {
-            relayHostEdit_->setText(QString::fromStdString(ui::developmentRelayHost()));
-        }
+        relayProbeLabel_->clear();
+        updateServerFields();
     });
     connect(pickRobotBtn_, &QPushButton::clicked, this, &ClientWindow::pickRobotFile);
     connect(controlsBtn_, &QPushButton::clicked, this, &ClientWindow::editControls);
@@ -171,6 +195,7 @@ void ClientWindow::buildJoinPage() {
     connect(joinBtn_, &QPushButton::clicked, this, &ClientWindow::joinMatch);
 
     pages_->addWidget(page);
+    updateServerFields();
 }
 
 void ClientWindow::buildMatchPage() {
@@ -230,6 +255,13 @@ void ClientWindow::buildMatchPage() {
 void ClientWindow::loadSettings() {
     displayNameEdit_->setText(settings_.value(QStringLiteral("client/displayName"), tr("Driver")).toString());
     inviteEdit_->setText(settings_.value(QStringLiteral("client/lastInvite")).toString());
+    const int savedPreset = settings_.value(QStringLiteral("client/relayPreset"), 0).toInt();
+    const int idx = relayPresetCombo_->findData(savedPreset);
+    if (idx >= 0) relayPresetCombo_->setCurrentIndex(idx);
+    relayHostEdit_->setText(settings_.value(QStringLiteral("client/customRelayHost")).toString());
+    relayPortSpin_->setValue(settings_.value(QStringLiteral("client/customRelayPort"), ui::kDefaultRelayPort).toInt());
+    updateServerFields();
+
     const QString savedMapJson = settings_.value(QStringLiteral("client/inputMap")).toString();
     if (!savedMapJson.isEmpty()) {
         core::config::JsonValueCodec json;
@@ -243,10 +275,32 @@ void ClientWindow::saveSettings() const {
     auto& mutableSettings = const_cast<QSettings&>(settings_);
     mutableSettings.setValue(QStringLiteral("client/displayName"), displayNameEdit_->text().trimmed());
     mutableSettings.setValue(QStringLiteral("client/lastInvite"), inviteEdit_->text().trimmed());
+    mutableSettings.setValue(QStringLiteral("client/relayPreset"), relayPresetCombo_->currentData().toInt());
+    mutableSettings.setValue(QStringLiteral("client/customRelayHost"), relayHostEdit_->text().trimmed());
+    mutableSettings.setValue(QStringLiteral("client/customRelayPort"), relayPortSpin_->value());
     core::config::JsonValueCodec json;
     mutableSettings.setValue(QStringLiteral("client/inputMap"),
                              QString::fromStdString(json.dump(inputMap_.toValue(), false)));
     mutableSettings.sync();
+}
+
+void ClientWindow::updateServerFields() {
+    if (!serverForm_ || !customServerRow_) return;
+    const auto preset = static_cast<ui::RelayPreset>(relayPresetCombo_->currentData().toInt());
+    serverForm_->setRowVisible(customServerRow_, preset == ui::RelayPreset::Custom);
+}
+
+QString ClientWindow::activeRelayHost() const {
+    const auto preset = static_cast<ui::RelayPreset>(relayPresetCombo_->currentData().toInt());
+    if (preset == ui::RelayPreset::Development) return QString::fromStdString(ui::developmentRelayHost());
+    if (preset == ui::RelayPreset::Custom) return relayHostEdit_->text().trimmed();
+    return QString::fromStdString(ui::productionRelayHost());
+}
+
+std::uint16_t ClientWindow::activeRelayPort() const {
+    const auto preset = static_cast<ui::RelayPreset>(relayPresetCombo_->currentData().toInt());
+    return preset == ui::RelayPreset::Custom ? static_cast<std::uint16_t>(relayPortSpin_->value())
+                                             : ui::kDefaultRelayPort;
 }
 
 void ClientWindow::pickRobotFile() {
@@ -292,12 +346,16 @@ void ClientWindow::editControls() {
 }
 
 void ClientWindow::testRelayReachability() {
-    const QString host = relayHostEdit_->text().trimmed();
-    if (host.isEmpty()) return;
-    relayProbeLabel_->setText(tr("Probing %1:%2 (UDP)...").arg(host).arg(ui::kDefaultRelayPort));
-    const auto res = net::probeRelay(host.toStdString(), ui::kDefaultRelayPort, std::chrono::milliseconds{2500});
+    const QString host = activeRelayHost();
+    const std::uint16_t port = activeRelayPort();
+    if (host.isEmpty()) {
+        relayProbeLabel_->setText(tr("Enter a custom server address first."));
+        return;
+    }
+    relayProbeLabel_->setText(tr("Checking connection…"));
+    const auto res = net::probeRelay(host.toStdString(), port, std::chrono::milliseconds{2500});
     if (res.reachable) {
-        relayProbeLabel_->setText(tr("Reachable: %1 ms RTT (%2 rooms, %3 peers)")
+        relayProbeLabel_->setText(tr("Online — %1 ms RTT (%2 active rooms, %3 peers)")
                                       .arg(res.rttMs, 0, 'f', 1)
                                       .arg(res.activeRooms)
                                       .arg(res.activePeers));
@@ -308,9 +366,12 @@ void ClientWindow::testRelayReachability() {
 
 void ClientWindow::joinMatch() {
     joinErrorLabel_->clear();
-    const auto link = net::InviteLink::parse(inviteEdit_->text().trimmed().toStdString());
+    const QString host = activeRelayHost();
+    const std::uint16_t port = activeRelayPort();
+    const auto link = net::InviteLink::parseCodeOrUri(inviteEdit_->text().trimmed().toStdString(),
+                                                      host.toStdString(), port);
     if (!link) {
-        joinErrorLabel_->setText(tr("Invalid invite link: %1").arg(QString::fromStdString(link.error().message)));
+        joinErrorLabel_->setText(tr("Invalid room code: %1").arg(QString::fromStdString(link.error().message)));
         return;
     }
     const QString name = displayNameEdit_->text().trimmed().isEmpty() ? tr("Driver") : displayNameEdit_->text().trimmed();

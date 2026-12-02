@@ -109,7 +109,9 @@ public:
 
     // ---- observation (thread-safe) -------------------------------------------------------
     net::LinkState linkState() const;
+    std::string roomCodeString() const;
     std::string inviteLinkString() const;
+    bool usingRelay() const { return opts_.useRelay; }
     std::vector<RosterMemberInfo> roster() const;
     core::match::MatchPhase matchPhase() const;
     std::shared_ptr<const sdk::ISimSnapshot> latestSnapshot() const { return snapshotSlot_.latest(); }

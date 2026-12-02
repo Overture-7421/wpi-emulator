@@ -61,39 +61,68 @@ std::vector<WorldEntityChunkMsg> SnapshotBroadcaster::buildEntityChunks(
         }
     }
 
-    // 2. Partition live entities into high-priority (new or moved > threshold) vs sleeping sweep candidates
+    // 2. Partition live entities into prioritized dirty candidates vs idle sweep candidates.
+    // Never update `tracked_` until after budget truncation so dropped entities stay dirty on the next tick.
     const float threshSq = options_.dirtyMoveThresholdM * options_.dirtyMoveThresholdM;
-    std::vector<EntityStateWire> selected;
+    struct DirtyCandidate {
+        const ReplicatedEntity* entity = nullptr;
+        int tier = 0;       // 2 = never sent, 1 = sleep transition, 0 = moving/displaced
+        float score = 0.f;  // fairness score: staleness * (0.05 + displacementSq + 0.02 * speedSq)
+    };
+    std::vector<DirtyCandidate> dirtyList;
     std::vector<const ReplicatedEntity*> idle;
+    dirtyList.reserve(liveEntities.size());
     idle.reserve(liveEntities.size());
 
     for (const ReplicatedEntity& e : liveEntities) {
         const auto it = tracked_.find(e.id);
-        bool dirty = (it == tracked_.end());
-        if (!dirty) {
-            const Vec3 d = e.position - it->second.lastSentPos;
-            if (dot(d, d) > threshSq || !e.sleeping || (e.sleeping != it->second.lastSleeping)) dirty = true;
+        if (it == tracked_.end()) {
+            dirtyList.push_back({&e, 2, 1e6f});
+            continue;
         }
-        if (dirty) {
-            selected.push_back({e.id, e.group, e.sleeping, e.position, e.velocity});
-            tracked_[e.id] = {e.position, e.sleeping};
+        const Vec3 d = e.position - it->second.lastSentPos;
+        const float dispSq = dot(d, d);
+        const bool sleepChanged = (e.sleeping != it->second.lastSleeping);
+        if (dispSq > threshSq || !e.sleeping || sleepChanged) {
+            const std::uint32_t age = (snapshotSeq >= it->second.lastSentSeq)
+                                          ? std::max<std::uint32_t>(1u, snapshotSeq - it->second.lastSentSeq)
+                                          : 1u;
+            const float speedSq = dot(e.velocity, e.velocity);
+            const float score = static_cast<float>(age) * (0.05f + dispSq + 0.02f * speedSq);
+            dirtyList.push_back({&e, sleepChanged ? 1 : 0, score});
         } else {
             idle.push_back(&e);
         }
     }
 
-    // 3. Round-robin sweep of sleeping/idle entities so late joiners & packet loss converge smoothly
     const std::size_t budget = options_.maxChunksPerTick * kMaxEntitiesPerChunk;
+    if (dirtyList.size() > budget) {
+        std::partial_sort(dirtyList.begin(), dirtyList.begin() + static_cast<std::ptrdiff_t>(budget), dirtyList.end(),
+                          [](const DirtyCandidate& a, const DirtyCandidate& b) {
+                              if (a.tier != b.tier) return a.tier > b.tier;
+                              if (a.score != b.score) return a.score > b.score;
+                              return a.entity->id < b.entity->id;
+                          });
+        dirtyList.resize(budget);
+    }
+
+    std::vector<EntityStateWire> selected;
+    selected.reserve(budget);
+    for (const DirtyCandidate& c : dirtyList) {
+        const ReplicatedEntity& e = *c.entity;
+        selected.push_back({e.id, e.group, e.sleeping, e.position, e.velocity});
+        tracked_[e.id] = {e.position, e.sleeping, snapshotSeq};
+    }
+
+    // 3. Round-robin sweep of sleeping/idle entities so late joiners & packet loss converge smoothly
     const std::size_t sweepCount = std::min({options_.sleepSweepPerTick, idle.size(),
                                              selected.size() < budget ? (budget - selected.size()) : std::size_t{0}});
     for (std::size_t k = 0; k < sweepCount; ++k) {
         const ReplicatedEntity* e = idle[(sweepCursor_ + k) % idle.size()];
         selected.push_back({e->id, e->group, e->sleeping, e->position, e->velocity});
-        tracked_[e->id] = {e->position, e->sleeping};
+        tracked_[e->id] = {e->position, e->sleeping, snapshotSeq};
     }
     if (!idle.empty()) sweepCursor_ = (sweepCursor_ + sweepCount) % idle.size();
-
-    if (selected.size() > budget) selected.resize(budget);
 
     // 4. Slice into MTU-safe chunks (<= kMaxEntitiesPerChunk each)
     std::vector<WorldEntityChunkMsg> chunks;
@@ -243,7 +272,7 @@ void SnapshotInterpolator::sampleEntities(SimTimeUs renderHostTimeUs, std::vecto
         e.group = tr.group;
         e.sleeping = tr.sleeping;
         if (tr.hasPrev && renderHostTimeUs >= tr.prevTimeUs && renderHostTimeUs <= tr.currTimeUs &&
-            tr.currTimeUs > tr.prevTimeUs) {
+            tr.currTimeUs > tr.prevTimeUs && (tr.currTimeUs - tr.prevTimeUs) <= 250'000) {
             const float t = static_cast<float>(renderHostTimeUs - tr.prevTimeUs) /
                             static_cast<float>(tr.currTimeUs - tr.prevTimeUs);
             e.position = tr.prevPos + (tr.currPos - tr.prevPos) * t;
