@@ -4,7 +4,6 @@
 #include <cmath>
 
 #include "wpiemu/core/mechanisms/motor_drive.h"
-#include "wpiemu/core/mechanisms/sensor_models.h"
 #include "wpiemu/sdk/core/units.h"
 
 using namespace wpiemu::core::mechanisms;
@@ -89,46 +88,4 @@ TEST_CASE("stator current limit caps the motor current at any speed") {
     // regenerative / reverse current is limited too
     const double v = drive.voltage(volts(-12.0), 0.0, 12.0);
     CHECK(drive.currentA(v, 0.0) == doctest::Approx(-30.0));
-}
-
-TEST_CASE("encoder model applies ratio, inversion and offset") {
-    EncoderModel e;
-    e.sensorRatio = 4.0;
-    e.offsetRot = 0.25;
-    sdk::EncoderFeedback f = e.sample(0.5, 2.0);
-    CHECK(f.positionRot == doctest::Approx(2.25));
-    CHECK(f.velocityRps == doctest::Approx(8.0));
-    e.inverted = true;
-    f = e.sample(0.5, 2.0);
-    CHECK(f.positionRot == doctest::Approx(-1.75));
-    CHECK(f.velocityRps == doctest::Approx(-8.0));
-}
-
-TEST_CASE("rotor sensor model is on the motor side of the gearbox") {
-    RotorSensorModel r;
-    r.gearRatio = 12.0;
-    sdk::MotorFeedback f = r.sample(0.1, 0.5, 2.0);
-    CHECK(f.rotorPositionRot == doctest::Approx(1.2));
-    CHECK(f.rotorVelocityRps == doctest::Approx(6.0));
-    CHECK(f.rotorAccelerationRps2 == doctest::Approx(24.0));
-    CHECK_FALSE(f.forwardLimit.has_value());
-    r.inverted = true;
-    f = r.sample(0.1, 0.5, 2.0);
-    CHECK(f.rotorPositionRot == doctest::Approx(-1.2));
-}
-
-TEST_CASE("limit switch and window beam break models honour sides, margin and polarity") {
-    LimitSwitchModel upper{1.0, LimitSwitchModel::Side::AtOrAbove, 0.01, true};
-    CHECK_FALSE(upper.pressed(0.98));
-    CHECK(upper.pressed(0.99));
-    CHECK(upper.pressed(1.0));
-    CHECK(upper.reading(1.0));
-    upper.pressedValue = false;   // normally closed
-    CHECK(upper.reading(0.0));
-    CHECK_FALSE(upper.reading(1.0));
-
-    LimitSwitchModel lower{0.0, LimitSwitchModel::Side::AtOrBelow, 0.0, true};
-    CHECK(lower.pressed(0.0));
-    CHECK(lower.pressed(-1.0));
-    CHECK_FALSE(lower.pressed(1e-3));
 }

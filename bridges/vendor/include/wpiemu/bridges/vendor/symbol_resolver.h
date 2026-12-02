@@ -46,7 +46,7 @@ private:
 };
 
 // Platform file names of the libraries we attach to.
-std::string ctreSimModuleName();  // CTRE_PhoenixTools_Sim.dll / libCTRE_PhoenixTools_Sim.so / .dylib
-std::string wpiHalModuleName();   // wpiHal.dll / libwpiHal.so / libwpiHal.dylib
+std::string ctreSimModuleName();  // CTRE_PhoenixTools_Sim.dll / libCTRE_PhoenixTools_Sim.so
+std::string wpiHalModuleName();   // wpiHal.dll / libwpiHal.so
 
 }  // namespace wpiemu::bridges::vendor

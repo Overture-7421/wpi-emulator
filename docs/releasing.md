@@ -12,7 +12,6 @@ remain in Building. Run examples from the repository root unless stated otherwis
 [release workflow](#release-automation-and-publication) sets to the version you release:
 
 - Windows x64: `wpi-emulator-<version>-windows-x64.exe` (NSIS) and `.zip` (portable).
-- macOS universal: `wpi-emulator-<version>-macos-arm64-x64.dmg`.
 - Linux x86_64: `wpi-emulator-<version>-linux-x86_64.AppImage`.
 
 Each distributable has a SHA256 sidecar. Linux CPack also offers a TGZ of the install tree;
@@ -20,10 +19,8 @@ that archive is not a self-contained Qt deployment.
 
 ## Packaging inputs
 
-- `packaging/icons` contains original artwork, generated PNG/ICO/ICNS assets and their generator.
+- `packaging/icons` contains original artwork, generated PNG/ICO assets and their generator.
 - `packaging/windows` contains the executable icon/version resource template.
-- `packaging/macos` contains bundle metadata, entitlements, signing, notarization and minimum-OS
-  checks.
 - `packaging/linux` contains the AppImage builder, desktop/AppStream metadata and AppRun hook.
 - `packaging/THIRD-PARTY-NOTICES.txt` supplies installed attribution notices.
 - [`WpiEmuInstall.cmake`](../cmake/WpiEmuInstall.cmake) owns install layout and CPack rules.
@@ -32,9 +29,6 @@ Keep each package's relative layout intact:
 
 - Windows: `bin\wpiemu_app.exe` and Qt/runtime DLLs, `extensions\<year>\halsim_wpiemu.dll`,
   Qt plugins/QML beside those directories, and `THIRD-PARTY-NOTICES.txt` at the install root.
-- macOS: `wpiemu_app.app/Contents/MacOS/wpiemu_app`, the extension at
-  `wpiemu_app.app/Contents/PlugIns/wpiemu/<year>/libhalsim_wpiemu.dylib`, plus bundled frameworks,
-  Qt plugins and QML resources. The notice is installed beside the app bundle.
 - Linux AppImage: `usr/bin/wpiemu_app`, `usr/lib/wpiemu/<year>/libhalsim_wpiemu.so`,
   bundled Qt dependencies and desktop integration; notices under `usr/share/doc/wpi-emulator`.
 
@@ -87,46 +81,11 @@ missing runtime files. Check the installer with silent install/uninstall as in t
 Authenticode signing is not integrated; unsigned packages must not be represented as signed.
 Any external signing process must finish before final checksum generation.
 
-## macOS packages and signing
-
-Use the macOS build from Building. For a universal package, configure it with
-`-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"` and a universal Qt kit. The deployment minimum
-defaults to macOS 13.0; `CMAKE_OSX_DEPLOYMENT_TARGET` also determines the bundle's declared minimum.
-Set `WPIEMU_MACOS_BUNDLE_ID` to an identifier you own (default `org.wpiemulator.app`).
-
-```sh
-(cd build/macos && cpack -C Release -G DragNDrop -B pkg)
-for dmg in build/macos/pkg/*.dmg; do bash packaging/macos/notarize.sh "$dmg"; done
-python tools/package_checksums.py build/macos/pkg --verify
-```
-
-CPack uses Qt's deployment API to stage frameworks, plugins and QML inside the bundle.
-Its [pre-build signing hook](../packaging/macos/sign_bundle.cmake) signs libraries,
-frameworks and then the app with hardened-runtime entitlements when the environment provides
-`WPIEMU_CODESIGN_IDENTITY`; `WPIEMU_CODESIGN_KEYCHAIN` optionally selects the keychain.
-Without an identity it leaves the deployment tool's ad-hoc signature, not Developer ID signing.
-
-[notarize.sh](../packaging/macos/notarize.sh) signs the DMG when an identity is set, then
-submits, staples and assesses it with either credential set:
-
-- `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`; or
-- `APPLE_API_KEY_PATH`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`.
-
-Notarization requires the signing identity. With no notary credentials the script explicitly
-skips notarization and exits successfully; that is **not** proof of notarization.
-Signing-only and stapled paths refresh their digest after the final mutation.
-Keep certificates, private keys and passwords out of the repository.
-
-The workflow checks app/extension architecture slices, runs `--version` on the host and,
-when Rosetta is available, the other slice, and checks dependency paths.
-[check_minimum_os.py](../packaging/macos/check_minimum_os.py) compares Mach-O minima with the plist;
-this checks metadata, not execution on the minimum OS or loading the extension in a robot process.
-
 ## Linux AppImage
 
 Build on Linux x86_64 with the Qt kit and system dependencies listed in the release workflow.
-The kit needs the `qtquick3d`, `qtshadertools` and `qtmultimedia` modules; the Windows and macOS workflow
-steps check that the Multimedia backend plugin was deployed.
+The kit needs the `qtquick3d`, `qtshadertools` and `qtmultimedia` modules; the Windows workflow
+and AppImage script check that the Multimedia backend plugin was deployed.
 CI, release and packaging use Ubuntu 24.04, so Linux builds require glibc 2.39 / libstdc++ from GCC 14 or newer;
 older distributions are no longer supported.
 Bundling does not remove glibc/libstdc++ requirements or provide graphics drivers.
@@ -149,11 +108,11 @@ The [AppRun hook](../packaging/linux/apprun-hooks/wpiemu.sh) sets `WPIEMU_PACKAG
 and the extension directory. The robot launcher strips AppDir-specific Qt/library environment
 entries before running Gradle or robot code, so bundled Qt does not contaminate their environment.
 Do not remove that hook or require the robot to use the AppImage's libraries.
-For the Docker-based packaging workflow from Windows/macOS, follow Building.
+For the Docker-based packaging workflow from Windows, follow Building.
 
 ## Packaging settings
 
-`WPIEMU_DEPLOY_QT` defaults ON and deploys Qt during installation on Windows/macOS;
+`WPIEMU_DEPLOY_QT` defaults ON and deploys Qt during installation on Windows;
 Linux AppImage deployment belongs to linuxdeploy.
 `WPIEMU_PACKAGE_WPILIB_RUNTIME` defaults OFF; enabling it installs `wpiHal`/`wpiutil`
 beside the extension. It is not a substitute for testing loader behavior against the robot's runtime.
@@ -162,7 +121,7 @@ General dependency, SDL2 and build switches belong to [Building](BUILDING.md).
 ## Version pins
 
 [`versions.json`](../versions.json) is the source of truth for shared Qt, CMake, Python,
-Ubuntu, macOS, Java-download and Visual C++ runtime pins. WPILib pins, verified versions, install
+Ubuntu, Java-download and Visual C++ runtime pins. WPILib pins, verified versions, install
 folders and each season's Java major live in the [season packs](reference/seasons.md)
 (`seasons/<year>/season.json`). CMake reads what it needs and generates the app's Java toolchain table
 and season catalog; `tools\check_versions.py` (CTest `versions.check`) checks copies in workflows,
@@ -185,7 +144,7 @@ The app's updater (behaviour in the [app reference](reference/app.md#updates)) d
 - A published, non-draft, non-prerelease release is what `https://github.com/Overture-7421/wpi-emulator/releases/latest`
   redirects to, and its tag is `v<major>.<minor>.<patch>`. Other tags are ignored. Publish the draft only after every artifact
   is attached, because the app reads the release the moment it is public.
-- Installer names are exactly those under Artifacts and layout (`windows-x64.exe`, `macos-arm64-x64.dmg`,
+- Installer names are exactly those under Artifacts and layout (`windows-x64.exe`,
   `linux-x86_64.AppImage`), each with `<name>.sha256` in `sha256sum` format. Renaming an artifact or dropping a sidecar
   silently stops updates for that platform; the app treats a missing sidecar as "no update".
 - The checksum is the only integrity check, and installers are not signed, so a compromised release is not detectable by the app.
@@ -199,7 +158,8 @@ The app's updater (behaviour in the [app reference](reference/app.md#updates)) d
 1. Merge what should ship to `main` and let CI pass.
 2. Actions > **Release** > **Run workflow**, branch `main`, and type the version in `version`, for example `v0.0.8`
    (a suffix such as `-rc1` marks a prerelease).
-3. Wait for the Windows/Linux/macOS matrix, which builds, runs CTest, packages, checks the artifacts and uploads them.
+3. Wait for the Windows/Linux matrix, which verifies a passing CI run exists for that commit (or builds and runs CTest
+   when `run_tests` is enabled), builds the distributables, checks the artifacts and uploads them.
 4. Inspect the artifacts and the **draft** release the run created, then publish it. Publishing creates the tag
    `vX.Y.Z` on the commit the run started from.
 
@@ -216,16 +176,13 @@ again). A run from any other branch uploads the artifacts and drafts nothing, wh
 
 The workflow rejects a stub extension if HAL discovery/download failed, unless a manual run
 explicitly sets `allow_stub_extension`. Never publish that diagnostic override as a usable robot simulator.
-The optional Apple workflow secrets are `MACOS_CERTIFICATE` (base64 Developer ID certificate),
-`MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGN_IDENTITY`, and the three Apple ID credentials above.
-They are imported on the runner; without them no Developer ID/notarized release is established.
 
-[ci.yml](../.github/workflows/ci.yml) separately configures platform builds, tests and install smoke checks
-for main-branch pushes, pull requests and manual dispatch. Configured automation is not a claim
-that a native Linux/macOS robot session or interactive 3D check was performed.
+[ci.yml](../.github/workflows/ci.yml) separately configures Windows and Linux builds, tests and install smoke checks
+for main-branch pushes, non-documentation pull requests and manual dispatch. Configured automation is not a claim
+that a native Linux robot session or interactive 3D check was performed.
 CTest opt-in e2e skips are not successful robot-project validation; follow Building to run them explicitly.
 
-After signing/stapling and any other mutation, run [package_checksums.py](../tools/package_checksums.py)
+After any external signing or artifact mutation, run [package_checksums.py](../tools/package_checksums.py)
 on the artifact directory, then run it again with `--verify`. The workflow does this immediately
 before upload. Before publishing the draft, inspect artifacts, run a target-platform robot session,
 and check native rendering; `--version` and offscreen suites cannot prove either.

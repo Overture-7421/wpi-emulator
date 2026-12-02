@@ -6,7 +6,7 @@ or [vision](../samples/vision_robot/README.md) sample if you want a known device
 
 You need a WPILib 2026 Java or C++ GradleRIO project with its complete Gradle wrapper.
 You do **not** need to install WPILib. C++ projects also need the platform's compiler
-(MSVC build tools on Windows, Xcode command-line tools on macOS, or a Linux C++ compiler).
+(MSVC build tools on Windows or a C++ compiler on Linux).
 The 3D view needs a working graphics driver.
 
 The emulator runs your robot code in a separate process. It injects its HALSim extension
@@ -15,10 +15,11 @@ program still builds normally and the emulator models the devices you describe a
 
 ## Install and launch
 
+WPI Emulator supports Windows x64 and Linux x86_64:
+
 - **Windows:** run the installer or extract the whole portable ZIP. Launch
   `bin\wpiemu_app.exe` (installed by default at
   `C:\Program Files\WPI Emulator\bin\wpiemu_app.exe`).
-- **macOS:** copy `wpiemu_app.app` from the DMG to Applications.
 - **Linux:** make the AppImage executable and run it.
 
 Packages include the app's Qt runtime, not a Java or WPILib toolchain. For package names and
@@ -251,8 +252,8 @@ For the pinned 2027 preview, Java PhotonLib and Limelight have actual client cov
 the pinned C++ PhotonLib has an upstream UUID-check failure and is not supported yet.
 See the [2027 probes](../samples/season_2027/README.md) for exact versions and limits.
 
-Windows is the locally exercised workflow. Linux/macOS builds, presets, and package checks do
-not establish native robot-process HAL loading or interactive 3D validation on those platforms.
+Windows is the locally exercised workflow. Linux builds, presets, and package checks do
+not establish native robot-process HAL loading or interactive 3D validation on Linux.
 Validate real sessions on the target platform.
 
 Next: [documentation home](README.md) for task guides, or

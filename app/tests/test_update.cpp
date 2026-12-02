@@ -57,7 +57,6 @@ TEST_CASE("update offer parses tags, names installers and reads checksums") {
 
     const QVersionNumber v(0, 0, 6);
     CHECK(installerFileName(v, HostOs::Windows, QStringLiteral("x86_64")) == QStringLiteral("wpi-emulator-0.0.6-windows-x64.exe"));
-    CHECK(installerFileName(v, HostOs::MacOs, QStringLiteral("arm64")) == QStringLiteral("wpi-emulator-0.0.6-macos-arm64-x64.dmg"));
     CHECK(installerFileName(v, HostOs::Linux, QStringLiteral("x86_64")) == kInstaller);
     CHECK_FALSE(installerFileName(v, HostOs::Windows, QStringLiteral("arm64")));
     CHECK_FALSE(installerFileName(v, HostOs::Linux, QStringLiteral("arm64")));
@@ -159,10 +158,6 @@ TEST_CASE("install kind follows the packaged layout") {
     probe.files.insert(QStringLiteral("C:/Program Files/WPI Emulator/Uninstall.exe"));
     CHECK(detectInstall(probe, bin, QStringLiteral("0.0.5"), kSeasons).kind == InstallKind::Nsis);
     CHECK(detectInstall(probe, bin, QStringLiteral("0.0.0"), kSeasons).kind == InstallKind::Dev);
-
-    probe.os = HostOs::MacOs;
-    CHECK(detectInstall(probe, QStringLiteral("/Applications/wpiemu_app.app/Contents/MacOS"), QStringLiteral("0.0.5"), kSeasons).kind == InstallKind::MacBundle);
-    CHECK(detectInstall(probe, QStringLiteral("/Volumes/WPI Emulator/wpiemu_app.app/Contents/MacOS"), QStringLiteral("0.0.5"), kSeasons).kind == InstallKind::Dev);
 
     probe.os = HostOs::Linux;
     probe.environment[QStringLiteral("APPIMAGE")] = QStringLiteral("/apps/WPI.AppImage");
@@ -315,32 +310,7 @@ TEST_CASE("cancelling a download returns to the offer") {
     CHECK_FALSE(rig.installer->discarded.empty());
 }
 
-TEST_CASE("macOS opens the disk image and a portable install opens the release page") {
-    Rig mac(QStringLiteral("0.0.5"),
-            [](FakeProbe& p) {
-                p.os = HostOs::MacOs;
-                p.environment.clear();
-                p.files.clear();
-            },
-            QStringLiteral("/Applications/wpiemu_app.app/Contents/MacOS"));
-    CHECK(mac.service->installInfo().kind == InstallKind::MacBundle);
-    int installRequests = 0;
-    QObject::connect(mac.service.get(), &UpdateService::installRequested, [&] { ++installRequests; });
-    mac.service->check(false);
-    CHECK(mac.service->offer().fileName == QStringLiteral("wpi-emulator-0.0.6-macos-arm64-x64.dmg"));
-    mac.service->download();
-    CHECK(mac.service->state() == UpdateState::Ready);
-    mac.service->install();
-    CHECK(installRequests == 0);
-    CHECK(mac.installer->launched.size() == 1);
-    CHECK(mac.service->state() == UpdateState::Ready);
-
-    mac.installer->launchOk = false;
-    QString failure;
-    QObject::connect(mac.service.get(), &UpdateService::installFailed, [&](const QString& e) { failure = e; });
-    mac.service->install();
-    CHECK(failure == QStringLiteral("refused"));
-
+TEST_CASE("a portable install opens the release page") {
     Rig portable(QStringLiteral("0.0.5"),
                  [](FakeProbe& p) {
                      p.environment.clear();

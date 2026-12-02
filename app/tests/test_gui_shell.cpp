@@ -218,7 +218,7 @@ TEST_CASE("the Update button says what the updater is doing") {
     CHECK(show(UpdateState::Downloading).text == QStringLiteral("Downloading…"));
     CHECK(show(UpdateState::Verifying).text == QStringLiteral("Verifying…"));
     CHECK(show(UpdateState::Ready).text == QStringLiteral("Restart to update"));
-    CHECK(show(UpdateState::Ready, -1, InstallKind::MacBundle).text == QStringLiteral("Open update"));
+    CHECK(show(UpdateState::Ready, -1, InstallKind::Portable).text == QStringLiteral("Open update"));
     CHECK(show(UpdateState::Failed).text == QStringLiteral("Update failed"));
     CHECK(show(UpdateState::Failed).tone == QStringLiteral("error"));
     CHECK(show(UpdateState::Failed).tooltip.contains(QStringLiteral("boom")));
@@ -592,7 +592,6 @@ TEST_CASE("editor adapter: complete inventories and new runs reconcile physical 
     host.restart();
     CHECK_FALSE(controller.devices().find(y.descriptor.key())->live);
     host.publish({y, z});
-    CHECK(backend.devices().size() == 3);
     CHECK(controller.devices().all().size() == 3);
     CHECK_FALSE(controller.devices().find(x.descriptor.key())->live);
     CHECK(controller.devices().find(z.descriptor.key())->live);

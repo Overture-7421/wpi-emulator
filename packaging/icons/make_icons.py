@@ -108,18 +108,6 @@ def write_ico(path, images):
         f.write(header + entries + blobs)
 
 
-def write_icns(path, images):
-    # OSType -> pixel size. The @2x entries reuse the matching larger bitmap.
-    table = [(b"icp4", 16), (b"icp5", 32), (b"icp6", 64), (b"ic07", 128), (b"ic08", 256), (b"ic09", 512),
-             (b"ic10", 1024), (b"ic11", 32), (b"ic12", 64), (b"ic13", 256), (b"ic14", 512)]
-    body = b""
-    for tag, s in table:
-        data = images[s]
-        body += tag + struct.pack(">I", len(data) + 8) + data
-    with open(path, "wb") as f:
-        f.write(b"icns" + struct.pack(">I", len(body) + 8) + body)
-
-
 def main():
     out = os.path.dirname(os.path.abspath(__file__))
     sizes = [16, 32, 48, 64, 128, 256, 512, 1024]
@@ -131,7 +119,6 @@ def main():
         with open(os.path.join(out, f"wpiemu-{s}.png"), "wb") as f:
             f.write(images[s])
     write_ico(os.path.join(out, "wpiemu.ico"), {s: images[s] for s in (16, 32, 48, 64, 128, 256)})
-    write_icns(os.path.join(out, "wpiemu.icns"), images)
     return 0
 
 

@@ -95,8 +95,10 @@ For example, change a property in the editor's inspector:
 3. [`EditorController::onDocumentModified`](../app/editor/viewmodel/editor_controller.cpp) submits
    the new model to the backend and schedules autosave. Explicit Save uses the same persistence
    path.
-4. [`EditorBackendAdapter`](../app/shell/editor_backend_adapter.cpp) holds the pending model.
-   Saving commits it through [`ProjectSession`](../app/common/project_session.cpp) and
+4. [`EditorBackendAdapter`](../app/shell/editor_backend_adapter.cpp) holds the pending model and
+   forwards raw runtime observations to [`EditorRuntimeReconciler`](../app/editor/model/editor_runtime_reconciler.cpp)
+   in the editor. Saving commits the pending model through
+   [`ProjectSession`](../app/common/project_session.cpp) and
    [`ConfigRepository`](../app/common/config_repository.cpp).
 5. Core's project config repository writes `<project>/.wpiemu/robot.json`. The runtime uses the
    submitted model immediately; saving makes that model persistent for the next open.

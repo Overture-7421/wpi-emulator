@@ -19,7 +19,7 @@ wpiemu_target_defaults(wpiemu_bridges_hal)
 #                                platform hal-cpp zip (any layout below is searched), e.g.
 #       <root>/hal-headers/hal/Ports.h      or  <root>/include/hal/Ports.h
 #       <root>/wpiutil-headers/wpi/string.h or  <root>/include/wpi/string.h
-#       <root>/hal-bin/windows/x86-64/shared/wpiHal.lib   (or .../linux/x86-64/shared/libwpiHal.so, osx/universal/shared)
+#       <root>/hal-bin/windows/x86-64/shared/wpiHal.lib   (or .../linux/x86-64/shared/libwpiHal.so)
 # When unset (default) the target is simply not created and halsim_ext must be built without it.
 set(WPIEMU_WPILIB_ROOT "" CACHE PATH "Directory with extracted WPILib HAL headers + wpiHal for the real HALSIM binding")
 if(WPIEMU_WPILIB_ROOT)
@@ -37,9 +37,7 @@ if(WPIEMU_WPILIB_ROOT)
     find_library(WPIEMU_HAL_LIBRARY NAMES wpiHal HINTS
         "${WPIEMU_WPILIB_ROOT}" "${WPIEMU_WPILIB_ROOT}/lib"
         "${WPIEMU_WPILIB_ROOT}/hal-bin/windows/x86-64/shared" "${WPIEMU_WPILIB_ROOT}/hal-bin/linux/x86-64/shared"
-        "${WPIEMU_WPILIB_ROOT}/hal-bin/osx/universal/shared"
         "${WPIEMU_WPILIB_ROOT}/windows/x86-64/shared" "${WPIEMU_WPILIB_ROOT}/linux/x86-64/shared"
-        "${WPIEMU_WPILIB_ROOT}/osx/universal/shared"
         NO_DEFAULT_PATH NO_CACHE)
     set(WPIEMU_HAL_INCLUDE_DIR "${WPIEMU_HAL_INCLUDE_DIR}" PARENT_SCOPE)
     set(WPIEMU_WPIUTIL_INCLUDE_DIR "${WPIEMU_WPIUTIL_INCLUDE_DIR}" PARENT_SCOPE)

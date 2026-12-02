@@ -252,7 +252,6 @@ TEST_CASE("wpilib install discovery per OS") {
     const auto perUser = wpilibRootCandidates(Platform::Windows, envOf({{"USERPROFILE", "C:\\Users\\me"}}));
     CHECK(perUser == std::vector<fs::path>{fs::path("C:\\Users\\Public") / "wpilib", fs::path("C:\\Users\\me") / "wpilib"});
     CHECK(wpilibRootCandidates(Platform::Linux, envOf({{"HOME", "/home/a"}})) == std::vector<fs::path>{fs::path("/home/a") / "wpilib"});
-    CHECK(wpilibRootCandidates(Platform::MacOS, envOf({{"HOME", "/Users/a"}})) == std::vector<fs::path>{fs::path("/Users/a") / "wpilib"});
     CHECK(wpilibRootCandidates(Platform::Linux, envOf({})).empty());
     CHECK(wpilibRootCandidates(Platform::Linux, nullptr).empty());
 

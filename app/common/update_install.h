@@ -12,10 +12,9 @@ namespace wpiemu::app {
 
 enum class InstallKind {
     Nsis,       // Windows installer: the update is the new installer
-    MacBundle,  // an .app outside a mounted disk image: the update is the new DMG, opened for the user
     AppImage,   // Linux AppImage: the update is a new AppImage saved beside this one
     Portable,   // packaged layout without an installer (ZIP, TGZ): only a link to the release page
-    Dev,        // build tree, mounted DMG, unknown layout or version 0.0.0: never checks
+    Dev,        // build tree, unknown layout or version 0.0.0: never checks
 };
 
 struct InstallInfo {

@@ -1,4 +1,4 @@
-// POSIX transport (Linux, macOS): unix domain stream sockets in a private (0700) directory.
+// POSIX transport (Linux): unix domain stream sockets in a private (0700) directory.
 // Framing is FramedTransport's job; this file only moves bytes with poll()-based timeouts and a
 // self-pipe so that close() from any thread wakes blocked readers/writers/acceptors.
 #include <algorithm>
@@ -22,7 +22,7 @@
 #include "wpiemu/ipc/byte_stream.h"
 
 #ifndef MSG_NOSIGNAL
-#define MSG_NOSIGNAL 0  // macOS: SO_NOSIGPIPE is set on the socket instead
+#define MSG_NOSIGNAL 0
 #endif
 
 namespace wpiemu::ipc::platform {
@@ -341,7 +341,7 @@ private:
 EndpointKind nativeKind() { return EndpointKind::UnixSocket; }
 
 std::string nativeAddressFor(const std::string& token) {
-    // Short, private base directory: sun_path is only 104 bytes on macOS.
+    // Short, private base directory so unix domain socket sun_path stays well within the POSIX limit.
     std::string base = "/tmp";
     for (const char* var : {"XDG_RUNTIME_DIR", "TMPDIR"}) {
         const std::optional<std::string> value = sdk::readEnvironment(var);

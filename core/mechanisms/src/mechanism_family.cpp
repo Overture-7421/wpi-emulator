@@ -55,7 +55,7 @@ sdk::PrimitiveSpec bodyPrimitive() {
     return p;
 }
 
-sdk::MechanismTemplateInfo makeInfo(const MotorCatalog& motors) {
+sdk::MechanismTemplateInfo makeInfo(const std::shared_ptr<const MotorCatalog>& motors) {
     const AxisOptions axis;
     sdk::MechanismTemplateInfo info;
     info.type = mechanism_type::kMechanism;
@@ -65,8 +65,9 @@ sdk::MechanismTemplateInfo makeInfo(const MotorCatalog& motors) {
         "One motor-driven degree of freedom. Motion Rotary: flywheel, roller, belt or turret (stops optional). "
         "Arm: hood, pivot or wrist with gravity. Linear: elevator, climber or slide with gravity.";
     info.slotSpecs = axisSlots();
+    info.slotSpecsFor = [axis, motors](const sdk::Value& props) { return axisSlotsFor(axis, props, *motors); };
     info.motionAxes = {axisMotionSpec()};
-    info.properties.properties = axisProperties(axis, motors);
+    info.properties.properties = axisProperties(axis, *motors);
     info.properties.properties.push_back(
         axisEnumProp("axis", "Axis (Rotary and Linear)", AxisName::Z, kMotionGroup));
     info.defaultGeometry.push_back(bodyPrimitive());
@@ -80,7 +81,7 @@ sdk::MechanismTemplateInfo makeInfo(const MotorCatalog& motors) {
 
 sdk::Status registerMechanism(sdk::MechanismFactory& factory, const TemplateDeps& deps) {
     return registerValidated(
-        factory, makeInfo(*deps.motors),
+        factory, makeInfo(deps.motors),
         [deps](const sdk::MechanismConfig& config,
                const sdk::Value& props) -> sdk::Result<std::unique_ptr<sdk::IMechanism>> {
             AxisOptions options;

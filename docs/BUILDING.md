@@ -22,8 +22,8 @@ CTest runs registered checks and reports opt-in robot tests as skipped unless en
 
 ## Prerequisites
 
-- Git, Python 3, CMake 3.25+, and a C++20 compiler. Windows uses MSVC 2022.
-- Linux and macOS use GCC/Clang or Apple Clang with Ninja.
+- Git, Python 3, CMake 3.25+, and a C++20 compiler. Windows uses MSVC.
+- Linux uses GCC or Clang with Ninja.
 - Building the app needs a matching Qt kit with Quick 3D, Shader Tools, and Multimedia.
   See the [version pins](releasing.md#version-pins) before choosing another kit.
 - CMake fetches pinned [Box3D](../cmake/WpiEmuDependencies.cmake) and
@@ -62,22 +62,14 @@ cmd.exe /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\
 Do not split this command across separate shells. The `vcvars64.bat` environment does
 not carry over to a later PowerShell session.
 
-## Linux and macOS
+## Linux
 
-Install Ninja and a Qt kit matching the project pins, then use the corresponding preset:
+Install Ninja and a Qt kit matching the project pins, then use the Linux preset:
 
 ```sh
 cmake --preset linux -DCMAKE_PREFIX_PATH="$HOME/Qt/6.8.3/gcc_64" -DWPIEMU_WARNINGS_AS_ERRORS=ON
 cmake --build --preset linux-release --parallel
 ctest --preset linux-release
-```
-
-On macOS, use the macOS kit and preset instead:
-
-```sh
-cmake --preset macos -DCMAKE_PREFIX_PATH="$HOME/Qt/6.8.3/macos" -DWPIEMU_WARNINGS_AS_ERRORS=ON
-cmake --build --preset macos-release --parallel
-ctest --preset macos-release
 ```
 
 Presets read `QT_ROOT_DIR` unless you pass another prefix. Each generator needs its own
@@ -118,7 +110,7 @@ ctest --test-dir build\dual-season -C Release -R halsim_ext --output-on-failure
 
 The C++ standard of each extension follows its season's HAL ABI profile (`cxxStandard`), so the primary build
 and each extension sub-build can differ. A season whose profile needs C++23 requires Visual Studio 2026 or
-GCC 14+ (an appropriate recent Xcode on macOS).
+GCC 14+.
 Use a separate build directory rather than changing generators in an existing one.
 `WPIEMU_WPILIB_ROOT_<year>` optionally supplies artifacts for an extra season;
 the primary `WPIEMU_WPILIB_ROOT` is never reused across seasons.
@@ -152,7 +144,7 @@ python tools\check_wpilib_configure.py --generator "Visual Studio 17 2022" --arc
 The season check validates the [season packs](reference/seasons.md) and rejects season-year literals
 outside them. The WPILib configure check runs once per season pack with synthetic artifacts and does
 not build or load a robot.
-On Linux/macOS, pass only `--generator Ninja`. The Qt-free doctest executable discovers
+On Linux, pass only `--generator Ninja`. The Qt-free doctest executable discovers
 `tests/**/*.cpp`; the run-view suite is separate. Editor tests use `tests/app_editor/*.cc`
 to avoid that source glob. CMake watches this source glob, and building the test
 executable discovers each `TEST_CASE` as a CTest test. Test names must be unique and

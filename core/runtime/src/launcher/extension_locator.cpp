@@ -7,8 +7,6 @@ namespace fs = std::filesystem;
 std::string halsimExtensionFileName() {
 #if defined(_WIN32)
     return "halsim_wpiemu.dll";
-#elif defined(__APPLE__)
-    return "libhalsim_wpiemu.dylib";
 #else
     return "libhalsim_wpiemu.so";
 #endif
@@ -28,9 +26,7 @@ std::vector<fs::path> halsimExtensionCandidates(const fs::path& appDir, const sd
     if (const std::string dir = env("WPIEMU_EXTENSION_DIR"); !dir.empty()) out.push_back(fs::path(dir) / season / lib);
     if (!appDir.empty()) {
         for (const fs::path& rel : {season / lib, fs::path("..") / "extensions" / season / lib,
-                                    fs::path("..") / "lib" / "wpiemu" / season / lib,
-                                    fs::path("..") / "PlugIns" / "wpiemu" / season / lib,
-                                    fs::path("..") / ".." / ".." / season / lib})
+                                    fs::path("..") / "lib" / "wpiemu" / season / lib})
             out.push_back((appDir / rel).lexically_normal());
     }
     if (!buildTreeFallback.empty()) out.push_back(buildTreeFallback);

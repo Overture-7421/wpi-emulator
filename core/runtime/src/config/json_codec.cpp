@@ -16,10 +16,8 @@ using sdk::Value;
 
 namespace {
 
-// Apple's libc++ marks floating-point from_chars/to_chars as unavailable below macOS 13.3/26.0 and the deployment
-// target (13.0) is below that, so Apple builds use the locale-independent stream fallback. This has to be a
-// preprocessor switch: a discarded `if constexpr` branch outside a template is still compiled.
-#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L && !defined(__APPLE__) && !defined(WPIEMU_NO_FLOAT_CHARCONV)
+// Use C++17 floating-point from_chars/to_chars unless WPIEMU_NO_FLOAT_CHARCONV forces the locale-independent stream fallback.
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L && !defined(WPIEMU_NO_FLOAT_CHARCONV)
 #define WPIEMU_FLOAT_CHARCONV 1
 #else
 #define WPIEMU_FLOAT_CHARCONV 0

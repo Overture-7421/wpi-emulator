@@ -35,6 +35,8 @@ explanation or contract.
   [camera concepts](concepts/networktables-and-cameras.md).
 - **NWU** — North-West-Up, this project's right-handed Z-up world frame; see
   [simulation and physics](concepts/simulation-and-physics.md).
+- **Output shaft** — The mechanism- or wheel-side shaft after gearing whose angular motion a plant
+  publishes; see [mechanisms](reference/mechanisms.md).
 - **Plant** — A model of mechanism motion under commands and loads; see
   [mechanisms](reference/mechanisms.md).
 - **Publisher / subscriber** — A topic writer and reader; see
@@ -49,8 +51,8 @@ explanation or contract.
   [simulation and physics](concepts/simulation-and-physics.md).
 - **Robot process** — The separate process running robot code and its HALSim extension; see
   [WPILib simulation](concepts/wpilib-simulation.md).
-- **Season pack** — `seasons/<year>/season.json` plus an optional game plugin: every WPILib fact the
-  emulator needs for one year; see [season packs](reference/seasons.md).
+- **Rotor** — The motor shaft before gearing whose integrated sensor feedback a motor controller
+  observes; see [mechanisms](reference/mechanisms.md).
 - **Season pack** — `seasons/<year>/season.json` plus an optional game plugin: every WPILib fact the
   emulator needs for one year; see [season packs](reference/seasons.md).
 - **SI units** — The International System of Units used for core geometry and physics; see
@@ -59,3 +61,5 @@ explanation or contract.
   [WPILib simulation](concepts/wpilib-simulation.md).
 - **Simulation time** — The emulator-controlled clock; see
   [simulation and physics](concepts/simulation-and-physics.md).
+- **Slot** — A named, typed connection point declared by a robot model that maps to at most one
+  discovered robot device; see [mechanisms](reference/mechanisms.md).

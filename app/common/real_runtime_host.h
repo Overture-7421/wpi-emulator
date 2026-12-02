@@ -56,6 +56,7 @@ public:
     // The extension that would be launched (empty when it cannot be found).
     std::filesystem::path extensionPath(int wpilibYear) const;
     bool simulationStartPending() const { return beginIntent_.pending(); }
+    double timeScale() const { return timeScale_; }
 
 public slots:
     void launch() override;

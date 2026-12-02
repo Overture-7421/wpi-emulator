@@ -136,8 +136,7 @@ TEST_CASE("vendor bridge: without a HAL binding the bridge is inert and says so"
     FakeHost host;
     vendor::VendorSimBridgeOptions options;
     options.backendAvailable = false;
-    // macOS may retain the transitively linked wpiHal without initializing it. Model its absence
-    // explicitly rather than attaching to whatever native libraries the test runner has loaded.
+    // Model the HAL's absence explicitly rather than attaching to whatever native libraries the test runner has loaded.
     vendor::VendorSimDeviceBridge bridge("ctre.phoenix6", ctre::phoenix6Rules(), nullptr, options);
     REQUIRE(bridge.start(host).ok());
     bridge.poll();

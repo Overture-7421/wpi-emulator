@@ -46,8 +46,6 @@ PINS = [
     Pin("cmake", ("packaging/linux/build-appimage.sh",), r"cmake >= (\d+\.\d+)", "minimum CMake in the requirements"),
     Pin("ubuntu",     (*WORKFLOWS, "tools/docker/linux/Dockerfile", "tools/docker/linux/run.ps1",
                    "packaging/linux/build-appimage.sh", "docs/releasing.md"), UBUNTU, "Ubuntu release"),
-    Pin("macosRunner", WORKFLOWS, r"\bmacos-(\d+)\b", "macOS runner image"),
-    Pin("macosDeployment", ("docs/releasing.md",), r"defaults to macOS (\d+\.\d+)", "default macOS deployment target"),
     Pin("msvcRuntimeMin", ("core/runtime/include/wpiemu/core/launcher/jdk_policy.h",), r'kMinVcRuntime = "(\d+\.\d+)"',
         "minimum Visual C++ runtime of the JDK"),
 ]
@@ -67,7 +65,7 @@ def check_jdk_assets(versions: dict, java_majors: dict[str, int] | None = None) 
     platforms = set()
     for name, asset in assets.items():
         where = f"versions.json jdk.assets.{name}"
-        match = re.fullmatch(r"(\d+)-((?:windows|macos|linux)-(?:x64|arm64))", name)
+        match = re.fullmatch(r"(\d+)-((?:windows|linux)-(?:x64|arm64))", name)
         if not match:
             errors.append(f"{where}: the key must be <java major>-<os>-<arch>, e.g. 17-windows-x64")
         else:

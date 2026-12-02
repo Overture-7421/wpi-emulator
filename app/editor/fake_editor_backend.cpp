@@ -354,6 +354,8 @@ std::vector<sdk::DiscoveredDevice> FakeEditorBackend::sampleDevices() {
 
 FakeEditorBackend::FakeEditorBackend(QObject* parent) : IEditorBackend(parent) {
     qRegisterMetaType<sdk::DiscoveredDevice>("wpiemu::sdk::DiscoveredDevice");
+    qRegisterMetaType<std::vector<sdk::DiscoveredDevice>>("std::vector<wpiemu::sdk::DiscoveredDevice>");
+    qRegisterMetaType<std::vector<sdk::HubWarning>>("std::vector<wpiemu::sdk::HubWarning>");
     qRegisterMetaType<std::vector<sdk::Issue>>("std::vector<wpiemu::sdk::Issue>");
     qRegisterMetaType<sdk::Severity>("wpiemu::sdk::Severity");
     config_ = sampleConfig();
@@ -386,6 +388,15 @@ void FakeEditorBackend::setConfig(sdk::RobotConfig config) {
     Q_EMIT configReplaced();
 }
 
+void FakeEditorBackend::switchProject(sdk::RobotConfig config) {
+    devices_.clear();
+    warnings_.clear();
+    generation_ = 1;
+    config_ = std::move(config);
+    Q_EMIT projectSwitched();
+    Q_EMIT configReplaced();
+}
+
 void FakeEditorBackend::setCatalog(EditorCatalog catalog) {
     catalog_ = std::move(catalog);
     factory_ = sdk::MechanismFactory{};
@@ -395,19 +406,46 @@ void FakeEditorBackend::setCatalog(EditorCatalog catalog) {
 }
 
 void FakeEditorBackend::setDevices(std::vector<sdk::DiscoveredDevice> devices) {
+    if (devices.empty()) {
+        devices_.clear();
+        warnings_.clear();
+        Q_EMIT projectSwitched();
+        return;
+    }
     devices_ = std::move(devices);
-    Q_EMIT devicesChanged();
+    Q_EMIT runtimeObserved(generation_, devices_, warnings_);
 }
 
 void FakeEditorBackend::announce(const sdk::DiscoveredDevice& device) {
-    for (auto& d : devices_)
+    bool updated = false;
+    for (auto& d : devices_) {
         if (d.descriptor.physicalId() == device.descriptor.physicalId()) {
             d = device;
-            Q_EMIT deviceUpdated(d);
-            return;
+            updated = true;
+            break;
         }
-    devices_.push_back(device);
-    Q_EMIT deviceDiscovered(device);
+    }
+    if (!updated) devices_.push_back(device);
+    Q_EMIT runtimeObserved(generation_, devices_, warnings_);
+}
+
+void FakeEditorBackend::observeRuntime(std::uint64_t generation, std::vector<sdk::DiscoveredDevice> devices,
+                                       std::vector<sdk::HubWarning> warnings) {
+    generation_ = generation;
+    devices_ = std::move(devices);
+    warnings_ = std::move(warnings);
+    Q_EMIT runtimeObserved(generation_, devices_, warnings_);
+}
+
+void FakeEditorBackend::advanceRunGeneration() {
+    ++generation_;
+    warnings_.clear();
+    Q_EMIT runGenerationChanged(generation_);
+}
+
+void FakeEditorBackend::pushWarnings(std::vector<sdk::HubWarning> warnings) {
+    warnings_ = std::move(warnings);
+    Q_EMIT runtimeObserved(generation_, devices_, warnings_);
 }
 
 std::vector<sdk::Issue> FakeEditorBackend::validate(const sdk::RobotConfig& c) const {

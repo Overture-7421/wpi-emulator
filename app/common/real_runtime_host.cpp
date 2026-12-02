@@ -8,7 +8,6 @@
 
 #include "ui/qt_text.h"
 #include "wpiemu/core/launcher/extension_locator.h"
-#include "wpiemu/core/launcher/project_inspector.h"
 #include "wpiemu/sdk/core/environment.h"
 #include "wpiemu/sdk/core/strings.h"
 
@@ -142,23 +141,12 @@ void RealRuntimeHost::launch() {
         failToStart(tr("The project inspector is unavailable."));
         return;
     }
-    const auto inspected = core::launcher::ProjectInspector(*registries_.json).inspect(std::filesystem::path(projectPath_.toStdU16String()));
-    if (!inspected) {
-        failToStart(tr("The robot project could not be inspected: %1").arg(qs(inspected.error().message)));
-        return;
-    }
-    const int inspectedYear = inspected.value().wpilibYear;
-    const sdk::SeasonProfile* defaultSeason = registries_.seasons != nullptr ? registries_.seasons->defaultSeason() : nullptr;
-    const int extensionYear = inspectedYear > 0 ? inspectedYear : (defaultSeason != nullptr ? defaultSeason->year : 0);
-    if (inspectedYear == 0)
-        emitLog(sdk::LogLevel::Warn, QStringLiteral("runtime"),
-                tr("The WPILib year could not be determined; trying the default %1 extension.").arg(extensionYear));
-    o.extensionLibrary = extensionPath(extensionYear);
-    if (o.extensionLibrary.empty()) {
-        failToStart(tr("No HALSim extension for WPILib %1 is installed. Reinstall the emulator or set WPIEMU_EXTENSION.")
-                        .arg(extensionYear), QStringLiteral("no_extension_for_season"));
-        return;
-    }
+    o.extensionLibrary = options_.extensionPath;
+    o.extensionSearch.applicationDir = options_.appDir.empty()
+                                           ? std::filesystem::path(QCoreApplication::applicationDirPath().toStdU16String())
+                                           : options_.appDir;
+    o.extensionSearch.buildTreeLibrary = std::filesystem::path(WPIEMU_BUILD_EXTENSION_PATH);
+    o.extensionSearch.buildTreeSeason = WPIEMU_BUILD_EXTENSION_YEAR;
     o.allowWpilibYearMismatch = !options_.extensionPath.empty() || !envString("WPIEMU_EXTENSION").empty();
     o.scratchDir = options_.scratchDir;
     o.handshakeTimeout = options_.handshakeTimeout;
@@ -268,7 +256,7 @@ void RealRuntimeHost::stepTicks(int ticks) {
 }
 
 void RealRuntimeHost::setTimeScale(double scale) {
-    timeScale_ = std::clamp(scale, 0.05, 8.0);
+    timeScale_ = clampTimeScale(scale);
     if (!session_) return;
     sdk::proto::SimControl c;
     c.command = sdk::proto::SimCommand::SetTimeScale;

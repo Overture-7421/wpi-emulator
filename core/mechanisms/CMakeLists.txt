@@ -1,4 +1,4 @@
-# Motor catalog, 1-DOF plants (WPILib LinearSystemId equivalents), sensor models and the generic
+# Motor catalog, 1-DOF plants (WPILib LinearSystemId equivalents) and the generic
 # mechanism templates. Sources are added to wpiemu_core (defined in ../CMakeLists.txt); public
 # headers live under include/wpiemu/core/mechanisms, private ones next to the sources.
 file(GLOB WPIEMU_MECHANISMS_SOURCES CONFIGURE_DEPENDS

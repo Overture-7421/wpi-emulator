@@ -47,7 +47,7 @@ UpdatePresentation presentUpdate(UpdateState state, const UpdateOffer& offer, in
             p.tone = QStringLiteral("success");
             p.menuEnabled = true;
             p.tooltip = restarts ? tr("Version %1 is ready. WPI Emulator will close and run the installer.").arg(version)
-                                 : tr("Version %1 is ready. Click to open the downloaded disk image.").arg(version);
+                                 : tr("Version %1 is ready. Click to open the downloaded update.").arg(version);
             break;
         }
         case UpdateState::Installing:

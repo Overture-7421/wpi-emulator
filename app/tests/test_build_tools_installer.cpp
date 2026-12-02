@@ -65,11 +65,11 @@ TEST_CASE("build tools: the exact winget command installs only the C++ workload 
 }
 
 TEST_CASE("build tools: only Windows offers the install, and nothing runs until start()") {
-    Fixture mac(HostOs::MacOs);
-    CHECK(!mac.installer->available());
-    mac.installer->start();
-    CHECK(mac.effects->lastArgs.isEmpty());
-    CHECK(mac.effects->opened.empty());
+    Fixture linuxHost(HostOs::Linux);
+    CHECK(!linuxHost.installer->available());
+    linuxHost.installer->start();
+    CHECK(linuxHost.effects->lastArgs.isEmpty());
+    CHECK(linuxHost.effects->opened.empty());
 
     Fixture windows;
     CHECK(windows.installer->available());

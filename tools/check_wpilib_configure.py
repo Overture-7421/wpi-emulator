@@ -44,7 +44,6 @@ def check_season(args, repo: Path, season: str, wpilib: str, profile: dict) -> N
     modules = {module: library_names.get(module, module) for module in profile["groups"]}
     for platform, extensions, prefix in (
             ("windows/x86-64", ("dll", "lib"), ""),
-            ("osx/universal", ("dylib",), "lib"),
             ("linux/x86-64", ("so",), "lib"),
             ("linux/arm64", ("so",), "lib")):
         for name in modules.values():
@@ -66,7 +65,6 @@ def check_season(args, repo: Path, season: str, wpilib: str, profile: dict) -> N
                                if key.startswith(platform + "/") and
                                library in key})
                   for classifier, platform in (("windowsx86-64", "windows/x86-64"),
-                                               ("osxuniversal", "osx/universal"),
                                                ("linuxx86-64", "linux/x86-64"),
                                                ("linuxarm64", "linux/arm64"))]):
             with zipfile.ZipFile(f"{prefix}-{classifier}.zip", "w") as archive:

@@ -20,22 +20,22 @@ struct MotorOutput {
     bool hasTorqueCurrent = false;
 };
 
-// What the sim writes back for a motor's integrated sensor (sim -> robot). Rotor side, i.e.
-// BEFORE the device's own SensorToMechanismRatio (docs/reference/bridges.md: we drive the rotor).
+// Output-shaft angular state written by mechanisms and drivetrains for a motor's integrated sensor (SI units).
+// IDeviceHub converts to rotor rotations using the slot's declared gear ratio, reversal flag and motor family
+// BEFORE any firmware-side SensorToMechanismRatio (docs/reference/bridges.md).
 struct MotorFeedback {
-    double rotorPositionRot = 0.0;
-    double rotorVelocityRps = 0.0;
-    double rotorAccelerationRps2 = 0.0;
+    double shaftPositionRad = 0.0;
+    double shaftVelocityRadPerS = 0.0;
+    double shaftAccelerationRadPerS2 = 0.0;
     std::optional<bool> forwardLimit;
     std::optional<bool> reverseLimit;
-    // The motor the plant simulates on this slot, for a firmware sim that can be told what is attached
-    // (devices/signals.h kMotorFamily). Unknown: not sent.
-    MotorFamily motorFamily = MotorFamily::Unknown;
 };
 
+// Output-shaft angular state written for a position or velocity sensor (SI units).
+// IDeviceHub applies the slot's declared sensor ratio, inversion and offset in rotations.
 struct EncoderFeedback {
-    double positionRot = 0.0;
-    double velocityRps = 0.0;
+    double shaftPositionRad = 0.0;
+    double shaftVelocityRadPerS = 0.0;
 };
 
 struct ImuFeedback {

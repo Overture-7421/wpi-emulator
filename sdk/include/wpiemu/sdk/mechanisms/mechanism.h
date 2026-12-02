@@ -42,6 +42,9 @@ struct MechanismTemplateInfo {
     std::vector<PrimitiveSpec> defaultGeometry;
     std::vector<LinkSpec> links;   // attachable links besides the implicit "root"
     std::vector<MotionAxisSpec> motionAxes;
+    // Optional per-instance slot producer populating SlotSpec::feedback from defaulted instance properties;
+    // when empty, static `slotSpecs` are used unchanged.
+    std::function<std::vector<SlotSpec>(const Value& properties)> slotSpecsFor;
 };
 
 // True for kRootLink and for every link the template declares.
@@ -145,6 +148,11 @@ public:
         return add(std::move(key), std::move(info), std::move(factory));
     }
     const MechanismTemplateInfo* templateInfo(std::string_view type) const { return info(type); }
+    std::vector<SlotSpec> slotSpecsFor(std::string_view type, const Value& properties) const {
+        const MechanismTemplateInfo* tmpl = templateInfo(type);
+        if (tmpl == nullptr) return {};
+        return tmpl->slotSpecsFor ? tmpl->slotSpecsFor(properties) : tmpl->slotSpecs;
+    }
 };
 
 }  // namespace wpiemu::sdk

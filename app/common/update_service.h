@@ -25,7 +25,7 @@ public:
     virtual QString targetPath(const InstallInfo& install, const QString& fileName) = 0;
     // Hashes on a worker thread; `done` runs on the owner's thread with lower-case hex ("" when unreadable).
     virtual void sha256(const QString& path, std::function<void(const QString&)> done) = 0;
-    // Runs the verified installer: starts it (Windows, Linux) or opens the disk image (macOS).
+    // Runs the verified installer on Windows or Linux.
     virtual bool launch(const InstallInfo& install, const QString& path, QString* error) = 0;
     virtual bool openUrl(const QUrl& url) = 0;
     // Deletes a downloaded or partial file, and leftovers of earlier updates when `path` is empty.
@@ -83,8 +83,8 @@ public:
     // Downloads the offered installer (or opens the release page for a portable install); retries after a failure.
     void download();
     void cancelDownload();
-    // Runs the update: macOS opens the disk image; elsewhere the app is asked to quit (installRequested) and the
-    // installer starts as it exits.
+    // Runs the update: asks the app to quit (installRequested) and starts the installer as it exits, or launches
+    // directly when the install kind does not replace the running executable.
     void install();
     // The quit that install() asked for was refused (unsaved work, a running match): back to Ready.
     void abortInstall();
@@ -99,7 +99,7 @@ signals:
     // After a check ends. `manual` tells the UI whether to report the outcome.
     void checkFinished(bool manual);
     void installRequested();
-    // Opening the installer failed (macOS); the verified download stays.
+    // Launching the installer failed; the verified download stays.
     void installFailed(const QString& error);
 
 private:

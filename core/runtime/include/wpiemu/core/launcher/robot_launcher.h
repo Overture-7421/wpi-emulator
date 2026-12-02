@@ -51,7 +51,7 @@ struct LaunchRequest {
     std::string launchProfile;                      // the season's launch profile id (findLaunchProfile); empty = classic
     LaunchMode mode = LaunchMode::GradleInitScript;
     bool release = true;                          // ExternalDirect: Release vs Debug variant
-    std::filesystem::path extensionLibrary;       // absolute path of halsim_wpiemu.{dll,so,dylib}
+    std::filesystem::path extensionLibrary;       // absolute path of halsim_wpiemu.{dll,so}
     std::string ipcEndpoint;                       // from ITransportServer::endpoint()
     bool realtimeClock = false;                   // WPIEMU_CLOCK=realtime instead of master
     std::filesystem::path scratchDir;             // where the init script is written (app data); needed for GradleInitScript
@@ -91,10 +91,10 @@ sdk::Result<ProcessSpec> planGradleLaunch(const LaunchRequest& request, bool win
 sdk::Result<ProcessSpec> planExternalDescribe(const LaunchRequest& request, bool windows = (std::filesystem::path::preferred_separator == '\\'));
 // The direct launch from the JSON Gradle wrote (Java: {libraryDir, mainClassName, environment, extensions[]} + the jar in
 // build/libs; a classpath-launch Java profile uses {classpath[], mainClassName, jvmArgs[]} instead of a fat jar.
-// Native: {launchfile, libpaths, environment, extensions[]}). `macos` adds -XstartOnFirstThread for the JVM.
+// Native: {launchfile, libpaths, environment, extensions[]}).
 // `hostEnv` is only used to find JAVA_HOME when the request has none.
 sdk::Result<ProcessSpec> planExternalLaunch(const LaunchRequest& request, std::string_view descriptorJson, const sdk::IValueTextCodec& json,
-                                            const sdk::EnvLookup& hostEnv, bool windows, bool macos);
+                                            const sdk::EnvLookup& hostEnv, bool windows);
 
 // ---- execution ------------------------------------------------------------------------------------------------------------
 

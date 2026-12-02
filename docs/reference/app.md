@@ -37,17 +37,24 @@ are translated into setup guidance by the run view; extension selection belongs 
 ## Editor and run-view contracts
 
 The editor works through `IEditorBackend` and an undoable document; it does not access core,
-IPC or concrete game plugins. Edits are submitted to the backend, and saving is a separate
-request. New edit surfaces must use the document's undo/redo path rather than mutating
-runtime state or writing files directly. Before changing project identity or closing, the app
-flushes pending edits to their original project; a failed save blocks the transition.
+IPC or concrete game plugins. The backend adapter stages pending edits and forwards raw runtime
+observations (run generation, discovered devices and hub warnings), which
+[`EditorRuntimeReconciler`](../../app/editor/model/editor_runtime_reconciler.h) reconciles by
+physical device identity inside `app/editor`. Edits are submitted to the backend, and saving is
+a separate request. New edit surfaces must use the document's undo/redo path rather than
+mutating runtime state or writing files directly. Before changing project identity or closing,
+the app flushes pending edits to their original project; a failed save blocks the transition.
 Metadata-driven property behavior and its recipe are in
 [Editor properties](../guides/editor-properties.md).
 
-The run view consumes `IRuntimeHost` and immutable scene descriptions. A latest snapshot can
-be absent before the first tick, and the UI may skip intermediate snapshots. Repaint rate is
-not simulation time. Host calls and delivered signals are UI-thread operations; hosts marshal
-worker-thread results before delivering them to the views.
+The run view consumes `IRuntimeHost` and immutable scene descriptions. Every host clamps
+`setTimeScale` to `[IRuntimeHost::kMinTimeScale, IRuntimeHost::kMaxTimeScale]`, keeps start
+position selection consistent with the open project, and delivers sound cues on the UI thread
+only while simulating; a shared contract suite checks these invariants on both the real and
+demo hosts. A latest snapshot can be absent before the first tick, and the UI may skip
+intermediate snapshots. Repaint rate is not simulation time. Host calls and delivered signals
+are UI-thread operations; hosts marshal worker-thread results before delivering them to the
+views.
 
 The Run-view camera is presentation state: Driver POV reads the latest snapshot's chassis pose
 and smooths its gaze using elapsed UI-frame time, including while simulation is paused. Camera
@@ -75,10 +82,8 @@ be retried. The user can cancel a download or skip that release.
 
 Installing a verified update asks the app to close where installation replaces the running
 app. If a simulation is running, the user must confirm; unsaved edits are flushed before
-closing, and a refused close leaves the update ready to install later. On macOS, installation
-opens the verified disk image while the app stays open. The Help menu mirrors the button's
-primary update action; the button's context menu offers release notes, skip and, during a
-download, cancel. On macOS the Help menu is the primary action when the native menu bar has
-no corner button.
+closing, and a refused close leaves the update ready to install later. The Help menu mirrors
+the button's primary update action; the button's context menu offers release notes, skip and,
+during a download, cancel.
 
 **Next:** [Runtime and configuration](runtime.md).

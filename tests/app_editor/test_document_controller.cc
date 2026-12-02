@@ -295,7 +295,7 @@ TEST_CASE("controller: validation merges backend, local and pushed issues and re
     pumpEvents(250);   // validation is coalesced
     CHECK(hasCode("slot_incompatible"));
 
-    backend.pushIssues({{sdk::Severity::Warning, "device:phoenix6/talonfx[1]", "runtime warning", "hub_runtime"}});
+    backend.pushWarnings({{sdk::Severity::Warning, sdk::DeviceId{1}, "hub_runtime", "runtime warning"}});
     pumpEvents(250);
     CHECK(hasCode("hub_runtime"));
     // Errors sort first.

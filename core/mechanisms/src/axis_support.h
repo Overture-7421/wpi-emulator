@@ -15,7 +15,6 @@
 #include "wpiemu/core/mechanisms/motor_catalog.h"
 #include "wpiemu/core/mechanisms/motor_drive.h"
 #include "wpiemu/core/mechanisms/plants.h"
-#include "wpiemu/core/mechanisms/sensor_models.h"
 #include "wpiemu/sdk/config/property_builders.h"
 #include "wpiemu/sdk/config/property_schema.h"
 #include "wpiemu/sdk/core/sim_context.h"
@@ -51,6 +50,24 @@ struct AxisOptions {
     double startPosition = 0.0;
 };
 
+inline constexpr double kDefaultLimitMargin = 1e-6;
+
+// A limit switch that closes when the mechanism reaches `position` from the given side. The raw
+// reading uses `pressedValue` (true: reads true when pressed; false: normally-closed wiring).
+struct LimitSwitchModel {
+    enum class Side { AtOrAbove, AtOrBelow };
+
+    double position = 0.0;
+    Side side = Side::AtOrAbove;
+    double margin = kDefaultLimitMargin;   // trigger band in position units (m or rad)
+    bool pressedValue = true;
+
+    bool pressed(double p) const {
+        return side == Side::AtOrAbove ? p >= position - margin : p <= position + margin;
+    }
+    bool reading(double p) const { return pressed(p) == pressedValue; }
+};
+
 struct AxisSlotNames {
     std::vector<std::string> motors;   // primary first
     std::string encoder;
@@ -60,6 +77,7 @@ struct AxisSlotNames {
 };
 AxisSlotNames axisSlotNames();
 std::vector<sdk::SlotSpec> axisSlots();
+std::vector<sdk::SlotSpec> axisSlotsFor(const AxisOptions& options, const sdk::Value& props, const MotorCatalog& motors);
 sdk::MotionAxisSpec axisMotionSpec();
 std::vector<sdk::PropertySpec> axisProperties(const AxisOptions& options, const MotorCatalog& motors);
 
@@ -69,7 +87,7 @@ struct AxisSettings {
     double statorCurrentLimitA = 0.0;
     NeutralMode neutral = NeutralMode::Coast;
     bool reportMotorLimits = false;
-    EncoderModel encoder;
+    sdk::SlotFeedbackSpec encoderFeedback;
     bool limited = false;
     double limitMargin = kDefaultLimitMargin;
     bool limitPressedValue = true;
@@ -104,7 +122,7 @@ public:
     sdk::SlotAddress address(const std::string& slot) const { return {owner_, slot}; }
 
 private:
-    double outputRotations(double position) const;
+    double outputShaftRad(double position) const;
     void writeFeedback(sdk::ISensorWriter& hub, double previousVelocity, double dt);
 
     std::string owner_;
@@ -112,7 +130,6 @@ private:
     AxisSlotNames slots_;
     std::unique_ptr<sdk::IPlant> plant_;
     MotorDrive drive_;
-    RotorSensorModel rotor_;
     LimitSwitchModel reverseSwitch_;
     LimitSwitchModel forwardSwitch_;
     double appliedVoltageV_ = 0.0;

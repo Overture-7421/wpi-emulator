@@ -70,7 +70,7 @@ struct WpilibInstall {
 };
 
 // Where the WPILib installer puts a season. Windows: <publicDir>\wpilib and C:\Users\Public\wpilib ("everyone"), then
-// <homeDir>\wpilib ("this user only"); macOS and Linux: <homeDir>/wpilib. An empty folder is skipped.
+// <homeDir>\wpilib ("this user only"); Linux: <homeDir>/wpilib. An empty folder is skipped.
 std::vector<std::filesystem::path> wpilibRootCandidates(config::Platform platform, const std::filesystem::path& publicDir,
                                                         const std::filesystem::path& homeDir);
 // The same with the folders taken from the environment: PUBLIC, and USERPROFILE on Windows or HOME elsewhere.

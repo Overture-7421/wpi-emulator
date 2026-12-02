@@ -30,12 +30,11 @@ public:
     Progress pendingProgress;
     int aborts = 0;
 
-    // A published v0.0.6 with an installer for Linux and macOS.
+    // A published v0.0.6 with an installer for Linux.
     FakeTransport() {
         latest = {true, 302, {}, QStringLiteral("https://github.com/Overture-7421/wpi-emulator/releases/tag/v0.0.6"), {}};
-        for (const QString& name : {kInstaller, QStringLiteral("wpi-emulator-0.0.6-macos-arm64-x64.dmg")})
-            texts[QStringLiteral("https://github.com/Overture-7421/wpi-emulator/releases/download/v0.0.6/") + name + QStringLiteral(".sha256")] =
-                {true, 200, {}, {}, (sha(kPayload) + QStringLiteral("  ") + name + QStringLiteral("\n")).toUtf8()};
+        texts[QStringLiteral("https://github.com/Overture-7421/wpi-emulator/releases/download/v0.0.6/") + kInstaller + QStringLiteral(".sha256")] =
+            {true, 200, {}, {}, (sha(kPayload) + QStringLiteral("  ") + kInstaller + QStringLiteral("\n")).toUtf8()};
         downloadResult = {true, 200, {}, {}, {}};
     }
 

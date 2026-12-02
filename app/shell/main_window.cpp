@@ -65,8 +65,7 @@ MainWindow::MainWindow(AppServices& services, ShellController& controller, const
     menuBar()->installEventFilter(this);
     centerModeSwitcher();
 
-    // The Update button sits in the menu bar's right corner. A native macOS menu bar has no corner, so the
-    // same actions are mirrored in the Help menu.
+    // The Update button sits in the menu bar's right corner, and the same actions are mirrored in the Help menu.
     updateButton_ = new UpdateButton(services_.updates());
     menuBar()->setCornerWidget(updateButton_, Qt::TopRightCorner);
     connect(&services_.updates(), &UpdateService::stateChanged, this, &MainWindow::refreshUpdate);

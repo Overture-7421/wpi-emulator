@@ -81,8 +81,6 @@ private:
 std::string defaultNtcoreModule() {
 #if defined(_WIN32)
     return "ntcore.dll";
-#elif defined(__APPLE__)
-    return "libntcore.dylib";
 #else
     return "libntcore.so";
 #endif
@@ -91,8 +89,6 @@ std::string defaultNtcoreModule() {
 std::string defaultHalModule() {
 #if defined(_WIN32)
     return "wpiHal.dll";
-#elif defined(__APPLE__)
-    return "libwpiHal.dylib";
 #else
     return "libwpiHal.so";
 #endif

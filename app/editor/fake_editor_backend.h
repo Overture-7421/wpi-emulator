@@ -25,7 +25,8 @@ public:
     // ---- IEditorBackend ----
     sdk::RobotConfig config() const override { return config_; }
     EditorCatalog catalog() const override { return catalog_; }
-    std::vector<sdk::DiscoveredDevice> devices() const override { return devices_; }
+    std::vector<sdk::DiscoveredDevice> initialDevices() const override { return devices_; }
+    std::uint64_t initialRunGeneration() const override { return generation_; }
     std::vector<sdk::Issue> validate(const sdk::RobotConfig& config) const override;
     bool detecting() const override { return detecting_; }
     void submitConfig(const sdk::RobotConfig& config) override;
@@ -36,12 +37,16 @@ public:
 
     // ---- scripting hooks for tests / the demo ----
     void setConfig(sdk::RobotConfig config);             // emits configReplaced()
+    void switchProject(sdk::RobotConfig config);         // emits projectSwitched() + configReplaced()
     void setCatalog(EditorCatalog catalog);              // emits catalogChanged()
-    void setDevices(std::vector<sdk::DiscoveredDevice> devices);   // emits devicesChanged()
-    void announce(const sdk::DiscoveredDevice& device);  // emits deviceDiscovered()/deviceUpdated()
+    void setDevices(std::vector<sdk::DiscoveredDevice> devices);   // replaces inventory and emits runtimeObserved()
+    void announce(const sdk::DiscoveredDevice& device);  // upserts into inventory and emits runtimeObserved()
+    void observeRuntime(std::uint64_t generation, std::vector<sdk::DiscoveredDevice> devices,
+                        std::vector<sdk::HubWarning> warnings = {});
+    void advanceRunGeneration();
     void setDetectionStepMs(int ms) { stepMs_ = ms; }
     void log(sdk::Severity severity, const QString& text) { Q_EMIT logMessage(severity, text); }
-    void pushIssues(std::vector<sdk::Issue> issues) { Q_EMIT issuesChanged(std::move(issues)); }
+    void pushWarnings(std::vector<sdk::HubWarning> warnings);
 
     int submitCount() const { return submitCount_; }
     int saveCount() const { return saveCount_; }
@@ -59,7 +64,9 @@ private:
 
     sdk::RobotConfig config_;
     EditorCatalog catalog_;
+    std::uint64_t generation_ = 1;
     std::vector<sdk::DiscoveredDevice> devices_;
+    std::vector<sdk::HubWarning> warnings_;
     std::vector<sdk::DiscoveredDevice> script_;   // devices announced during a detection run
     sdk::MechanismFactory factory_;               // templates only (for the SDK attachment validator)
     QTimer timer_;

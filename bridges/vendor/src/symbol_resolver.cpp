@@ -65,8 +65,6 @@ void* ModuleSymbolResolver::resolve(std::string_view symbol) const {
 std::string ctreSimModuleName() {
 #if defined(_WIN32)
     return "CTRE_PhoenixTools_Sim.dll";
-#elif defined(__APPLE__)
-    return "libCTRE_PhoenixTools_Sim.dylib";
 #else
     return "libCTRE_PhoenixTools_Sim.so";
 #endif
@@ -75,8 +73,6 @@ std::string ctreSimModuleName() {
 std::string wpiHalModuleName() {
 #if defined(_WIN32)
     return "wpiHal.dll";
-#elif defined(__APPLE__)
-    return "libwpiHal.dylib";
 #else
     return "libwpiHal.so";
 #endif

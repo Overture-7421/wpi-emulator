@@ -27,27 +27,17 @@ EditorController::EditorController(IEditorBackend& backend, QObject* parent) : Q
     connect(&document_, &EditorDocument::modified, this, [this] { onDocumentModified(); });
 
     connect(&backend_, &IEditorBackend::configReplaced, this, [this] { reloadFromBackend(); });
-    connect(&backend_, &IEditorBackend::catalogChanged, this, [this] { document_.setCatalog(backend_.catalog()); });
-    connect(&backend_, &IEditorBackend::devicesChanged, this, [this] {
-        devices_.setDevices(backend_.devices());
-        Q_EMIT devicesUpdated();
-        scheduleValidation();
+    connect(&backend_, &IEditorBackend::projectSwitched, this, [this] {
+        applyReconciliation(reconciler_.resetProject(), false);
     });
-    auto onDevice = [this](const sdk::DiscoveredDevice& d, bool announceNew) {
-        const bool isNew = devices_.upsert(d);
-        if (isNew && announceNew) {
-            const QString what = deviceLabel(d.descriptor);
-            Q_EMIT deviceToast(ETR("New device detected"),
-                               ETR("%1 on bus %2").arg(what, d.observedBus.empty() ? busLabel(d.descriptor.bus) : QString::fromStdString(d.observedBus)));
-        }
-        Q_EMIT devicesUpdated();
-        scheduleValidation();
-    };
-    connect(&backend_, &IEditorBackend::deviceDiscovered, this, [onDevice](const sdk::DiscoveredDevice& d) { onDevice(d, true); });
-    connect(&backend_, &IEditorBackend::deviceUpdated, this, [onDevice](const sdk::DiscoveredDevice& d) { onDevice(d, false); });
-    connect(&backend_, &IEditorBackend::issuesChanged, this, [this](std::vector<sdk::Issue> issues) {
-        pushedIssues_ = std::move(issues);
-        scheduleValidation();
+    connect(&backend_, &IEditorBackend::catalogChanged, this, [this] { document_.setCatalog(backend_.catalog()); });
+    connect(&backend_, &IEditorBackend::runtimeObserved, this,
+            [this](std::uint64_t generation, std::vector<sdk::DiscoveredDevice> observed,
+                   std::vector<sdk::HubWarning> warnings) {
+                applyReconciliation(reconciler_.observeSnapshot(generation, observed, warnings));
+            });
+    connect(&backend_, &IEditorBackend::runGenerationChanged, this, [this](std::uint64_t generation) {
+        applyReconciliation(reconciler_.observeRunGeneration(generation), false);
     });
     connect(&backend_, &IEditorBackend::detectionStateChanged, this, [this](bool running) {
         Q_EMIT detectionChanged(running);
@@ -59,12 +49,40 @@ EditorController::EditorController(IEditorBackend& backend, QObject* parent) : Q
             [this](std::shared_ptr<const sdk::ISimSnapshot> s) { Q_EMIT snapshotUpdated(std::move(s)); });
 
     document_.setCatalog(backend_.catalog());
-    devices_.setDevices(backend_.devices());
+    const auto initialDevices = backend_.initialDevices();
+    if (!initialDevices.empty() || backend_.initialRunGeneration() != 0) {
+        (void)reconciler_.observeSnapshot(backend_.initialRunGeneration(), initialDevices, {}, false);
+        devices_.setDevices(reconciler_.devices());
+    }
     applyingBackend_ = true;
     document_.load(backend_.config());
     applyingBackend_ = false;
     selection_.set(SelectionRef::robot());
     runValidation();
+}
+
+void EditorController::applyReconciliation(ReconciliationDelta delta, bool announceNewDevices) {
+    bool needsValidate = false;
+    if (delta.devicesChanged) {
+        devices_.setDevices(reconciler_.devices());
+        for (const auto& d : delta.newlyDiscovered) {
+            Q_EMIT deviceDiscovered(d);
+            if (announceNewDevices) {
+                const QString what = deviceLabel(d.descriptor);
+                Q_EMIT deviceToast(ETR("New device detected"),
+                                   ETR("%1 on bus %2").arg(what, d.observedBus.empty()
+                                                                     ? busLabel(d.descriptor.bus)
+                                                                     : QString::fromStdString(d.observedBus)));
+            }
+        }
+        Q_EMIT devicesUpdated();
+        needsValidate = true;
+    }
+    if (delta.issuesChanged.has_value()) {
+        pushedIssues_ = std::move(*delta.issuesChanged);
+        needsValidate = true;
+    }
+    if (needsValidate) scheduleValidation();
 }
 
 void EditorController::reloadFromBackend() {

@@ -109,8 +109,8 @@ invert it again in a vendor rule.
 CTRE's TalonFX firmware sim models a Kraken X60 unless told otherwise, and in the FOC
 modes the `motorVoltage` it reports includes back-EMF from that model. If the plant
 simulates a different motor (a Kraken X44 steer module), the two back-EMF terms disagree and
-a swerve steer loop can run away to free speed. The plant therefore writes the motor it
-simulates to a TalonFX's `motorFamily` input on every motor feedback frame, and the
+a swerve steer loop can run away to free speed. `DeviceHub` therefore forwards the slot's
+declared `MotorFamily` to a TalonFX's `motorFamily` input on motor feedback writes, and the
 bridge sets the firmware sim's `MotorType` physics input from it through the native
 seam, once per device and again when the plant changes it. Only the Kraken X60 and X44
 exist in the firmware sim; any other motor leaves its default. TalonFXS takes its motor

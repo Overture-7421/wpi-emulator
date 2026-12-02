@@ -20,8 +20,6 @@ namespace wpiemu::app {
 HostOs QtSystemProbe::hostOs() const {
 #if defined(Q_OS_WIN)
     return HostOs::Windows;
-#elif defined(Q_OS_MACOS)
-    return HostOs::MacOs;
 #else
     return HostOs::Linux;
 #endif
