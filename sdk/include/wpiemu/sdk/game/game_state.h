@@ -58,6 +58,10 @@ public:
     virtual void onRobotRemoved(SimContext& /*ctx*/, RobotId /*robot*/) {}
     // Replication seam (host -> client replicas): export all live dynamic game pieces.
     virtual void exportEntities(std::vector<ReplicatedEntity>& /*out*/) const {}
+    // Replication seam (client replica): when true, this game state runs inside a client's predictive
+    // replica rather than the authoritative host. Visual zone activations still evaluate locally,
+    // while game-piece spawning/despawning and scoring remain strictly host-authoritative.
+    virtual void setReplicaMode(bool /*replica*/) {}
     // Replication seam (client replica): reconcile local dynamic game pieces against authoritative host state.
     // When `completeSet` is true, local entities absent from `authoritative` are despawned.
     virtual void reconcileEntities(SimContext& /*ctx*/, std::span<const ReplicatedEntity> /*authoritative*/,

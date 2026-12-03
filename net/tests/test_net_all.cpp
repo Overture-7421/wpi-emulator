@@ -684,3 +684,78 @@ TEST_CASE("HostNetLink automatically re-registers its relay room after a relay r
     CHECK(host.state() == LinkState::Ready);
     CHECK(createRoomCount == 3);
 }
+
+TEST_CASE("SnapshotBroadcaster repeats despawns across 6 ticks and cancels if re-spawned") {
+    SnapshotBroadcaster bc;
+    std::vector<sdk::ReplicatedEntity> live = {
+        {1, 0, {1.f, 0.f, 0.f}, {}, true},
+        {2, 0, {2.f, 0.f, 0.f}, {}, true},
+    };
+    (void)bc.buildEntityChunks(1, 20'000, live);
+
+    // Despawn entity 2 -> emitted across 6 consecutive broadcast ticks so single-packet UDP loss recovers.
+    live.pop_back();
+    int seenDespawns = 0;
+    for (std::uint32_t seq = 2; seq <= 8; ++seq) {
+        const auto chunks = bc.buildEntityChunks(seq, static_cast<sdk::SimTimeUs>(seq) * 20'000, live);
+        for (const auto& c : chunks) {
+            for (std::uint32_t id : c.despawnedIds)
+                if (id == 2) ++seenDespawns;
+        }
+    }
+    CHECK(seenDespawns == 6);
+
+    // If an entity despawns and is immediately re-spawned on the next tick, pending despawns are cancelled.
+    live.clear();
+    const auto c1 = bc.buildEntityChunks(9, 180'000, live);
+    REQUIRE(!c1.empty());
+    CHECK(c1[0].despawnedIds == std::vector<std::uint32_t>{1});
+
+    live.push_back({1, 0, {3.f, 0.f, 0.f}, {}, false});
+    const auto c2 = bc.buildEntityChunks(10, 200'000, live);
+    for (const auto& c : c2) CHECK(c.despawnedIds.empty());
+}
+
+TEST_CASE("SnapshotInterpolator prunes stale entities and clears on backwards host clock reset") {
+    SnapshotInterpolator interp;
+    auto makeWire = [](std::uint32_t id, float x) {
+        EntityStateWire w;
+        w.id = id;
+        w.group = 0;
+        w.sleeping = true;
+        w.position = {x, 0.f, 0.f};
+        return w;
+    };
+    WorldEntityChunkMsg c1;
+    c1.snapshotSeq = 1;
+    c1.hostSimTimeUs = 100'000;
+    c1.entities.push_back(makeWire(10, 1.f));
+    c1.entities.push_back(makeWire(20, 2.f));
+    interp.pushEntityChunk(c1);
+
+    // 3 seconds later only entity 10 is still reported -> entity 20 is pruned as stale.
+    WorldEntityChunkMsg c2;
+    c2.snapshotSeq = 150;
+    c2.hostSimTimeUs = 3'100'000;
+    c2.entities.push_back(makeWire(10, 1.f));
+    interp.pushEntityChunk(c2);
+
+    const auto stale = interp.pruneStaleEntities(2'500'000);
+    CHECK(stale == std::vector<std::uint32_t>{20});
+
+    std::vector<sdk::ReplicatedEntity> out;
+    interp.latestEntities(out);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].id == 10);
+
+    // Backwards jump in hostSimTimeUs (match reset) clears prior entity tracks cleanly.
+    WorldEntityChunkMsg c3;
+    c3.snapshotSeq = 151;
+    c3.hostSimTimeUs = 50'000;
+    c3.entities.push_back(makeWire(99, 5.f));
+    interp.pushEntityChunk(c3);
+
+    interp.latestEntities(out);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].id == 99);
+}

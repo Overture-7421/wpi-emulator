@@ -60,6 +60,7 @@ struct MatchWorldParts {
     sdk::SimTimeUs stepUs = sdk::kDefaultStepUs;
     std::uint64_t seed = 1;
     double baselineCurrentA = 2.0;
+    bool replicaMode = false;
 };
 
 struct RobotSpawnSpec {

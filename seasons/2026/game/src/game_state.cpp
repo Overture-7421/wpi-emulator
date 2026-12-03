@@ -203,7 +203,11 @@ void Game2026State::reset(sdk::SimContext& ctx) {
     lost_ = 0;
     for (OutpostState& o : outposts_) o = OutpostState{config_.outpostChuteFuel, 0.0};
 
-    for (const sdk::Vec3& p : initialFuelPositions(config_, layout_)) pool_.spawn(p, {});
+    // On a client replica, fuel lifecycle is host-authoritative: start empty so the host's entity
+    // chunks populate the exact live set without duplicating or staging mismatched counts.
+    if (!replicaMode_) {
+        for (const sdk::Vec3& p : initialFuelPositions(config_, layout_)) pool_.spawn(p, {});
+    }
     syncPrimaryMeters(ctx);
     refreshPositions();
 }
@@ -241,6 +245,26 @@ void Game2026State::step(sdk::SimContext& ctx, double dt) {
     hub_.update(status_, ds, dt, ctx.rng());
     requestSoundCues(ctx, previous, matchResult_ && !resultBefore, ds.eStop);
     pool_.updateGhosts(ctx.clock().simTimeUs());
+
+    if (replicaMode_) {
+        // Client replica: evaluate visual zone activations locally at 0 ms latency while leaving all
+        // fuel spawning, intake absorption, hub scoring, recycling, and human players to the host!
+        if (ctx.robots() != nullptr) {
+            for (const sdk::RobotView& view : ctx.robots()->robots()) {
+                RobotFuelState* rf = findRobotFuel(view.id);
+                if (!rf) {
+                    onRobotAdded(ctx, view);
+                    rf = findRobotFuel(view.id);
+                }
+                if (rf) stepRobotZones(ctx, *rf, view, dt);
+            }
+            syncPrimaryMeters(ctx);
+        } else {
+            stepZones(ctx, dt);
+        }
+        refreshPositions();
+        return;
+    }
 
     handleSensorEvents(ctx);
     despawnOutOfPlay(ctx);

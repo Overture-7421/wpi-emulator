@@ -110,6 +110,7 @@ private:
     void handleRobotSpecSync(const sdk::net::RobotSpecSyncMsg& spec);
     void handleCoreSnapshot(const sdk::net::WorldCoreSnapshotMsg& snap);
     void handleEntityChunk(const sdk::net::WorldEntityChunkMsg& chunk);
+    void applyMatchPhaseLocked(core::match::MatchPhase next);
     void buildReplicaWorldLocked();
     void ensureRobotInReplicaLocked(sdk::RobotId id, sdk::proto::AllianceStation station,
                                     const std::string& name, const sdk::RobotConfig& cfg);

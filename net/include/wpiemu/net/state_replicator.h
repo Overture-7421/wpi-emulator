@@ -48,6 +48,7 @@ private:
 
     Options options_;
     std::map<std::uint32_t, Tracked> tracked_;
+    std::map<std::uint32_t, int> recentDespawns_;  // id -> remaining redundant broadcast ticks
     std::size_t sweepCursor_ = 0;
 };
 
@@ -77,6 +78,10 @@ public:
     // Returns the latest authoritative entities received from the host (for physics replica reconciliation).
     void latestEntities(std::vector<sdk::ReplicatedEntity>& out) const;
 
+    // Removes and returns entity ids not reported by the host within `staleThresholdUs` (recovers from
+    // dropped despawn packets or brief blackouts so clients never accumulate phantom game pieces).
+    std::vector<std::uint32_t> pruneStaleEntities(sdk::SimTimeUs staleThresholdUs = 2'500'000);
+
     void reset();
 
 private:
@@ -94,6 +99,7 @@ private:
     };
 
     sdk::SimTimeUs delayUs_;
+    sdk::SimTimeUs latestEntityHostTimeUs_ = 0;
     std::deque<sdk::net::WorldCoreSnapshotMsg> coreHistory_;
     std::map<std::uint32_t, EntityTrack> entities_;
 };

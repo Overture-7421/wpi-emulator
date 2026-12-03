@@ -61,6 +61,7 @@ public:
     std::optional<double> gameValueForRobot(sdk::RobotId robot, std::string_view id) const override;
     void onRobotAdded(sdk::SimContext& ctx, const sdk::RobotView& robot) override;
     void onRobotRemoved(sdk::SimContext& ctx, sdk::RobotId robot) override;
+    void setReplicaMode(bool replica) override { replicaMode_ = replica; }
     void exportEntities(std::vector<sdk::ReplicatedEntity>& out) const override;
     void reconcileEntities(sdk::SimContext& ctx, std::span<const sdk::ReplicatedEntity> authoritative,
                            bool completeSet, float blendAlpha, float snapThresholdM) override;
@@ -149,6 +150,7 @@ private:
     bool matchTimed_ = false;   // the DS runs a timed match (Practice); otherwise free play without game timing
     bool matchResult_ = false;  // a timed match just stopped: its final score stays on the HUD
     bool resultCuePending_ = false;  // the result chime waits for the scoring window to close
+    bool replicaMode_ = false;  // client replica: evaluate visual zones locally, leave fuel lifecycle to host
     int meter_ = 0;
     int shots_ = 0;
     int lost_ = 0;

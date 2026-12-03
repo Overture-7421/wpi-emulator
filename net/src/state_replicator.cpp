@@ -41,24 +41,36 @@ SnapshotBroadcaster::SnapshotBroadcaster(Options options) : options_(options) {}
 
 void SnapshotBroadcaster::reset() {
     tracked_.clear();
+    recentDespawns_.clear();
     sweepCursor_ = 0;
 }
 
 std::vector<WorldEntityChunkMsg> SnapshotBroadcaster::buildEntityChunks(
     std::uint32_t snapshotSeq, SimTimeUs hostSimTimeUs, std::span<const ReplicatedEntity> liveEntities) {
-    // 1. Identify despawned ids (were tracked, no longer live)
+    // 1. Identify newly despawned ids and keep them in a 6-tick redundant ring so unreliable UDP loss
+    //    cannot leave phantom pieces on clients; cancel any pending despawn if an id is re-spawned.
     std::unordered_set<std::uint32_t> liveSet;
     liveSet.reserve(liveEntities.size());
-    for (const ReplicatedEntity& e : liveEntities) liveSet.insert(e.id);
+    for (const ReplicatedEntity& e : liveEntities) {
+        liveSet.insert(e.id);
+        recentDespawns_.erase(e.id);
+    }
 
-    std::vector<std::uint32_t> despawned;
     for (auto it = tracked_.begin(); it != tracked_.end();) {
         if (liveSet.find(it->first) == liveSet.end()) {
-            despawned.push_back(it->first);
+            recentDespawns_[it->first] = 6;  // re-send across 6 consecutive 50 Hz ticks (~120 ms)
             it = tracked_.erase(it);
         } else {
             ++it;
         }
+    }
+
+    std::vector<std::uint32_t> despawned;
+    despawned.reserve(recentDespawns_.size());
+    for (auto it = recentDespawns_.begin(); it != recentDespawns_.end();) {
+        despawned.push_back(it->first);
+        if (--(it->second) <= 0) it = recentDespawns_.erase(it);
+        else ++it;
     }
 
     // 2. Partition live entities into prioritized dirty candidates vs idle sweep candidates.
@@ -168,6 +180,7 @@ SnapshotInterpolator::SnapshotInterpolator(SimTimeUs interpolationDelayUs)
 void SnapshotInterpolator::reset() {
     coreHistory_.clear();
     entities_.clear();
+    latestEntityHostTimeUs_ = 0;
 }
 
 void SnapshotInterpolator::pushCoreSnapshot(const WorldCoreSnapshotMsg& snap) {
@@ -180,6 +193,14 @@ void SnapshotInterpolator::pushCoreSnapshot(const WorldCoreSnapshotMsg& snap) {
 }
 
 void SnapshotInterpolator::pushEntityChunk(const WorldEntityChunkMsg& chunk) {
+    // If host sim time jumped backwards significantly (e.g. host reset match), drop old entity tracks.
+    if (latestEntityHostTimeUs_ > 0 && chunk.hostSimTimeUs + 500'000 < latestEntityHostTimeUs_) {
+        entities_.clear();
+        latestEntityHostTimeUs_ = chunk.hostSimTimeUs;
+    } else if (chunk.hostSimTimeUs > latestEntityHostTimeUs_) {
+        latestEntityHostTimeUs_ = chunk.hostSimTimeUs;
+    }
+
     for (std::uint32_t id : chunk.despawnedIds) entities_.erase(id);
 
     if (chunk.completeSweep) {
@@ -296,6 +317,21 @@ void SnapshotInterpolator::latestEntities(std::vector<ReplicatedEntity>& out) co
     for (const auto& [id, tr] : entities_) {
         out.push_back({tr.id, tr.group, tr.currPos, tr.currVel, tr.sleeping});
     }
+}
+
+std::vector<std::uint32_t> SnapshotInterpolator::pruneStaleEntities(SimTimeUs staleThresholdUs) {
+    std::vector<std::uint32_t> removed;
+    if (latestEntityHostTimeUs_ <= staleThresholdUs) return removed;
+    const SimTimeUs cutoff = latestEntityHostTimeUs_ - staleThresholdUs;
+    for (auto it = entities_.begin(); it != entities_.end();) {
+        if (it->second.currTimeUs < cutoff) {
+            removed.push_back(it->first);
+            it = entities_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return removed;
 }
 
 }  // namespace wpiemu::net

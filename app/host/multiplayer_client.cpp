@@ -276,6 +276,7 @@ void MultiplayerClient::buildReplicaWorldLocked() {
     wparts.plugins = reg_.plugins;
     wparts.gamePluginId = gamePluginId_;
     wparts.fallbackField = [](IPhysicsWorld& w) { return createDefaultField(w); };
+    wparts.replicaMode = true;
     // Replica does not emit its own sound cues (host broadcasts authoritative SoundCueEventMsg).
     auto wres = core::match::MatchWorld::build(std::move(wparts));
     if (!wres) return;
@@ -351,12 +352,23 @@ void MultiplayerClient::handleRobotSpecSync(const RobotSpecSyncMsg& spec) {
     if (replica_) ensureRobotInReplicaLocked(spec.robotId, spec.station, spec.displayName, cfg);
 }
 
+void MultiplayerClient::applyMatchPhaseLocked(core::match::MatchPhase next) {
+    const bool enteringResetPhase =
+        (next == core::match::MatchPhase::Countdown && matchPhase_ != core::match::MatchPhase::Countdown) ||
+        (next == core::match::MatchPhase::Lobby && matchPhase_ != core::match::MatchPhase::Lobby);
+    if (enteringResetPhase) {
+        interpolator_.reset();
+        if (replica_) replica_->reset();
+    }
+    matchPhase_ = next;
+}
+
 void MultiplayerClient::handleCoreSnapshot(const WorldCoreSnapshotMsg& snap) {
     if (static_cast<std::int32_t>(snap.snapshotSeq - lastSnapSeq_) <= 0 && lastSnapSeq_ != 0) return;
     lastSnapSeq_ = snap.snapshotSeq;
+    applyMatchPhaseLocked(static_cast<core::match::MatchPhase>(snap.matchPhase));
     interpolator_.pushCoreSnapshot(snap);
 
-    matchPhase_ = static_cast<core::match::MatchPhase>(snap.matchPhase);
     phaseRemainingS_ = static_cast<double>(snap.phaseRemainingMs) * 0.001;
     redScore_ = snap.redScore;
     blueScore_ = snap.blueScore;
@@ -401,10 +413,14 @@ void MultiplayerClient::handleCoreSnapshot(const WorldCoreSnapshotMsg& snap) {
 
 void MultiplayerClient::handleEntityChunk(const WorldEntityChunkMsg& chunk) {
     interpolator_.pushEntityChunk(chunk);
+    const auto stale = interpolator_.pruneStaleEntities();
     if (!replica_) return;
 
     if (!chunk.despawnedIds.empty()) {
         replica_->despawnEntities(chunk.despawnedIds);
+    }
+    if (!stale.empty()) {
+        replica_->despawnEntities(stale);
     }
 
     // Forward-extrapolate moving game pieces by estimated one-way latency so client physics is never
@@ -474,16 +490,11 @@ void MultiplayerClient::handleNetEvent(const wnet::ClientInboundEvent& ev) {
                     roster_.push_back({e.peerId, e.robotId, e.displayName, e.role, e.station, e.ready, e.connected, 0.0});
                     if (e.peerId == assignedPeerId_) assignedStation_ = e.station;
                 }
-                matchPhase_ = static_cast<core::match::MatchPhase>(ros->matchPhase);
+                applyMatchPhaseLocked(static_cast<core::match::MatchPhase>(ros->matchPhase));
             } else if (const auto* sp = std::get_if<RobotSpecSyncMsg>(&ev.message)) {
                 handleRobotSpecSync(*sp);
             } else if (const auto* mc = std::get_if<MatchControlMsg>(&ev.message)) {
-                const auto next = static_cast<core::match::MatchPhase>(mc->matchPhase);
-                const bool enteringResetPhase =
-                    (next == core::match::MatchPhase::Countdown && matchPhase_ != core::match::MatchPhase::Countdown) ||
-                    (next == core::match::MatchPhase::Lobby && matchPhase_ != core::match::MatchPhase::Lobby);
-                if (enteringResetPhase && replica_) replica_->reset();
-                matchPhase_ = next;
+                applyMatchPhaseLocked(static_cast<core::match::MatchPhase>(mc->matchPhase));
                 gameSpecificMessage_ = mc->gameSpecificMessage;
                 redScore_ = mc->redScore;
                 blueScore_ = mc->blueScore;

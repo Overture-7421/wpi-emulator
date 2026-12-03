@@ -249,10 +249,10 @@ TEST_CASE("Multiplayer E2E: mid-match disconnect disables robot while match cont
     }
     CHECK(host->matchPhase() == core::match::MatchPhase::Auto);
 
-    // Drop client and advance wall clock past peerTimeout (10 s) while match continues stepping sim ticks
+    // Drop client and advance wall clock past peerTimeout (15 s) while match continues stepping sim ticks
     client.reset();
-    for (int i = 0; i < 220; ++i) {
-        clock.advance(std::chrono::milliseconds{50});  // 11 s total wall time
+    for (int i = 0; i < 320; ++i) {
+        clock.advance(std::chrono::milliseconds{50});  // 16 s total wall time
         host->stepOnce(true);
     }
     // Robot is marked disconnected & disabled while match continues (in Teleop)
@@ -744,4 +744,121 @@ TEST_CASE("2026 multiplayer publishes per-robot zone activations and isolates ea
     const auto clientSnap2 = client->latestSnapshot();
     CHECK(findHud(*hostSnap2, "game_2026.fuel.count").value_or(-1.0) == doctest::Approx(8.0));
     CHECK(findHud(*clientSnap2, "game_2026.fuel.count").value_or(-1.0) == doctest::Approx(5.0));
+}
+
+TEST_CASE("2026 multiplayer client never accumulates duplicate/phantom fuel bodies during shooting, despawns, or packet loss") {
+    auto makeShooterBot = [](int neutralFuelOverride) {
+        sdk::RobotConfig cfg = makeSwerveBot();
+        sdk::PluginSection sec;
+        sec.data = sdk::Value::makeObject();
+        sec.data.object().set("preloadFuel", sdk::Value(8));
+        sec.data.object().set("capacity", sdk::Value(30));
+        if (neutralFuelOverride >= 0) sec.data.object().set("neutralFuel", sdk::Value(neutralFuelOverride));
+        cfg.plugins["game_2026"] = std::move(sec);
+
+        sdk::ZoneConfig shooter;
+        shooter.id = "shooter_zone";
+        shooter.kind = "game_2026.shooter";
+        shooter.label = "Shooter";
+        shooter.local = sdk::Pose3{{0.4f, 0.f, 0.5f}, sdk::Quat{}};
+        shooter.properties = sdk::Value::makeObject();
+        shooter.properties.object().set("fixedExitSpeedMps", sdk::Value(8.0));
+        shooter.properties.object().set("fireRateHz", sdk::Value(12.0));
+        // Empty activation conditions -> fires its 8 preloaded balls during the match
+        cfg.zones.push_back(std::move(shooter));
+        return cfg;
+    };
+
+    E2ERegistries reg;
+    ManualWallClock clock;
+    net::NetworkImpairment imp;
+    imp.oneWayLatency = std::chrono::milliseconds{30};
+    imp.jitter = std::chrono::milliseconds{5};
+    imp.lossRate = 0.08;  // 8% UDP loss so some one-shot despawn chunks drop!
+    imp.seed = 1337;
+    net::ImpairedPacketHub hub(clock, imp);
+
+    HostMatchOptions hopts;
+    hopts.appVersion = "1.0.0";
+    hopts.hostDisplayName = "HostBot";
+    hopts.hostStation = sdk::proto::AllianceStation::Red1;
+    hopts.hostRobotConfig = makeShooterBot(360);
+    hopts.gamePluginId = "game_2026";
+    hopts.timeline = {0.05, 0.1, 0.0, 10.0};
+    hopts.socket = hub.bind("10.0.6.1", 7700);
+    hopts.wallClock = &clock;
+    auto host = MultiplayerHost::create(reg.view(), std::move(hopts)).value();
+
+    const auto invite = net::InviteLink::parse(host->inviteLinkString()).value();
+    ClientMatchOptions copts;
+    copts.invite = invite;
+    copts.appVersion = "1.0.0";
+    copts.displayName = "ClientBot";
+    copts.role = sdk::net::ClientRole::SimplifiedPlayer;
+    copts.preferredAlliance = sdk::Alliance::Blue;
+    // Client robot.json has different neutralFuel (408 vs host's 360) + shooter firing!
+    copts.robotConfig = makeShooterBot(408);
+    copts.inputMap = core::match::ManualInputMap::defaultFor(copts.robotConfig);
+    copts.socket = hub.bind("10.0.6.2", 7701);
+    copts.wallClock = &clock;
+    auto client = MultiplayerClient::create(reg.view(), std::move(copts)).value();
+
+    for (int i = 0; i < 160 && client->sessionState() != ClientSessionState::Joined; ++i) {
+        clock.advance(std::chrono::milliseconds{10});
+        host->stepOnce(false);
+        client->stepOnce(false);
+    }
+    REQUIRE(client->sessionState() == ClientSessionState::Joined);
+    client->setReady(true);
+    for (int i = 0; i < 80 && !host->allPlayersReady(); ++i) {
+        clock.advance(std::chrono::milliseconds{10});
+        host->stepOnce(false);
+        client->stepOnce(false);
+    }
+    REQUIRE(host->startMatch());
+
+    // Despawn 25 fuel on the host while both bots shoot & packets drop at 8% loss!
+    for (int i = 0; i < 80; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        client->stepOnce(true);
+    }
+    std::vector<std::uint32_t> dropIds;
+    for (std::uint32_t id = 1; id <= 25; ++id) dropIds.push_back(id);
+    host->world().despawnEntities(dropIds);
+
+    // Run 3 more simulated seconds so sweeps converge
+    for (int i = 0; i < 600; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        client->stepOnce(true);
+    }
+
+    std::vector<sdk::ReplicatedEntity> hostEnts, clientEnts;
+    host->world().exportEntities(hostEnts);
+    client->replicaWorld()->exportEntities(clientEnts);
+    REQUIRE(clientEnts.size() == hostEnts.size());
+
+    auto sortedIds = [](const std::vector<sdk::ReplicatedEntity>& v) {
+        std::vector<std::uint32_t> ids;
+        ids.reserve(v.size());
+        for (const auto& e : v) ids.push_back(e.id);
+        std::sort(ids.begin(), ids.end());
+        return ids;
+    };
+    CHECK(sortedIds(clientEnts) == sortedIds(hostEnts));
+
+    // Return to lobby: client replica resets cleanly and converges back to the exact host set under 8% loss.
+    host->returnToLobby();
+    for (int i = 0; i < 320; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        client->stepOnce(true);
+    }
+    hostEnts.clear();
+    clientEnts.clear();
+    host->world().exportEntities(hostEnts);
+    client->replicaWorld()->exportEntities(clientEnts);
+    CHECK(clientEnts.size() == hostEnts.size());
+    CHECK(sortedIds(clientEnts) == sortedIds(hostEnts));
 }

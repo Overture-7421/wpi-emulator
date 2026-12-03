@@ -205,6 +205,7 @@ Status MatchWorld::init(MatchWorldParts& parts) {
         Result<std::unique_ptr<IGameState>> gs = module_->createGameState(*worldCtx_);
         if (!gs) return makeError(gs.error().code, "plugin game state: " + gs.error().message);
         gameState_ = std::move(gs).value();
+        gameState_->setReplicaMode(parts.replicaMode);
         worldCtx_->bindGameState(gameState_.get());
         gameState_->reset(*worldCtx_);
     }
