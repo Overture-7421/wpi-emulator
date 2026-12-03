@@ -34,7 +34,7 @@ QFont codeFont(int pointSize) {
 
 MultiplayerDialog::MultiplayerDialog(AppServices& services, QWidget* parent)
     : QDialog(parent, Qt::Window), services_(services), model_(services.multiplayer()) {
-    setWindowTitle(tr("Multiplayer (3v3 Experimental)"));
+    setWindowTitle(tr("Remote Match"));
     resize(480, 340);
 
     auto* root = new QVBoxLayout(this);
@@ -58,7 +58,7 @@ MultiplayerDialog::MultiplayerDialog(AppServices& services, QWidget* parent)
             modeCombo_->setItemText(0, tr("Online Relay (%1)").arg(model_.configuredRelayLabel()));
         }
         if (joinServerCombo_ && joinServerCombo_->count() > 0) {
-            joinServerCombo_->setItemText(0, tr("Default (%1)").arg(model_.configuredRelayLabel()));
+            joinServerCombo_->setItemText(0, tr("Online Relay (%1)").arg(model_.configuredRelayLabel()));
         }
     });
     updateHostConnectionFields();
@@ -90,14 +90,9 @@ void MultiplayerDialog::buildHostTab(QWidget* tab) {
     if (gameCombo_->count() > 1) gameCombo_->setCurrentIndex(1);
     hostForm_->addRow(tr("Game:"), gameCombo_);
 
-    hostAllianceCombo_ = ui::quietWheel(new QComboBox(setupGroup));
-    hostAllianceCombo_->addItem(tr("Blue Alliance"), static_cast<int>(sdk::Alliance::Blue));
-    hostAllianceCombo_->addItem(tr("Red Alliance"), static_cast<int>(sdk::Alliance::Red));
-    hostForm_->addRow(tr("Alliance:"), hostAllianceCombo_);
-
     modeCombo_ = ui::quietWheel(new QComboBox(setupGroup));
     modeCombo_->addItem(tr("Online Relay (%1)").arg(model_.configuredRelayLabel()), kHostModeOnlineRelay);
-    modeCombo_->addItem(tr("Direct IP (LAN / Localhost)"), kHostModeDirectIp);
+    modeCombo_->addItem(tr("Direct IP (LAN / VPN)"), kHostModeDirectIp);
     modeCombo_->addItem(tr("Custom Relay Server"), kHostModeCustomRelay);
     hostForm_->addRow(tr("Connection:"), modeCombo_);
 
@@ -114,9 +109,18 @@ void MultiplayerDialog::buildHostTab(QWidget* tab) {
     customLayout->addWidget(relayPortSpin_);
     hostForm_->addRow(tr("Custom server:"), customRelayRow_);
 
-    directAdvertiseEdit_ = new QLineEdit(QStringLiteral("127.0.0.1"), setupGroup);
-    directAdvertiseEdit_->setPlaceholderText(tr("LAN IP or 127.0.0.1"));
-    hostForm_->addRow(tr("Advertise IP:"), directAdvertiseEdit_);
+    directAdvertiseRow_ = new QWidget(setupGroup);
+    auto* directLayout = new QHBoxLayout(directAdvertiseRow_);
+    directLayout->setContentsMargins(0, 0, 0, 0);
+    directAdvertiseEdit_ = new QLineEdit(QStringLiteral("127.0.0.1"), directAdvertiseRow_);
+    directAdvertiseEdit_->setPlaceholderText(tr("LAN / VPN IP or 127.0.0.1"));
+    directPortSpin_ = new QSpinBox(directAdvertiseRow_);
+    directPortSpin_->setRange(1, 65535);
+    directPortSpin_->setValue(ui::kDefaultRelayPort);
+    directPortSpin_->setPrefix(QStringLiteral(":"));
+    directLayout->addWidget(directAdvertiseEdit_, 1);
+    directLayout->addWidget(directPortSpin_);
+    hostForm_->addRow(tr("Advertise IP:"), directAdvertiseRow_);
 
     hostProjectLabel_ = ui::mutedLabel(QString(), setupGroup);
     hostForm_->addRow(tr("Robot project:"), hostProjectLabel_);
@@ -147,13 +151,14 @@ void MultiplayerDialog::buildHostTab(QWidget* tab) {
             return;
         }
         const std::uint16_t port =
-            isCustom ? static_cast<std::uint16_t>(relayPortSpin_->value()) : ui::kDefaultRelayPort;
+            mode == kHostModeDirectIp
+                ? static_cast<std::uint16_t>(directPortSpin_->value())
+                : (isCustom ? static_cast<std::uint16_t>(relayPortSpin_->value()) : ui::kDefaultRelayPort);
         const QString advertise = (mode == kHostModeDirectIp) ? directAdvertiseEdit_->text().trimmed() : QString();
-        const auto hostAlliance = static_cast<sdk::Alliance>(hostAllianceCombo_->currentData().toInt());
 
         const auto st = model_.startHosting(hostNameEdit_->text(), useRelay, relayHost, port,
                                             spectatorsCheck_->isChecked(), gameCombo_->currentData().toString(),
-                                            model_.activeRobotConfig(), advertise, isCustom, hostAlliance);
+                                            model_.activeRobotConfig(), advertise, isCustom);
         if (!st) {
             QMessageBox::warning(this, tr("Host Match"), QString::fromStdString(st.error().message));
         } else {
@@ -182,15 +187,24 @@ void MultiplayerDialog::buildJoinTab(QWidget* tab) {
     joinNameEdit_->setMaxLength(40);
     joinForm_->addRow(tr("Display name:"), joinNameEdit_);
 
-    joinAllianceCombo_ = ui::quietWheel(new QComboBox(connGroup));
-    joinAllianceCombo_->addItem(tr("Blue Alliance"), static_cast<int>(sdk::Alliance::Blue));
-    joinAllianceCombo_->addItem(tr("Red Alliance"), static_cast<int>(sdk::Alliance::Red));
-    joinForm_->addRow(tr("Preferred alliance:"), joinAllianceCombo_);
-
     joinServerCombo_ = ui::quietWheel(new QComboBox(connGroup));
-    joinServerCombo_->addItem(tr("Default (%1)").arg(model_.configuredRelayLabel()), 0);
-    joinServerCombo_->addItem(tr("Custom Relay Server"), 1);
-    joinForm_->addRow(tr("Server:"), joinServerCombo_);
+    joinServerCombo_->addItem(tr("Online Relay (%1)").arg(model_.configuredRelayLabel()), kHostModeOnlineRelay);
+    joinServerCombo_->addItem(tr("Direct IP (LAN / VPN)"), kHostModeDirectIp);
+    joinServerCombo_->addItem(tr("Custom Relay Server"), kHostModeCustomRelay);
+    joinForm_->addRow(tr("Connection:"), joinServerCombo_);
+
+    joinDirectRow_ = new QWidget(connGroup);
+    auto* jDirectLayout = new QHBoxLayout(joinDirectRow_);
+    jDirectLayout->setContentsMargins(0, 0, 0, 0);
+    joinDirectHostEdit_ = new QLineEdit(joinDirectRow_);
+    joinDirectHostEdit_->setPlaceholderText(tr("Host LAN / VPN IP (e.g. 192.168.1.10)"));
+    joinDirectPortSpin_ = new QSpinBox(joinDirectRow_);
+    joinDirectPortSpin_->setRange(1, 65535);
+    joinDirectPortSpin_->setValue(ui::kDefaultRelayPort);
+    joinDirectPortSpin_->setPrefix(QStringLiteral(":"));
+    jDirectLayout->addWidget(joinDirectHostEdit_, 1);
+    jDirectLayout->addWidget(joinDirectPortSpin_);
+    joinForm_->addRow(tr("Host IP:"), joinDirectRow_);
 
     joinCustomServerRow_ = new QWidget(connGroup);
     auto* jCustomLayout = new QHBoxLayout(joinCustomServerRow_);
@@ -222,13 +236,22 @@ void MultiplayerDialog::buildJoinTab(QWidget* tab) {
     connect(joinServerCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this](int) { updateJoinServerFields(); });
     connect(joinBtn_, &QPushButton::clicked, this, [this]() {
-        const auto alliance = static_cast<sdk::Alliance>(joinAllianceCombo_->currentData().toInt());
-        const bool useCustom = joinServerCombo_->currentData().toInt() == 1;
-        const QString hostOverride = useCustom ? joinCustomHostEdit_->text().trimmed() : QString();
+        const int mode = joinServerCombo_->currentData().toInt();
+        const bool isDirect = (mode == kHostModeDirectIp);
+        const bool isCustom = (mode == kHostModeCustomRelay);
+        const QString hostOverride =
+            isDirect ? joinDirectHostEdit_->text().trimmed()
+                     : (isCustom ? joinCustomHostEdit_->text().trimmed() : QString());
+        if (isCustom && hostOverride.isEmpty()) {
+            QMessageBox::warning(this, tr("Join Match"), tr("Enter a custom relay server address."));
+            return;
+        }
         const std::uint16_t port =
-            useCustom ? static_cast<std::uint16_t>(joinCustomPortSpin_->value()) : ui::kDefaultRelayPort;
-        const auto st = model_.joinAsEmulator(joinInviteEdit_->text(), joinNameEdit_->text(), alliance,
-                                              model_.activeRobotConfig(), hostOverride, port);
+            isDirect ? static_cast<std::uint16_t>(joinDirectPortSpin_->value())
+                     : (isCustom ? static_cast<std::uint16_t>(joinCustomPortSpin_->value()) : ui::kDefaultRelayPort);
+        const auto st = model_.joinAsEmulator(joinInviteEdit_->text(), joinNameEdit_->text(), sdk::Alliance::Blue,
+                                              model_.activeRobotConfig(), hostOverride, port, std::nullopt, QString(),
+                                              isDirect);
         if (!st) {
             QMessageBox::warning(this, tr("Join Match"), QString::fromStdString(st.error().message));
         } else {
@@ -250,13 +273,14 @@ void MultiplayerDialog::updateHostConnectionFields() {
     if (!hostForm_) return;
     const int mode = modeCombo_->currentData().toInt();
     hostForm_->setRowVisible(customRelayRow_, mode == kHostModeCustomRelay);
-    hostForm_->setRowVisible(directAdvertiseEdit_, mode == kHostModeDirectIp);
+    hostForm_->setRowVisible(directAdvertiseRow_, mode == kHostModeDirectIp);
 }
 
 void MultiplayerDialog::updateJoinServerFields() {
     if (!joinForm_) return;
-    const bool isCustom = joinServerCombo_->currentData().toInt() == 1;
-    joinForm_->setRowVisible(joinCustomServerRow_, isCustom);
+    const int mode = joinServerCombo_->currentData().toInt();
+    joinForm_->setRowVisible(joinDirectRow_, mode == kHostModeDirectIp);
+    joinForm_->setRowVisible(joinCustomServerRow_, mode == kHostModeCustomRelay);
 }
 
 // ---- MatchLobbyDialog (in-match Room Code, Roster & Host Admin window) ----------------------

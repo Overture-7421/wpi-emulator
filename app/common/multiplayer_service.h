@@ -122,7 +122,7 @@ public:
                                sdk::Alliance preferredAlliance, const sdk::RobotConfig& robotConfig,
                                const QString& relayHostOverride = {}, std::uint16_t relayPort = 7777,
                                std::optional<sdk::RobotStartPose> preferredStartPose = std::nullopt,
-                               const QString& startOptionId = {});
+                               const QString& startOptionId = {}, bool directIp = false);
     void leaveMatch();
     void stopAll();
     bool joinedAsClient() const { return client_ != nullptr; }

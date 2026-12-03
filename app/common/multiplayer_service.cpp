@@ -239,6 +239,7 @@ sdk::Status MultiplayerPanelModel::startHosting(const QString& displayName, bool
     opts.relayHost = effectiveHost.toStdString();
     opts.relayPort = port == 0 ? ui::kDefaultRelayPort : port;
     opts.bindIp = useRelay ? "0.0.0.0" : (advertiseHost.isEmpty() ? "0.0.0.0" : advertiseHost.toStdString());
+    opts.bindPort = useRelay ? 0 : port;
     opts.advertiseHost = advertiseHost.isEmpty() ? "127.0.0.1" : advertiseHost.toStdString();
     opts.physicsWorkers = core::physics::resolveWorkerCount(
         services_.settings().data().physicsThreads, std::thread::hardware_concurrency());
@@ -355,14 +356,35 @@ sdk::Status MultiplayerPanelModel::joinAsEmulator(const QString& roomCodeOrUri, 
                                                   sdk::Alliance preferredAlliance, const sdk::RobotConfig& robotConfig,
                                                   const QString& relayHostOverride, std::uint16_t relayPort,
                                                   std::optional<sdk::RobotStartPose> preferredStartPose,
-                                                  const QString& startOptionId) {
+                                                  const QString& startOptionId, bool directIp) {
     stopAll();
 
-    const QString defaultHost =
-        relayHostOverride.trimmed().isEmpty() ? configuredRelayHost() : relayHostOverride.trimmed();
     const std::uint16_t effectivePort = relayPort == 0 ? ui::kDefaultRelayPort : relayPort;
-    auto parsed = net::InviteLink::parseCodeOrUri(roomCodeOrUri.trimmed().toStdString(), defaultHost.toStdString(),
-                                                  effectivePort);
+    sdk::Result<net::InviteLink> parsed = sdk::makeError(sdk::ErrorCode::InvalidArgument, "invalid room code");
+    if (directIp) {
+        const QString trimmedCode = roomCodeOrUri.trimmed();
+        const QString targetIp = relayHostOverride.trimmed();
+        if (trimmedCode.startsWith(QStringLiteral("wpiemu://"))) {
+            parsed = net::InviteLink::parse(trimmedCode.toStdString());
+            if (parsed && !targetIp.isEmpty()) {
+                parsed.value().useRelay = false;
+                parsed.value().host = targetIp.toStdString();
+                if (relayPort != 0) parsed.value().port = relayPort;
+            }
+        } else {
+            if (targetIp.isEmpty()) {
+                return sdk::makeError(sdk::ErrorCode::InvalidArgument, "Enter the host's LAN or VPN IP address");
+            }
+            auto sec = net::InviteSecret::parse(trimmedCode.toStdString());
+            if (!sec) return sec.error();
+            parsed = net::InviteLink{false, targetIp.toStdString(), effectivePort, sec.value()};
+        }
+    } else {
+        const QString defaultHost =
+            relayHostOverride.trimmed().isEmpty() ? configuredRelayHost() : relayHostOverride.trimmed();
+        parsed = net::InviteLink::parseCodeOrUri(roomCodeOrUri.trimmed().toStdString(), defaultHost.toStdString(),
+                                                 effectivePort);
+    }
     if (!parsed) return parsed.error();
 
     const bool useCode = hasOpenProject();

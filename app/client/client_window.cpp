@@ -56,7 +56,7 @@ ClientWindow::ClientWindow(host::HostMatchRegistries registries, QString appVers
       host_(registries, std::move(appVersion), this),
       robotConfig_(makeDefaultRobot()),
       inputMap_(core::match::ManualInputMap::defaultFor(robotConfig_)) {
-    setWindowTitle(tr("WPI Emulator Client (3v3 Multiplayer)"));
+    setWindowTitle(tr("WPI Emulator Client (Remote Match)"));
     resize(1180, 760);
 
     pages_ = new QStackedWidget(this);
@@ -86,7 +86,7 @@ void ClientWindow::buildJoinPage() {
     centerWrap->addWidget(container, 4);
     centerWrap->addStretch(1);
 
-    auto* title = new QLabel(tr("Join a 3v3 Practice Match"), container);
+    auto* title = new QLabel(tr("Join a Remote Practice Match"), container);
     QFont f = title->font();
     f.setPointSize(16);
     f.setBold(true);

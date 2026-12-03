@@ -213,11 +213,18 @@ TEST_CASE("MainWindow reuses the single RunPage for multiplayer, starts matches 
     for (const QCheckBox* cb : hostWin.multiplayerDialog()->findChildren<QCheckBox*>()) {
         CHECK_FALSE(cb->text().contains(QStringLiteral("Run robot code"), Qt::CaseInsensitive));
     }
-    // Pre-match setup dialog has no lobby roster or room-code output box (those live in MatchLobbyDialog once inside the match).
+    // Pre-match setup dialog has no lobby roster, start position, or alliance selectors; Join tab exposes Direct IP (LAN/VPN).
     CHECK(hostWin.multiplayerDialog()->findChildren<QListWidget*>().isEmpty());
     for (const QLabel* lbl : hostWin.multiplayerDialog()->findChildren<QLabel*>()) {
         CHECK_FALSE(lbl->text().contains(QStringLiteral("Start position"), Qt::CaseInsensitive));
+        CHECK_FALSE(lbl->text().contains(QStringLiteral("Alliance"), Qt::CaseInsensitive));
     }
+    REQUIRE(hostWin.multiplayerDialog()->joinConnectionCombo() != nullptr);
+    REQUIRE(hostWin.multiplayerDialog()->joinDirectIpWidget() != nullptr);
+    CHECK(hostWin.multiplayerDialog()->joinDirectIpWidget()->isHidden());
+    hostWin.multiplayerDialog()->joinConnectionCombo()->setCurrentIndex(
+        hostWin.multiplayerDialog()->joinConnectionCombo()->findData(2));
+    CHECK_FALSE(hostWin.multiplayerDialog()->joinDirectIpWidget()->isHidden());
 
     sdk::RobotConfig cfg = hostEnv.services->multiplayer().activeRobotConfig();
     REQUIRE(hostEnv.services->multiplayer()
@@ -240,14 +247,17 @@ TEST_CASE("MainWindow reuses the single RunPage for multiplayer, starts matches 
     CHECK(hostRun->driverStationPanel()->enableButton()->isEnabled());
 #endif
 
-    // Connect a second wpiemu_app instance (emulator client) to verify it reuses its RunPage and shows server-controlled DS!
+    // Connect a second wpiemu_app instance (emulator client) via Direct IP (room code + target IP:port)!
     GuiEnvironment clientEnv;
     ShellController clientController(*clientEnv.services);
     MainWindow clientWin(*clientEnv.services, clientController, clientEnv.ui,
                          createShellPages(*clientEnv.services, clientEnv.ui, &clientController));
+    const auto parsedDirect = net::InviteLink::parse(hostEnv.services->multiplayer().inviteLink().toStdString());
+    REQUIRE(parsedDirect.ok());
     REQUIRE(clientEnv.services->multiplayer()
-                .joinAsEmulator(hostEnv.services->multiplayer().inviteLink(), QStringLiteral("EmuClient"),
-                                sdk::Alliance::Blue, cfg)
+                .joinAsEmulator(hostEnv.services->multiplayer().roomCode(), QStringLiteral("EmuClient"),
+                                sdk::Alliance::Blue, cfg, QStringLiteral("127.0.0.1"), parsedDirect.value().port,
+                                std::nullopt, QString(), /*directIp=*/true)
                 .ok());
     CHECK(clientWin.currentPage() == MainWindow::PageId::Run);
 

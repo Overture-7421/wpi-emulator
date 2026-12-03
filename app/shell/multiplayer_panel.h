@@ -29,6 +29,9 @@ public:
     MultiplayerPanelModel& model() { return model_; }
     QComboBox* hostConnectionCombo() const { return modeCombo_; }
     QWidget* hostCustomServerWidget() const { return customRelayRow_; }
+    QComboBox* joinConnectionCombo() const { return joinServerCombo_; }
+    QWidget* joinDirectIpWidget() const { return joinDirectRow_; }
+    QLineEdit* joinDirectHostEdit() const { return joinDirectHostEdit_; }
 
 private:
     void buildHostTab(QWidget* tab);
@@ -44,12 +47,13 @@ private:
     QFormLayout* hostForm_ = nullptr;
     QLineEdit* hostNameEdit_ = nullptr;
     QComboBox* gameCombo_ = nullptr;
-    QComboBox* hostAllianceCombo_ = nullptr;
     QComboBox* modeCombo_ = nullptr;
     QWidget* customRelayRow_ = nullptr;
     QLineEdit* relayHostEdit_ = nullptr;
     QSpinBox* relayPortSpin_ = nullptr;
+    QWidget* directAdvertiseRow_ = nullptr;
     QLineEdit* directAdvertiseEdit_ = nullptr;
+    QSpinBox* directPortSpin_ = nullptr;
     QLabel* hostProjectLabel_ = nullptr;
     QCheckBox* spectatorsCheck_ = nullptr;
     QPushButton* hostCreateBtn_ = nullptr;
@@ -58,8 +62,10 @@ private:
     QFormLayout* joinForm_ = nullptr;
     QLineEdit* joinInviteEdit_ = nullptr;
     QLineEdit* joinNameEdit_ = nullptr;
-    QComboBox* joinAllianceCombo_ = nullptr;
     QComboBox* joinServerCombo_ = nullptr;
+    QWidget* joinDirectRow_ = nullptr;
+    QLineEdit* joinDirectHostEdit_ = nullptr;
+    QSpinBox* joinDirectPortSpin_ = nullptr;
     QWidget* joinCustomServerRow_ = nullptr;
     QLineEdit* joinCustomHostEdit_ = nullptr;
     QSpinBox* joinCustomPortSpin_ = nullptr;

@@ -460,12 +460,12 @@ void DriverStationPanel::refresh() {
         const QString station = remoteState_.stationText.isEmpty() ? tr("Red 1") : remoteState_.stationText;
         remoteBanner_->setText(
             remoteState_.matchActive
-                ? tr("Hosting 3v3 Match • %1 • %2 (Real-Time)").arg(station, phase)
+                ? tr("Hosting Remote Match • %1 • %2 (Real-Time)").arg(station, phase)
                 : (phase == QLatin1String("Ended")
-                       ? tr("Hosting 3v3 Match • %1 • Match Ended").arg(station)
+                       ? tr("Hosting Remote Match • %1 • Match Ended").arg(station)
                        : (remoteState_.allPlayersReady
-                              ? tr("Hosting 3v3 Match • %1 • All players ready — click Start Match").arg(station)
-                              : tr("Hosting 3v3 Match • %1 • Waiting for all players to Ready up").arg(station))));
+                              ? tr("Hosting Remote Match • %1 • All players ready — click Start Match").arg(station)
+                              : tr("Hosting Remote Match • %1 • Waiting for all players to Ready up").arg(station))));
         for (int i = 0; i < 4; ++i) modeButtons_[i]->setEnabled(false);
         modeButtons_[static_cast<int>(DsMode::Practice)]->setChecked(true);
 
@@ -473,7 +473,7 @@ void DriverStationPanel::refresh() {
             enable_->setChecked(true);
             enable_->setText(tr("Match Running (%1)").arg(phase));
             enable_->setEnabled(false);
-            enable_->setToolTip(tr("The 3v3 Practice match is in progress. Use E-STOP MATCH to abort."));
+            enable_->setToolTip(tr("The remote Practice match is in progress. Use E-STOP MATCH to abort."));
         } else if (phase == QLatin1String("Ended")) {
             enable_->setChecked(false);
             enable_->setText(tr("Return to Lobby"));
@@ -484,12 +484,12 @@ void DriverStationPanel::refresh() {
             enable_->setText(tr("Start Match"));
             enable_->setEnabled(remoteState_.allPlayersReady);
             enable_->setToolTip(remoteState_.allPlayersReady
-                                    ? tr("Start the 3v3 Practice match (Countdown → Auto → Teleop)")
+                                    ? tr("Start the remote Practice match (Countdown → Auto → Teleop)")
                                     : tr("Waiting for all connected players to click Ready"));
         }
         eStop_->setText(tr("E-STOP MATCH"));
         eStop_->setEnabled(remoteState_.matchActive);
-        eStop_->setToolTip(tr("Immediately emergency-stop the 3v3 match for all players (Space)."));
+        eStop_->setToolTip(tr("Immediately emergency-stop the remote match for all players (Space)."));
     } else {
         // MultiplayerEmulator or SimplifiedClient: Driver Station is controlled by the match host (FMS).
         const QString phase = remoteState_.phaseName.isEmpty() ? tr("Lobby") : remoteState_.phaseName;

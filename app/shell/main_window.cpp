@@ -194,7 +194,7 @@ void MainWindow::buildActions() {
     updateAction_ = new QAction(this);
     connect(updateAction_, &QAction::triggered, this, [this] { services_.updates().install(); });
 
-    multiplayerAction_ = new QAction(tr("&Multiplayer (3v3)…"), this);
+    multiplayerAction_ = new QAction(tr("Start &remote match…"), this);
     multiplayerAction_->setVisible(services_.settings().data().experimentalMultiplayer);
     connect(multiplayerAction_, &QAction::triggered, this, &MainWindow::showMultiplayerDialog);
     connect(&services_.settings(), &AppSettings::changed, this, [this](const AppSettingsData& d) {
@@ -278,7 +278,7 @@ void MainWindow::refresh() {
 
     const QString baseTitle =
         services_.demo() ? tr("%1 [Demo]").arg(controller_.windowTitle()) : controller_.windowTitle();
-    setWindowTitle(mpActive ? tr("%1 [Multiplayer]").arg(baseTitle) : baseTitle);
+    setWindowTitle(mpActive ? tr("%1 [Remote Match]").arg(baseTitle) : baseTitle);
 }
 
 void MainWindow::showMessage(const QString& text) {
