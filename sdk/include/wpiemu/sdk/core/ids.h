@@ -28,6 +28,8 @@ using BodyId = StrongId<struct BodyIdTag>;
 using ShapeId = StrongId<struct ShapeIdTag>;
 // Runtime device handle assigned by the extension when a device is announced (stable for one session).
 using DeviceId = StrongId<struct DeviceIdTag, std::uint32_t>;
+// Match-scoped robot identifier (1..N in a multi-robot world; 0 = invalid/unspecified).
+using RobotId = StrongId<struct RobotIdTag, std::uint32_t>;
 
 }  // namespace wpiemu::sdk
 

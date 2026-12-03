@@ -36,9 +36,12 @@ struct ScenePart {
 // of a mechanism follow its first link (the moving part), or stay on the mechanism root when it has none.
 class RobotRig {
 public:
-    void setConfig(std::shared_ptr<const sdk::RobotConfig> config);
+    void setConfig(std::shared_ptr<const sdk::RobotConfig> config, std::string allianceColor = {});
     // Recomputes every part's pose for `snapshot` (nullptr = rest pose). Returns true if any pose changed.
     bool update(const sdk::ISimSnapshot* snapshot);
+    // Recomputes every part's pose from raw robot pose, wheels and mechanisms (used by multi-robot scenes).
+    bool updateState(const sdk::Pose3& chassisPose, std::span<const sdk::WheelSample> wheels,
+                     std::span<const sdk::MechanismState> mechanisms, bool hasState = true);
 
     const std::vector<ScenePart>& parts() const { return parts_; }
     // Parts [0, staticCount) never move (chassis frame primitives).

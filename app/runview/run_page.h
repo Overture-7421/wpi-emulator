@@ -5,6 +5,7 @@
 #include <QSettings>
 #include <QWidget>
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -22,6 +23,8 @@
 #include "sim_stats.h"
 #include "state_window.h"
 #include "status_chip.h"
+#include "wpiemu/sdk/config/start_position.h"
+#include "wpiemu/sdk/core/result.h"
 
 class QAction;
 class QActionGroup;
@@ -41,6 +44,29 @@ struct RunPageOptions {
     bool useDefaultGamepadBackend = true;        // create the build's gamepad backend (SDL2) when `gamepads` is null
     ISfxOutput* sfx = nullptr;                   // borrowed; null = see useDefaultSfxBackend
     bool useDefaultSfxBackend = true;            // create the build's sound output (Qt Multimedia) when `sfx` is null; false = silent
+};
+
+struct MultiplayerStartOption {
+    QString id;
+    QString label;
+    sdk::Alliance alliance = sdk::Alliance::Blue;
+    sdk::RobotStartPose pose;
+    bool isGamePreset = true;
+    bool legal = true;
+    QString reason;
+
+    bool operator==(const MultiplayerStartOption&) const = default;
+};
+
+struct MultiplayerLobbySetupState {
+    bool visible = false;     // true for playing host/client, false for spectator
+    bool editable = false;    // true in Lobby, false while match is active
+    sdk::Alliance alliance = sdk::Alliance::Blue;
+    sdk::RobotStartPose currentPose;
+    std::vector<MultiplayerStartOption> options;
+    QString selectedOptionId;  // empty = game/station default
+    QString notice;
+    std::function<sdk::Status(sdk::Alliance, const sdk::RobotStartPose&)> validatePose;
 };
 
 // The run-time view: live 3D scene with game HUD, console and the built-in
@@ -80,6 +106,13 @@ public:
     void publishDriverStation();
     void setConsoleVisible(bool visible);
     bool consoleVisible() const;
+    void setMultiplayerPresentation(DriverStationPresentation mode);
+    DriverStationPresentation multiplayerPresentation() const { return dsPanel_->presentation(); }
+    void setRemoteDriverStationState(const RemoteDriverStationState& state);
+    void setMultiplayerLobbySetup(const MultiplayerLobbySetupState& state);
+    QToolButton* allianceButton() const { return allianceButton_; }
+    QToolButton* startPositionButton() const { return startButton_; }
+    QMenu* startPositionMenu() const { return startMenu_; }
 
     // Key events from the application feed the keyboard joystick (see eventFilter). Public for tests.
     bool handleKey(int qtKey, bool down);
@@ -93,6 +126,8 @@ protected:
 signals:
     // The overlay's fix button for a failure the shell can help with (a ProblemAction: 1 = open the setup, 2 = open Settings).
     void problemActionRequested(int action);
+    void multiplayerAllianceRequested(wpiemu::sdk::Alliance alliance);
+    void multiplayerStartPoseRequested(bool useDefault, wpiemu::sdk::RobotStartPose pose, QString optionId);
 
 private:
     void build();
@@ -104,6 +139,7 @@ private:
     void rebuildZoneMenu();
     void rebuildStartMenu();
     void selectStartPosition(const QString& id);
+    void openCustomMultiplayerStartDialog();
     void onSceneChanged();
     void applyProjectDefaults(const HostScene& scene);
     void setStateWindowVisible(bool visible);
@@ -129,6 +165,7 @@ private:
 
     ConsolePanel* console_ = nullptr;
     DriverStationPanel* dsPanel_ = nullptr;
+    QSplitter* bottomSplit_ = nullptr;
     RunViewport* viewport_ = nullptr;
     QSplitter* verticalSplit_ = nullptr;
     QComboBox* speedCombo_ = nullptr;
@@ -144,6 +181,7 @@ private:
     QToolButton* allianceButton_ = nullptr;
     void updateAllianceButton();
     std::vector<sdk::StartPosition> startPositions_;
+    MultiplayerLobbySetupState mpLobbySetup_;
     QAction* restartAction_ = nullptr;
     QAction* restartRobotAction_ = nullptr;
     QMenu* restartMenu_ = nullptr;
@@ -165,6 +203,8 @@ private:
     // The project (and its default station) last applied to the Driver Station panel.
     QString defaultsProject_;
     std::optional<sdk::proto::AllianceStation> defaultsStation_;
+    std::shared_ptr<const sdk::ISimSnapshot> lastPolledSnapshot_;
+    bool hasPolledSnapshot_ = false;
 };
 
 }  // namespace wpiemu::app::runview

@@ -81,6 +81,32 @@ if(TARGET wpiemu_matchrunner)
         RUNTIME DESTINATION "${WPIEMU_INSTALL_APP_DIR}" COMPONENT Runtime)
 endif()
 
+# ---- standalone simplified multiplayer client (no robot process, JVM, or WPILib) -------------------------------------
+if(TARGET wpiemu_client)
+    install(TARGETS wpiemu_client
+        RUNTIME DESTINATION "${WPIEMU_INSTALL_APP_DIR}" COMPONENT Runtime)
+    install(TARGETS wpiemu_client
+        RUNTIME DESTINATION "${WPIEMU_INSTALL_APP_DIR}" COMPONENT ClientRuntime)
+
+    if(WIN32)
+        enable_language(RC)
+        set(WPIEMU_ICON_ICO "${_packaging_dir}/icons/wpiemu.ico")
+        configure_file("${_packaging_dir}/windows/wpiemu_client.rc.in" "${CMAKE_BINARY_DIR}/packaging/wpiemu_client.rc" @ONLY)
+        target_sources(wpiemu_client PRIVATE "${CMAKE_BINARY_DIR}/packaging/wpiemu_client.rc")
+    endif()
+
+    if(WPIEMU_DEPLOY_QT AND WIN32)
+        find_package(Qt6 REQUIRED COMPONENTS Svg)
+        set(_qml_scan_root "${CMAKE_SOURCE_DIR}/app")
+        qt_generate_deploy_app_script(
+            TARGET wpiemu_client
+            OUTPUT_SCRIPT _wpiemu_client_qt_deploy_script
+            DEPLOY_TOOL_OPTIONS --qmldir "${_qml_scan_root}"
+            NO_UNSUPPORTED_PLATFORM_ERROR)
+        install(SCRIPT "${_wpiemu_client_qt_deploy_script}" COMPONENT ClientRuntime)
+    endif()
+endif()
+
 # ---- C++ runtime for the extension (loaded by the robot's JVM, which may not have loaded the VC++ runtime) -------------
 if(WIN32)
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${WPIEMU_INSTALL_EXTENSION_DIR}")
@@ -89,12 +115,19 @@ if(WIN32)
     # windeployqt only copies the compiler runtime when run from a VS developer prompt; install it app-local too.
     if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
         install(FILES ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} DESTINATION "${WPIEMU_INSTALL_APP_DIR}" COMPONENT Runtime)
+        if(TARGET wpiemu_client)
+            install(FILES ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} DESTINATION "${WPIEMU_INSTALL_APP_DIR}" COMPONENT ClientRuntime)
+        endif()
     endif()
 endif()
 
 # ---- notices and Linux desktop integration -----------------------------------------------------------------------------
 install(FILES "${_packaging_dir}/THIRD-PARTY-NOTICES.txt"
     DESTINATION "${WPIEMU_INSTALL_DOC_DIR}" COMPONENT Runtime)
+if(TARGET wpiemu_client)
+    install(FILES "${_packaging_dir}/THIRD-PARTY-NOTICES.txt"
+        DESTINATION "${WPIEMU_INSTALL_DOC_DIR}" COMPONENT ClientRuntime)
+endif()
 
 if(UNIX AND NOT WPIEMU_EXTENSION_ONLY)
     install(FILES "${_packaging_dir}/linux/wpiemu.desktop" DESTINATION share/applications COMPONENT Runtime)
@@ -104,6 +137,14 @@ if(UNIX AND NOT WPIEMU_EXTENSION_ONLY)
         install(FILES "${_packaging_dir}/icons/wpiemu-${_s}.png"
             DESTINATION share/icons/hicolor/${_s}x${_s}/apps RENAME wpiemu.png COMPONENT Runtime)
     endforeach()
+    if(TARGET wpiemu_client)
+        install(FILES "${_packaging_dir}/linux/wpiemu-client.desktop" DESTINATION share/applications COMPONENT ClientRuntime)
+        install(FILES "${_packaging_dir}/icons/wpiemu.svg" DESTINATION share/icons/hicolor/scalable/apps COMPONENT ClientRuntime)
+        foreach(_s 16 32 48 64 128 256 512)
+            install(FILES "${_packaging_dir}/icons/wpiemu-${_s}.png"
+                DESTINATION share/icons/hicolor/${_s}x${_s}/apps RENAME wpiemu.png COMPONENT ClientRuntime)
+        endforeach()
+    endif()
 endif()
 
 # ---- CPack -------------------------------------------------------------------------------------------------------------
@@ -162,4 +203,10 @@ else()
     set(CPACK_STRIP_FILES ON)
 endif()
 
+set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${PROJECT_NAME};Runtime;/")
 include(CPack)
+
+if(TARGET wpiemu_client)
+    configure_file("${_packaging_dir}/windows/CPackClientConfig.cmake.in"
+        "${CMAKE_BINARY_DIR}/CPackClientConfig.cmake" @ONLY)
+endif()

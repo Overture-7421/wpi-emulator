@@ -155,29 +155,23 @@ function(wpiemu_qt_deploy_runtime target_name)
     endif()
 
     if(EXISTS "${_qt_bin_dir}/windeployqt.exe" OR TARGET Qt6::windeployqt)
-        add_custom_command(TARGET ${target_name} POST_BUILD
-            COMMAND "${_windeployqt_cmd}"
-                    --no-translations
-                    --no-compiler-runtime
-                    --no-opengl-sw
-                    --no-system-d3d-compiler
-                    --qmldir "${CMAKE_SOURCE_DIR}/app"
-                    "$<TARGET_FILE:${target_name}>"
-            COMMENT "Deploying Qt runtime for ${target_name} ($<CONFIG>)")
         get_filename_component(_qt_root_dir "${_qt_bin_dir}" DIRECTORY)
         set(_qoffscreen_dll "${_qt_root_dir}/plugins/platforms/qoffscreen$<$<CONFIG:Debug>:d>.dll")
-        add_custom_command(TARGET ${target_name} POST_BUILD
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                    "${_qoffscreen_dll}"
-                    "$<TARGET_FILE_DIR:${target_name}>/platforms/"
-            COMMENT "Copying qoffscreen platform plugin for headless test suites ($<CONFIG>)")
+        set(_qt_test_arg "")
         if(TARGET Qt6::Test)
-            add_custom_command(TARGET ${target_name} POST_BUILD
-                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                        "$<TARGET_FILE:Qt6::Test>"
-                        "$<TARGET_FILE_DIR:${target_name}>"
-                COMMENT "Copying Qt6Test runtime DLL for test suites ($<CONFIG>)")
+            set(_qt_test_arg "-DQT_TEST_DLL=$<TARGET_FILE:Qt6::Test>")
         endif()
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}"
+                    "-DLOCK_FILE=${CMAKE_BINARY_DIR}/.wpiemu_qt_deploy.lock"
+                    "-DWINDEPLOYQT=${_windeployqt_cmd}"
+                    "-DQMLDIR=${CMAKE_SOURCE_DIR}/app"
+                    "-DTARGET_FILE=$<TARGET_FILE:${target_name}>"
+                    "-DTARGET_DIR=$<TARGET_FILE_DIR:${target_name}>"
+                    "-DQOFFSCREEN_DLL=${_qoffscreen_dll}"
+                    ${_qt_test_arg}
+                    -P "${CMAKE_SOURCE_DIR}/cmake/WpiEmuDeployQt.cmake"
+            COMMENT "Deploying Qt runtime for ${target_name} ($<CONFIG>)")
     endif()
 endfunction()
 

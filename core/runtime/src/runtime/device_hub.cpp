@@ -155,6 +155,15 @@ bool DeviceHub::setFirstInput(std::size_t device, std::initializer_list<std::str
 // ---- reads ------------------------------------------------------------------------------------------------
 
 MotorOutput DeviceHub::motorOutput(const SlotAddress& slot) const {
+    if (const auto direct = directSlotVoltages_.find(slot); direct != directSlotVoltages_.end()) {
+        MotorOutput out;
+        out.valid = true;
+        // Direct slot voltages (ManualBrain, remote actuator streams) are already logical post-inversion
+        // slot voltages; never invert a mapped motor twice.
+        out.voltageV = direct->second;
+        out.dutyCycle = battery_ > 1e-6 ? std::clamp(out.voltageV / battery_, -1.0, 1.0) : 0.0;
+        return out;
+    }
     const auto i = usable(slot);
     if (!i) return {};
     const Extra& e = extras_[*i];
@@ -352,7 +361,27 @@ void DeviceHub::resetSignalHistory() {
         // Keep the input mask so even optional feedback not rewritten this epoch is neutralized.
         e.hasOutput = false;
     }
+    directSlotVoltages_.clear();
     fullFramePending_ = true;
+}
+
+void DeviceHub::setDirectSlotVoltage(const SlotAddress& slot, double volts) {
+    directSlotVoltages_[slot] = std::isfinite(volts) ? volts : 0.0;
+}
+
+void DeviceHub::clearDirectSlotVoltages() {
+    directSlotVoltages_.clear();
+}
+
+std::vector<std::pair<SlotAddress, double>> DeviceHub::snapshotMotorSlotVoltages() const {
+    std::vector<std::pair<SlotAddress, double>> out;
+    out.reserve(slotSpecs_.size());
+    for (const auto& [addr, spec] : slotSpecs_) {
+        if (spec.type != SlotType::Motor) continue;
+        const MotorOutput m = motorOutput(addr);
+        if (m.valid) out.emplace_back(addr, m.voltageV);
+    }
+    return out;
 }
 
 proto::LoopbackSet DeviceHub::loopbackSet() const {

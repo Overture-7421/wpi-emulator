@@ -4,6 +4,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QSlider>
@@ -21,7 +22,7 @@ class SettingsDialog : public QDialog {
     Q_OBJECT
 public:
     SettingsDialog(AppSettings& settings, const ISystemProbe& probe, const UiResources& ui, QWidget* parent = nullptr,
-                   ToolchainProvisioner* java = nullptr);
+                   ToolchainProvisioner* java = nullptr, QString appVersion = {});
 
     AppSettingsData collect() const;
     // Problems in the current input; non-empty disables OK.
@@ -33,6 +34,8 @@ public:
     QLineEdit* jdkEdit() const { return jdk_; }
     QCheckBox* soundCheck() const { return sound_; }
     QCheckBox* updatesCheck() const { return updates_; }
+    QComboBox* relayPresetCombo() const { return relayPreset_; }
+    QLineEdit* customRelayHostEdit() const { return customRelayHost_; }
     QSlider* volumeSlider() const { return volume_; }
     QDialogButtonBox* buttons() const { return buttons_; }
     QPushButton* removeJavaButton() const { return removeJava_; }
@@ -49,6 +52,7 @@ private:
     AppSettings& settings_;
     const ISystemProbe& probe_;
     ToolchainProvisioner* java_;
+    QString appVersion_;
     QLabel* javaStatus_ = nullptr;
     QPushButton* removeJava_ = nullptr;
     QComboBox* theme_;
@@ -60,6 +64,9 @@ private:
     QCheckBox* reopen_;
     QCheckBox* sound_;
     QCheckBox* updates_;
+    QComboBox* relayPreset_;
+    QLineEdit* customRelayHost_;
+    QFormLayout* relayForm_ = nullptr;
     QSlider* volume_;
     QLabel* problemLabel_;
     QDialogButtonBox* buttons_;

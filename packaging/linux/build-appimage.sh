@@ -88,7 +88,7 @@ if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
     cmake "${cmake_args[@]}"
 
     step "build (Release)"
-    cmake --build "$BUILD_DIR" --config Release --target wpiemu_app wpiemu_matchrunner halsim_wpiemu
+    cmake --build "$BUILD_DIR" --config Release --target wpiemu_app wpiemu_client wpiemu_matchrunner halsim_wpiemu
 fi
 
 VERSION="$(sed -n 's/^CMAKE_PROJECT_VERSION:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt")"
@@ -100,7 +100,7 @@ WPILIB_SEASONS="$(sed -n 's/^WPIEMU_SEASONS:STRING=//p' "$BUILD_DIR/CMakeCache.t
 
 step "install into $APPDIR/usr"
 rm -rf "$APPDIR"
-cmake --install "$BUILD_DIR" --config Release --prefix "$APPDIR/usr"
+cmake --install "$BUILD_DIR" --config Release --component Runtime --prefix "$APPDIR/usr"
 [[ -x "$APPDIR/usr/bin/wpiemu_app" ]] || die "wpiemu_app was not installed"
 EXT="$(find "$APPDIR/usr/lib/wpiemu" -name 'libhalsim_wpiemu.so' -print -quit 2>/dev/null || true)"
 [[ -n "$EXT" ]] || die "libhalsim_wpiemu.so was not installed to usr/lib/wpiemu"
@@ -108,7 +108,7 @@ mkdir -p "$APPDIR/apprun-hooks"
 install -m 0644 "$ROOT/packaging/linux/apprun-hooks/wpiemu.sh" "$APPDIR/apprun-hooks/wpiemu.sh"
 
 # ---- bundle Qt + build the AppImage -------------------------------------------------------------------------------------
-step "linuxdeploy"
+step "linuxdeploy (full emulator)"
 export ARCH=x86_64
 export APPIMAGE_EXTRACT_AND_RUN=1            # no FUSE in containers / CI
 export LINUXDEPLOY_OUTPUT_VERSION="$VERSION"
@@ -120,9 +120,11 @@ export PATH="$TOOLS_DIR:$PATH"               # linuxdeploy finds linuxdeploy-plu
 while IFS= read -r wpihal; do
     export LD_LIBRARY_PATH="$(dirname "$wpihal")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 done < <(find "$BUILD_DIR/_wpilib" "$BUILD_DIR/seasons" "${WPIEMU_WPILIB_ROOT:-/nonexistent}" -name 'libwpiHal.so' -print 2>/dev/null || true)
-rm -f "$OUT_DIR"/*.AppImage
+rm -f "$OUT_DIR"/*.AppImage "$OUT_DIR"/*.AppImage.sha256
+stage_out="$BUILD_DIR/appimage-stage"
+rm -rf "$stage_out"; mkdir -p "$stage_out"
 (
-    cd "$OUT_DIR"
+    cd "$stage_out"
     # (see the libwpiHal.so note above)
     "$TOOLS_DIR/linuxdeploy-x86_64.AppImage" \
         --appdir "$APPDIR" \
@@ -138,7 +140,7 @@ rm -f "$OUT_DIR"/*.AppImage
         --output appimage
 )
 
-built="$(find "$OUT_DIR" -maxdepth 1 -name '*.AppImage' -print -quit)"
+built="$(find "$stage_out" -maxdepth 1 -name '*.AppImage' -print -quit)"
 [[ -n "$built" ]] || die "linuxdeploy did not produce an AppImage"
 FINAL="$OUT_DIR/wpi-emulator-$VERSION-linux-x86_64.AppImage"
 mv -f "$built" "$FINAL"
@@ -157,6 +159,35 @@ done
 (cd "$verify_dir" && APPIMAGE_EXTRACT_AND_RUN=1 "$FINAL" --appimage-extract 'usr/plugins/tls/*' >/dev/null)
 compgen -G "$verify_dir/squashfs-root/usr/plugins/tls/*backend*" >/dev/null || die "Qt TLS backend missing from the AppImage (the updater needs HTTPS)"
 rm -rf "$verify_dir"
+
+# ---- standalone remote-match client AppImage (no robot launcher, JVM, or HALSim extensions) -----------------------------
+APPDIR_CLIENT="$BUILD_DIR/AppDirClient"
+rm -rf "$APPDIR_CLIENT" "$stage_out"; mkdir -p "$stage_out"
+cmake --install "$BUILD_DIR" --config Release --component ClientRuntime --prefix "$APPDIR_CLIENT/usr"
+if [[ -x "$APPDIR_CLIENT/usr/bin/wpiemu_client" ]]; then
+    step "linuxdeploy (standalone client)"
+    (
+        cd "$stage_out"
+        "$TOOLS_DIR/linuxdeploy-x86_64.AppImage" \
+            --appdir "$APPDIR_CLIENT" \
+            --plugin qt \
+            --executable "$APPDIR_CLIENT/usr/bin/wpiemu_client" \
+            --desktop-file "$APPDIR_CLIENT/usr/share/applications/wpiemu-client.desktop" \
+            --icon-file "$APPDIR_CLIENT/usr/share/icons/hicolor/256x256/apps/wpiemu.png" \
+            --output appimage
+    )
+    built_client="$(find "$stage_out" -maxdepth 1 -name '*.AppImage' -print -quit)"
+    [[ -n "$built_client" ]] || die "linuxdeploy did not produce a client AppImage"
+    FINAL_CLIENT="$OUT_DIR/wpi-emulator-client-$VERSION-linux-x86_64.AppImage"
+    mv -f "$built_client" "$FINAL_CLIENT"
+    chmod +x "$FINAL_CLIENT"
+    (cd "$OUT_DIR" && sha256sum "$(basename "$FINAL_CLIENT")" > "$(basename "$FINAL_CLIENT").sha256")
+
+    step "verify $FINAL_CLIENT"
+    env -i PATH=/usr/bin:/bin HOME="${HOME:-/tmp}" APPIMAGE_EXTRACT_AND_RUN=1 "$FINAL_CLIENT" --version
+    echo "Client AppImage: $FINAL_CLIENT"
+fi
+rm -rf "$stage_out"
 
 echo
 echo "AppImage: $FINAL"

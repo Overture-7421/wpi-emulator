@@ -9,15 +9,23 @@
 #include <QVBoxLayout>
 
 #include "common/ui_helpers.h"
+#include "ui/relay_presets.h"
 #include "ui/widget_support.h"
 
 namespace wpiemu::app {
 
-SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe, const UiResources& ui, QWidget* parent, ToolchainProvisioner* java)
+SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe, const UiResources& ui, QWidget* parent, ToolchainProvisioner* java, QString appVersion)
     : QDialog(parent),
       settings_(settings),
       probe_(probe),
       java_(java),
+      appVersion_(appVersion.isEmpty()
+#ifdef WPIEMU_APP_VERSION
+                      ? QStringLiteral(WPIEMU_APP_VERSION)
+#else
+                      ? QStringLiteral("0.0.0")
+#endif
+                      : std::move(appVersion)),
       theme_(ui::quietWheel(new QComboBox)),
       units_(ui::quietWheel(new QComboBox)),
       rate_(ui::quietWheel(new QComboBox)),
@@ -27,6 +35,8 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
       reopen_(new QCheckBox(tr("Reopen the last project when the app starts"))),
       sound_(new QCheckBox(tr("Play match sound effects during Practice"))),
       updates_(new QCheckBox(tr("Check for updates when the app starts"))),
+      relayPreset_(ui::quietWheel(new QComboBox)),
+      customRelayHost_(new QLineEdit),
       volume_(ui::quietWheel(new QSlider(Qt::Horizontal))),
       problemLabel_(makeLabel({}, "error", nullptr, true)),
       buttons_(new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel)) {
@@ -108,6 +118,20 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
     volumeRow->addRow(tr("Volume"), volume_);
     generalLayout->addLayout(volumeRow);
     generalLayout->addWidget(makeLabel(tr("A Practice match plays the field's start, end and warning sounds, and the foghorn when you E-Stop."), "muted", nullptr, true));
+    generalLayout->addSpacing(12);
+    generalLayout->addWidget(makeLabel(tr("Remote Matches"), "section"));
+    const bool devBuild = ui::isDevBuild(appVersion_.toStdString());
+    relayPreset_->addItem(devBuild ? tr("Official (Production)") : tr("Official (Automatic)"),
+                          static_cast<int>(ui::RelayPreset::Production));
+    if (devBuild) {
+        relayPreset_->addItem(tr("Development (Testing)"), static_cast<int>(ui::RelayPreset::Development));
+    }
+    relayPreset_->addItem(tr("Custom server"), static_cast<int>(ui::RelayPreset::Custom));
+    customRelayHost_->setPlaceholderText(tr("relay.example.com"));
+    relayForm_ = new QFormLayout;
+    relayForm_->addRow(tr("Relay server"), relayPreset_);
+    relayForm_->addRow(tr("Custom server address"), customRelayHost_);
+    generalLayout->addLayout(relayForm_);
     generalLayout->addStretch(1);
     tabs->addTab(general, ui.icon(QStringLiteral("settings")), tr("General"));
 
@@ -121,6 +145,10 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
     connect(wpilib_, &QLineEdit::textChanged, this, &SettingsDialog::validate);
     connect(jdk_, &QLineEdit::textChanged, this, &SettingsDialog::validate);
     connect(sound_, &QCheckBox::toggled, volume_, &QWidget::setEnabled);
+    connect(relayPreset_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        const bool isCustom = relayPreset_->currentData().toInt() == 2;
+        if (relayForm_ != nullptr) relayForm_->setRowVisible(customRelayHost_, isCustom);
+    });
 
     load(settings_.data());
     validate();
@@ -164,6 +192,10 @@ void SettingsDialog::load(const AppSettingsData& d) {
     updates_->setChecked(d.checkForUpdates);
     volume_->setValue(d.soundVolumePercent);
     volume_->setEnabled(d.soundEffects);
+    const auto effectivePreset = ui::effectiveRelayPreset(d.relayPreset, appVersion_.toStdString());
+    relayPreset_->setCurrentIndex(std::max(0, relayPreset_->findData(static_cast<int>(effectivePreset))));
+    customRelayHost_->setText(d.customRelayHost);
+    if (relayForm_ != nullptr) relayForm_->setRowVisible(customRelayHost_, effectivePreset == ui::RelayPreset::Custom);
 }
 
 AppSettingsData SettingsDialog::collect() const {
@@ -178,6 +210,8 @@ AppSettingsData SettingsDialog::collect() const {
     d.soundEffects = sound_->isChecked();
     d.checkForUpdates = updates_->isChecked();
     d.soundVolumePercent = volume_->value();
+    d.relayPreset = relayPreset_->currentData().toInt();
+    d.customRelayHost = customRelayHost_->text().trimmed();
     return d;
 }
 

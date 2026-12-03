@@ -15,6 +15,7 @@
 
 #include "common/ui_helpers.h"
 #include "shell/about_dialog.h"
+#include "shell/multiplayer_panel.h"
 #include "shell/settings_dialog.h"
 #include "wizard/project_drop_zone.h"
 #include "wizard/wizard_dialog.h"
@@ -103,6 +104,19 @@ MainWindow::MainWindow(AppServices& services, ShellController& controller, const
     });
     connect(&services_.recentProjects(), &RecentProjects::changed, this, &MainWindow::rebuildRecentMenu);
     connect(&services_.settings(), &AppSettings::changed, this, [this] { refresh(); });
+    connect(&services_.multiplayer(), &MultiplayerPanelModel::activeChanged, this, [this](bool active) {
+        refresh();
+        if (active) {
+            if (multiplayerDialog_) multiplayerDialog_->hide();
+            raise();
+            activateWindow();
+        } else {
+            if (matchLobbyDialog_) matchLobbyDialog_->hide();
+        }
+    });
+    if (pages_.onOpenMultiplayerLobby) {
+        pages_.onOpenMultiplayerLobby(this, [this] { showMatchLobbyDialog(); });
+    }
     connect(&ui_, &UiResources::themeChanged, this, &MainWindow::refreshIcons);
 
     if (const QByteArray geometry = services_.store().value(QStringLiteral("window/geometry")).toByteArray(); !geometry.isEmpty())
@@ -179,6 +193,9 @@ void MainWindow::buildActions() {
     connect(checkUpdatesAction_, &QAction::triggered, this, [this] { services_.updates().check(true); });
     updateAction_ = new QAction(this);
     connect(updateAction_, &QAction::triggered, this, [this] { services_.updates().install(); });
+
+    multiplayerAction_ = new QAction(tr("Start &remote match…"), this);
+    connect(multiplayerAction_, &QAction::triggered, this, &MainWindow::showMultiplayerDialog);
 }
 
 void MainWindow::buildMenus() {
@@ -190,6 +207,7 @@ void MainWindow::buildMenus() {
     file->addAction(saveAction_);
     file->addAction(closeAction_);
     file->addSeparator();
+    file->addAction(multiplayerAction_);
     file->addAction(settingsAction_);
     file->addAction(quitAction_);
 
@@ -234,25 +252,29 @@ void MainWindow::rebuildRecentMenu() {
 }
 
 void MainWindow::refresh() {
+    const bool mpActive = services_.multiplayer().active();
     const bool ready = controller_.hasProject() && controller_.canRun();
-    const bool inRun = controller_.mode() == AppMode::Run && ready;
-    if (!ready) stack_->setCurrentIndex(static_cast<int>(PageId::Welcome));
+    const bool inRun = mpActive || (controller_.mode() == AppMode::Run && ready);
+    if (mpActive) stack_->setCurrentIndex(static_cast<int>(PageId::Run));
+    else if (!ready) stack_->setCurrentIndex(static_cast<int>(PageId::Welcome));
     else stack_->setCurrentIndex(static_cast<int>(inRun ? PageId::Run : PageId::Editor));
 
-    modeSwitcher_->setEnabled(ready);
-    modeSwitcher_->setRunEnabled(ready);
+    modeSwitcher_->setEnabled(ready && !mpActive);
+    modeSwitcher_->setRunEnabled(ready && !mpActive);
     modeSwitcher_->setMode(inRun ? AppMode::Run : AppMode::Editor);
     editorAction_->setChecked(!inRun);
     runAction_->setChecked(inRun);
-    editorAction_->setEnabled(ready);
-    runAction_->setEnabled(ready);
+    editorAction_->setEnabled(ready && !mpActive);
+    runAction_->setEnabled(ready && !mpActive);
 
-    setupAction_->setEnabled(controller_.hasProject());
-    for (QAction* a : pages_.runViewActions) a->setEnabled(inRun);   // these act on the run page only
-    closeAction_->setEnabled(controller_.hasProject());
-    saveAction_->setEnabled(ready && !inRun && static_cast<bool>(pages_.saveEditor));
+    setupAction_->setEnabled(controller_.hasProject() && !mpActive);
+    for (QAction* a : pages_.runViewActions) a->setEnabled(inRun);   // shared Run view works in solo & multiplayer!
+    closeAction_->setEnabled(controller_.hasProject() && !mpActive);
+    saveAction_->setEnabled(ready && !inRun && !mpActive && static_cast<bool>(pages_.saveEditor));
 
-    setWindowTitle(services_.demo() ? tr("%1 [Demo]").arg(controller_.windowTitle()) : controller_.windowTitle());
+    const QString baseTitle =
+        services_.demo() ? tr("%1 [Demo]").arg(controller_.windowTitle()) : controller_.windowTitle();
+    setWindowTitle(mpActive ? tr("%1 [Remote Match]").arg(baseTitle) : baseTitle);
 }
 
 void MainWindow::showMessage(const QString& text) {
@@ -328,13 +350,47 @@ void MainWindow::runSetupWizard(const QString& projectPath, bool toolchainStep) 
 }
 
 void MainWindow::showSettings() {
-    SettingsDialog dialog(services_.settings(), services_.probe(), ui_, this, &services_.provisioner());
+    SettingsDialog dialog(services_.settings(), services_.probe(), ui_, this, &services_.provisioner(),
+                          services_.appVersion());
     dialog.exec();
 }
 
 void MainWindow::showAbout() {
     AboutDialog dialog(services_.plugins(), ui_, this);
     dialog.exec();
+}
+
+MultiplayerDialog* MainWindow::multiplayerDialog() const { return multiplayerDialog_.data(); }
+
+MatchLobbyDialog* MainWindow::matchLobbyDialog() const { return matchLobbyDialog_.data(); }
+
+void MainWindow::showMultiplayerDialog() {
+    if (services_.multiplayer().active()) {
+        showMatchLobbyDialog();
+        return;
+    }
+    if (!multiplayerDialog_) {
+        // Independent top-level window (no parent z-order lock) so it never stays stuck on top of Run view.
+        multiplayerDialog_ = new MultiplayerDialog(services_, nullptr);
+        multiplayerDialog_->setAttribute(Qt::WA_QuitOnClose, false);
+        multiplayerDialog_->setModal(false);
+        connect(this, &QObject::destroyed, multiplayerDialog_, &QObject::deleteLater);
+    }
+    multiplayerDialog_->show();
+    multiplayerDialog_->raise();
+    multiplayerDialog_->activateWindow();
+}
+
+void MainWindow::showMatchLobbyDialog() {
+    if (!matchLobbyDialog_) {
+        matchLobbyDialog_ = new MatchLobbyDialog(services_.multiplayer(), nullptr);
+        matchLobbyDialog_->setAttribute(Qt::WA_QuitOnClose, false);
+        matchLobbyDialog_->setModal(false);
+        connect(this, &QObject::destroyed, matchLobbyDialog_, &QObject::deleteLater);
+    }
+    matchLobbyDialog_->show();
+    matchLobbyDialog_->raise();
+    matchLobbyDialog_->activateWindow();
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
@@ -345,6 +401,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     services_.store().setValue(QStringLiteral("window/geometry"), saveGeometry());
     services_.store().sync();
+    services_.multiplayer().stopAll();
     services_.runtime().stop();
     event->accept();
 }

@@ -12,6 +12,9 @@ Qt 6 (Core, Gui, Widgets, Quick, Quick3D, Svg and the platform plugins)
 Box3D (physics)
     https://github.com/erincatto/box3d - statically linked. See the upstream repository for its license.
 
+Monocypher 4.0.3 (cryptography, linked privately by wpiemu_net)
+    https://github.com/LoupVaillant/Monocypher - dual-licensed under CC0 1.0 Universal and BSD 2-Clause.
+
 SDL2 (optional gamepad input, only when built with WPIEMU_RUNVIEW_FETCH_SDL2=ON)
     https://www.libsdl.org - statically linked, zlib license.
 

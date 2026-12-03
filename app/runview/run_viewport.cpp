@@ -345,6 +345,7 @@ void RunViewport::addRestartControl(QAction* restart, QMenu* menu) {
     gl->setSpacing(0);
     gl->addWidget(main);
     gl->addWidget(more);
+    restartGroup_ = group;
     addControl(group);
 }
 
@@ -370,10 +371,17 @@ void RunViewport::addSpeedControl(QComboBox* combo) {
     const auto sync = [button, combo] { button->setText(combo->currentText()); button->setEnabled(combo->isEnabled()); };
     connect(combo, &QComboBox::currentIndexChanged, button, sync);
     speedCombo_ = combo;
+    speedButton_ = button;
     speedSync_ = sync;
     combo->installEventFilter(this);
     sync();
     addControl(button);
+}
+
+void RunViewport::setSoloControlsVisible(bool visible) {
+    if (restartGroup_ != nullptr) restartGroup_->setVisible(visible);
+    if (speedButton_ != nullptr) speedButton_->setVisible(visible);
+    placeControls();
 }
 
 bool RunViewport::eventFilter(QObject* obj, QEvent* e) {

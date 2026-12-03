@@ -4,6 +4,7 @@
 #include <QLabel>
 #include <QMainWindow>
 #include <QMenu>
+#include <QPointer>
 #include <QStackedWidget>
 #include <QToolBar>
 
@@ -19,6 +20,8 @@
 
 namespace wpiemu::app {
 
+class MatchLobbyDialog;
+class MultiplayerDialog;
 class WizardDialog;
 
 // The application window: menus, mode switch and the stacked pages
@@ -33,6 +36,8 @@ public:
     void runSetupWizard(const QString& projectPath, bool toolchainStep = false);
     void showSettings();
     void showAbout();
+    void showMultiplayerDialog();
+    void showMatchLobbyDialog();
 
     // Replaceable dialogs: the defaults are the real modal dialogs; tests inject non-blocking ones.
     using WizardRunner = std::function<int(WizardDialog&)>;
@@ -53,6 +58,8 @@ public:
     // Introspection used by tests.
     enum class PageId { Welcome = 0, Editor = 1, Run = 2 };
     PageId currentPage() const { return static_cast<PageId>(stack_->currentIndex()); }
+    MultiplayerDialog* multiplayerDialog() const;
+    MatchLobbyDialog* matchLobbyDialog() const;
     WelcomePage* welcomePage() const { return welcome_; }
     ModeSwitcher* modeSwitcher() const { return modeSwitcher_; }
     QAction* openAction() const { return openAction_; }
@@ -64,6 +71,7 @@ public:
     UpdateButton* updateButton() const { return updateButton_; }
     QAction* checkUpdatesAction() const { return checkUpdatesAction_; }
     QAction* updateAction() const { return updateAction_; }
+    QAction* multiplayerAction() const { return multiplayerAction_; }
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -108,10 +116,13 @@ private:
     QAction* runAction_ = nullptr;
     QAction* aboutAction_ = nullptr;
     QAction* aboutQtAction_ = nullptr;
+    QAction* multiplayerAction_ = nullptr;
     QAction* checkUpdatesAction_ = nullptr;
     QAction* updateAction_ = nullptr;
     UpdateButton* updateButton_ = nullptr;
     QMenu* recentMenu_ = nullptr;
+    QPointer<MultiplayerDialog> multiplayerDialog_;
+    QPointer<MatchLobbyDialog> matchLobbyDialog_;
 
 };
 

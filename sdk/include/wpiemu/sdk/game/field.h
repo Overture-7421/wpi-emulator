@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -10,7 +11,9 @@
 #include "wpiemu/sdk/config/start_position.h"
 #include "wpiemu/sdk/core/interface.h"
 #include "wpiemu/sdk/core/math.h"
+#include "wpiemu/sdk/core/result.h"
 #include "wpiemu/sdk/core/units.h"
+#include "wpiemu/sdk/physics/chassis_spec.h"
 
 namespace wpiemu::sdk {
 
@@ -45,6 +48,80 @@ inline std::optional<RobotStartPose> flipToOtherAlliance(const RobotStartPose& p
     heading = sdk::wrapAngleRad(heading);
     out.headingRad = static_cast<float>(heading);
     return out;
+}
+
+// Axis-aligned XY footprint of a robot in its chassis frame (union of chassis frame + extra primitives such as bumpers).
+struct FootprintXY {
+    float minX = -0.35f;
+    float maxX = 0.35f;
+    float minY = -0.35f;
+    float maxY = 0.35f;
+};
+
+inline FootprintXY chassisFootprintXY(const ChassisSpec& chassis) {
+    FootprintXY fp;
+    const float hx = std::max(0.05f, std::abs(chassis.sizeM.x) * 0.5f);
+    const float hy = std::max(0.05f, std::abs(chassis.sizeM.y) * 0.5f);
+    fp.minX = -hx;
+    fp.maxX = hx;
+    fp.minY = -hy;
+    fp.maxY = hy;
+    for (const PrimitiveSpec& prim : chassis.primitives) {
+        const Vec3 ext = prim.extentsM();
+        const float px = std::abs(ext.x) * 0.5f;
+        const float py = std::abs(ext.y) * 0.5f;
+        const float c = std::abs(std::cos(prim.local.rotation.yaw()));
+        const float s = std::abs(std::sin(prim.local.rotation.yaw()));
+        const float rx = c * px + s * py;
+        const float ry = s * px + c * py;
+        fp.minX = std::min(fp.minX, prim.local.position.x - rx);
+        fp.maxX = std::max(fp.maxX, prim.local.position.x + rx);
+        fp.minY = std::min(fp.minY, prim.local.position.y - ry);
+        fp.maxY = std::max(fp.maxY, prim.local.position.y + ry);
+    }
+    return fp;
+}
+
+// Four field-frame XY corners of a robot footprint placed at `pose`.
+inline std::array<Vec3, 4> robotFootprintCorners(const RobotStartPose& pose, const FootprintXY& fp) {
+    const float c = std::cos(pose.headingRad);
+    const float s = std::sin(pose.headingRad);
+    auto xf = [&](float lx, float ly) -> Vec3 {
+        return {pose.xM + c * lx - s * ly, pose.yM + s * lx + c * ly, 0.f};
+    };
+    return {xf(fp.minX, fp.minY), xf(fp.maxX, fp.minY), xf(fp.maxX, fp.maxY), xf(fp.minX, fp.maxY)};
+}
+
+// Generic start-pose check for fields without season-specific starting line rules:
+// robot footprint must be finite, inside field walls, and on its own alliance's half.
+inline Status validateDefaultAllianceStartPose(Alliance alliance, const RobotStartPose& pose,
+                                               const ChassisSpec& chassis, const FieldFrame& frame) {
+    if (!std::isfinite(pose.xM) || !std::isfinite(pose.yM) || !std::isfinite(pose.headingRad)) {
+        return makeError(ErrorCode::InvalidArgument, "Start pose coordinates must be finite");
+    }
+    const float lengthM = frame.lengthM > 1.f ? frame.lengthM : 16.541f;
+    const float widthM = frame.widthM > 1.f ? frame.widthM : 8.069f;
+    const auto corners = robotFootprintCorners(pose, chassisFootprintXY(chassis));
+    float minX = corners[0].x, maxX = corners[0].x;
+    float minY = corners[0].y, maxY = corners[0].y;
+    for (const Vec3& pt : corners) {
+        minX = std::min(minX, pt.x);
+        maxX = std::max(maxX, pt.x);
+        minY = std::min(minY, pt.y);
+        maxY = std::max(maxY, pt.y);
+    }
+    constexpr float kTolM = 0.02f;
+    if (minX < -kTolM || maxX > lengthM + kTolM || minY < -kTolM || maxY > widthM + kTolM) {
+        return makeError(ErrorCode::InvalidArgument, "Robot starting position must stay inside the field boundaries");
+    }
+    const float midX = lengthM * 0.5f;
+    if (alliance == Alliance::Blue && maxX > midX + kTolM) {
+        return makeError(ErrorCode::InvalidArgument, "Blue alliance robot must start on the Blue half of the field");
+    }
+    if (alliance == Alliance::Red && minX < midX - kTolM) {
+        return makeError(ErrorCode::InvalidArgument, "Red alliance robot must start on the Red half of the field");
+    }
+    return okStatus();
 }
 
 // A static visual element of the field for the renderer (colliders are created in the physics

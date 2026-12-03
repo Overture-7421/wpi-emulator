@@ -45,7 +45,9 @@ private:
 // Rules + entities for ONE simulation session (game pieces, scoring, timers...). Created after the field, destroyed
 // before the physics world. step() runs once per sim tick AFTER the physics step (fresh sensor/contact events).
 // TODO(new season): spawn game pieces through ctx.physics(), score from IPhysicsWorld::sensorEvents(), read the
-// driver-station state from ctx.driverStation() and the robot from ctx.mechanisms() / ctx.chassisBody().
+// driver-station state from ctx.driverStation() and robots from ctx.robots() (falling back to ctx.chassisBody()
+// and ctx.mechanisms() in single-robot contexts). Override onRobotAdded/onRobotRemoved/gameValueForRobot,
+// replicatedEntityGroups/exportEntities/setReplicaMode to participate in multi-robot matches.
 class TemplateGameState final : public sdk::IGameState {
 public:
     std::string_view pluginId() const override { return _template::pluginId(); }

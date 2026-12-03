@@ -16,6 +16,8 @@ constexpr auto kSoundEffects = "settings/soundEffects";
 constexpr auto kCheckForUpdates = "settings/checkForUpdates";
 constexpr auto kSoundVolume = "settings/soundVolume";
 constexpr auto kLanguage = "settings/language";
+constexpr auto kRelayPreset = "settings/relayPreset";
+constexpr auto kCustomRelayHost = "settings/customRelayHost";
 }  // namespace
 
 QString themeModeKey(ThemeMode mode) {
@@ -62,6 +64,8 @@ void AppSettings::load() {
     data_.checkForUpdates = store_.value(kCheckForUpdates, true).toBool();
     data_.soundVolumePercent = sanitizeSoundVolume(store_.value(kSoundVolume, kDefaultSoundVolumePercent).toInt());
     data_.language = store_.value(kLanguage).toString();
+    data_.relayPreset = std::clamp(store_.value(kRelayPreset, 0).toInt(), 0, 2);
+    data_.customRelayHost = store_.value(kCustomRelayHost).toString();
 }
 
 void AppSettings::save() const {
@@ -76,6 +80,8 @@ void AppSettings::save() const {
     store_.setValue(kCheckForUpdates, data_.checkForUpdates);
     store_.setValue(kSoundVolume, data_.soundVolumePercent);
     store_.setValue(kLanguage, data_.language);
+    store_.setValue(kRelayPreset, data_.relayPreset);
+    store_.setValue(kCustomRelayHost, data_.customRelayHost);
     store_.sync();
 }
 

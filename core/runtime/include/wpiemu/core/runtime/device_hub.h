@@ -56,6 +56,11 @@ public:
     std::uint64_t droppedSamples() const { return droppedSamples_; }
     // Keep discovery/bindings, invalidate actuation, and neutralize old feedback for the next full frame.
     void resetSignalHistory();
+    // Direct slot voltage injection (used by manual-brain and network-slot actuator sources without a device).
+    void setDirectSlotVoltage(const sdk::SlotAddress& slot, double volts);
+    void clearDirectSlotVoltages();
+    // Exports every declared motor slot's current output voltage (used to stream emulator client actuation).
+    std::vector<std::pair<sdk::SlotAddress, double>> snapshotMotorSlotVoltages() const;
 
     // ---- sdk::IActuatorReader ----
     sdk::MotorOutput motorOutput(const sdk::SlotAddress& slot) const override;
@@ -119,6 +124,7 @@ private:
     std::unordered_map<sdk::DeviceId, std::size_t> byId_;
     std::map<sdk::SlotAddress, sdk::DeviceKey> bindings_;
     std::set<sdk::SlotAddress> reversed_;
+    std::map<sdk::SlotAddress, double> directSlotVoltages_;
     std::map<sdk::SlotAddress, sdk::SlotSpec> slotSpecs_;
     std::set<sdk::PhysicalDeviceId> conflicted_;
     std::vector<sdk::HubWarning> warnings_;

@@ -1,0 +1,45 @@
+{
+  "description": "Shared byte-exact conformance vectors for the 28-byte WPR1 relay envelope (verified in both C++ and C#).",
+  "vectors": [
+    {
+      "name": "probe_ping",
+      "type": 12,
+      "flags": 0,
+      "roomIdHex": "00000000000000000000000000000000",
+      "senderPeerId": 0,
+      "destPeerId": 0,
+      "payloadHex": "010203040506070800000000000000000000000000000000000000000000000000000000",
+      "wireHex": "57505231010c00000000000000000000000000000000000000000000010203040506070800000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "name": "forward_unicast",
+      "type": 7,
+      "flags": 0,
+      "roomIdHex": "00112233445566778899aabbccddeeff",
+      "senderPeerId": 2,
+      "destPeerId": 1,
+      "payloadHex": "deadbeefcafebabe",
+      "wireHex": "575052310107000000112233445566778899aabbccddeeff00020001deadbeefcafebabe"
+    },
+    {
+      "name": "forward_broadcast",
+      "type": 8,
+      "flags": 0,
+      "roomIdHex": "0102030405060708090a0b0c0d0e0f10",
+      "senderPeerId": 1,
+      "destPeerId": 65535,
+      "payloadHex": "aa5500ff",
+      "wireHex": "57505231010800000102030405060708090a0b0c0d0e0f100001ffffaa5500ff"
+    },
+    {
+      "name": "peer_disconnected",
+      "type": 11,
+      "flags": 0,
+      "roomIdHex": "ffeeddccbbaa99887766554433221100",
+      "senderPeerId": 0,
+      "destPeerId": 1,
+      "payloadHex": "000301",
+      "wireHex": "57505231010b0000ffeeddccbbaa9988776655443322110000000001000301"
+    }
+  ]
+}

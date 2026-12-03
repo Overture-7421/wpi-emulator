@@ -1,0 +1,5 @@
+# Exclude everything except the .NET relay sources from Docker build contexts.
+*
+!relay/src/WpiEmu.Relay/**
+relay/src/WpiEmu.Relay/bin/
+relay/src/WpiEmu.Relay/obj/

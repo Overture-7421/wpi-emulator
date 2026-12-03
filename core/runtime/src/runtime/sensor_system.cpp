@@ -61,11 +61,17 @@ void SensorSystem::publish(SnapshotBuilder& builder) const {
 }
 
 void SensorSystem::step(const IGameState* state, ISensorWriter& hub) {
+    stepForRobot(RobotId{}, state, hub);
+}
+
+void SensorSystem::stepForRobot(RobotId robot, const IGameState* state, ISensorWriter& hub) {
     unavailable_.clear();
     states_.clear();
     for (const SensorConfig& s : config_.sensors) {
         std::optional<double> input;
-        if (state != nullptr && !s.source.empty()) input = state->gameValue(s.source);
+        if (state != nullptr && !s.source.empty()) {
+            input = robot.valid() ? state->gameValueForRobot(robot, s.source) : state->gameValue(s.source);
+        }
         if (!input || !std::isfinite(*input)) {
             input.reset();
             if (!s.source.empty()) unavailable_.push_back(s.id);

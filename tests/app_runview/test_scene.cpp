@@ -559,3 +559,102 @@ TEST_CASE("fake backend publishes zone states that follow the intake arm and the
     CHECK_FALSE(snap->zones()[0].active);
     CHECK(snap->zones()[1].active);
 }
+
+TEST_CASE("scene model renders remote match robots and spectator views without resetting on pose updates") {
+    SceneModel scene;
+    HostScene info;
+    info.config = demoConfig();
+    scene.setSceneInfo(info);
+
+    sdk::SimSnapshotData d = baseSnapshot();
+    const auto cfg = demoConfig();
+    for (int i = 0; i < 6; ++i) {
+        sdk::RobotSnapshot r;
+        r.id = sdk::RobotId{static_cast<std::uint32_t>(i + 1)};
+        r.displayName = "Bot" + std::to_string(i + 1);
+        r.station = static_cast<sdk::proto::AllianceStation>(i);
+        r.isLocal = (i == 0);
+        r.connected = true;
+        r.enabled = true;
+        r.chassis.pose.position = {2.f + static_cast<float>(i), 3.f, 0.2f};
+        r.config = cfg;
+        d.robots.push_back(std::move(r));
+    }
+
+    const sdk::SimSnapshot matchSnap(d);
+    scene.update(&matchSnap);
+    CHECK(scene.robotVisible());
+    CHECK(scene.hasRemoteRobots());
+    REQUIRE(scene.remoteRobotModel().rowCount() == 5);  // 6 total minus 1 local
+    CHECK(scene.remoteRobotModel().index(0).data(RemoteRobotModel::StationLabelRole).toString() == "R2");
+    CHECK(scene.remoteRobotModel().index(2).data(RemoteRobotModel::StationLabelRole).toString() == "B1");
+
+    // Pose update emits dataChanged without resetting the model
+    QSignalSpy resetSpy(&scene.remoteRobotModel(), &QAbstractItemModel::modelReset);
+    QSignalSpy dataSpy(&scene.remoteRobotModel(), &QAbstractItemModel::dataChanged);
+    d.robots[1].chassis.pose.position.x = 5.5f;
+    const sdk::SimSnapshot movedSnap(d);
+    scene.update(&movedSnap);
+    CHECK(resetSpy.count() == 0);
+    CHECK(dataSpy.count() == 1);
+    CHECK(scene.remoteRobotModel().index(0).data(RemoteRobotModel::PositionRole).value<QVector3D>().x() ==
+          doctest::Approx(5.5f));
+
+    // Spectator view (no local robot) renders all 6 robots in remoteRobotModel and hides local node
+    d.robots[0].isLocal = false;
+    const sdk::SimSnapshot spectatorSnap(d);
+    scene.update(&spectatorSnap);
+    CHECK_FALSE(scene.robotVisible());
+    CHECK(scene.hasRemoteRobots());
+    CHECK(scene.remoteRobotModel().rowCount() == 6);
+}
+
+TEST_CASE("scene model smoothly interpolates local and remote robot poses at 144 Hz between snapshots") {
+    SceneModel scene;
+    HostScene info;
+    info.config = demoConfig();
+    scene.setSceneInfo(info);
+
+    sdk::SimSnapshotData d = baseSnapshot();
+    d.paused = false;
+    d.chassis.pose.position = {4.f, 3.f, 0.2f};
+    d.chassis.linearVelocity = {2.0f, 0.f, 0.f};
+
+    sdk::RobotSnapshot localBot;
+    localBot.id = sdk::RobotId{1};
+    localBot.isLocal = true;
+    localBot.chassis.pose = d.chassis.pose;
+    localBot.chassis.linearVelocity = d.chassis.linearVelocity;
+    localBot.config = demoConfig();
+    d.robots.push_back(localBot);
+
+    sdk::RobotSnapshot remoteBot;
+    remoteBot.id = sdk::RobotId{2};
+    remoteBot.isLocal = false;
+    remoteBot.station = sdk::proto::AllianceStation::Blue1;
+    remoteBot.chassis.pose.position = {10.f, 3.f, 0.2f};
+    remoteBot.chassis.linearVelocity = {-1.5f, 0.f, 0.f};
+    remoteBot.config = demoConfig();
+    d.robots.push_back(remoteBot);
+
+    const sdk::SimSnapshot snap(d);
+    scene.update(&snap);
+    CHECK(scene.chassisPosition().x() == doctest::Approx(4.f));
+    CHECK(scene.remoteRobotModel().index(0).data(RemoteRobotModel::PositionRole).value<QVector3D>().x() ==
+          doctest::Approx(10.f));
+
+    // Advance two 144 Hz visual frames (~13.9 ms) without a new snapshot: both local and remote move smoothly.
+    constexpr double kDt144 = 1.0 / 144.0;
+    scene.advanceFrame(kDt144);
+    scene.advanceFrame(kDt144);
+    CHECK(scene.chassisPosition().x() == doctest::Approx(4.f + 2.0f * static_cast<float>(2.0 * kDt144)).epsilon(1e-3));
+    CHECK(scene.remoteRobotModel().index(0).data(RemoteRobotModel::PositionRole).value<QVector3D>().x() ==
+          doctest::Approx(10.f - 1.5f * static_cast<float>(2.0 * kDt144)).epsilon(1e-3));
+
+    // When paused, advanceFrame holds still.
+    d.paused = true;
+    const sdk::SimSnapshot pausedSnap(d);
+    scene.update(&pausedSnap);
+    scene.advanceFrame(kDt144);
+    CHECK(scene.chassisPosition().x() == doctest::Approx(4.f));
+}

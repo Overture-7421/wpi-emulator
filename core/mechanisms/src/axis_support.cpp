@@ -287,6 +287,15 @@ void MechanismAxis::reset() {
     appliedVoltageV_ = motorCurrentA_ = batteryCurrentA_ = 0.0;
 }
 
+void MechanismAxis::setReplicatedState(double position, double velocity, double voltageV) {
+    if (!std::isfinite(position) || !std::isfinite(velocity)) return;
+    const double clampedVel = std::clamp(velocity, -2000.0, 2000.0);
+    plant_->reset(sdk::clampLinkedMotion({position, clampedVel}, settings_.plant.minPosition,
+                                         settings_.plant.maxPosition));
+    appliedVoltageV_ = std::isfinite(voltageV) ? std::clamp(voltageV, -24.0, 24.0) : 0.0;
+    motorCurrentA_ = batteryCurrentA_ = 0.0;
+}
+
 sdk::MotionAxisBinding MechanismAxis::motionBinding() {
     sdk::MotionAxisInfo info{
         address("axis"), plant_->kind(), {}};

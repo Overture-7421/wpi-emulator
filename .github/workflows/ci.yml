@@ -3,10 +3,21 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "relay/**"
+      - "infra/**"
+      - ".dockerignore"
+      - ".github/workflows/relay-*.yml"
   pull_request:
     paths-ignore:
       - "**/*.md"
       - "docs/**"
+      - "relay/**"
+      - "infra/**"
+      - ".dockerignore"
+      - ".github/workflows/relay-*.yml"
   workflow_dispatch:
     inputs:
       platforms:
@@ -150,20 +161,33 @@ jobs:
       - name: Install smoke test (Linux)
         if: runner.os == 'Linux'
         run: |
-          cmake --install build/${{ matrix.preset }} --config Release --prefix "$PWD/stage"
+          cmake --install build/${{ matrix.preset }} --config Release --component Runtime --prefix "$PWD/stage"
           stage/bin/wpiemu_app --version
+          stage/bin/wpiemu_client --version
           python tools/seasons.py extensions --layout linux | while read -r f; do test -f "stage/$f"; done
+          cmake --install build/${{ matrix.preset }} --config Release --component ClientRuntime --prefix "$PWD/stage-client"
+          stage-client/bin/wpiemu_client --version
+          test ! -f stage-client/bin/wpiemu_app
 
       - name: Install smoke test (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cmake --install build/${{ matrix.preset }} --config Release --prefix "$PWD/stage"
+          cmake --install build/${{ matrix.preset }} --config Release --component Runtime --prefix "$PWD/stage"
           & "$PWD/stage/bin/wpiemu_app.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "wpiemu_app --version failed ($LASTEXITCODE)" }
+          & "$PWD/stage/bin/wpiemu_client.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "wpiemu_client --version failed ($LASTEXITCODE)" }
           foreach ($f in @(python tools/seasons.py extensions --layout windows)) {
             if (-not (Test-Path "stage/$f")) { throw "Missing installed extension: stage/$f" }
           }
           if (-not (Test-Path "stage/plugins/platforms/qwindows.dll")) {
             throw "Missing qwindows.dll in stage/plugins/platforms"
+          }
+          cmake --install build/${{ matrix.preset }} --config Release --component ClientRuntime --prefix "$PWD/stage-client"
+          & "$PWD/stage-client/bin/wpiemu_client.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "standalone wpiemu_client --version failed ($LASTEXITCODE)" }
+          if (Test-Path "stage-client/bin/wpiemu_app.exe") { throw "ClientRuntime must not install wpiemu_app.exe" }
+          if (-not (Test-Path "stage-client/plugins/platforms/qwindows.dll")) {
+            throw "Missing qwindows.dll in stage-client/plugins/platforms"
           }

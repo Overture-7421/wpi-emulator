@@ -25,6 +25,8 @@
 
 namespace wpiemu::app {
 
+class MultiplayerPanelModel;
+
 // Seams the composition root can replace (tests, --demo). Anything left empty gets the real thing.
 struct AppServicesOptions {
     std::unique_ptr<IKeyValueStore> store;           // default: native QSettings
@@ -52,6 +54,8 @@ public:
     AppServices& operator=(const AppServices&) = delete;
 
     bool demo() const { return demo_; }
+    QString appVersion() const { return appVersion_; }
+    const std::filesystem::path& appDataRoot() const { return appDataRoot_; }
     // Problems found while registering built-in content (shown by the shell; empty in a healthy build).
     const QStringList& startupProblems() const { return startupProblems_; }
 
@@ -65,6 +69,8 @@ public:
     const ISystemProbe& probe() const { return *probe_; }
     const ToolchainChecker& toolchain() const { return *toolchain_; }
     IRuntimeHost& runtime() { return *runtime_; }
+    MultiplayerPanelModel& multiplayer() { return *multiplayer_; }
+    const MultiplayerPanelModel& multiplayer() const { return *multiplayer_; }
     UpdateService& updates() { return *updates_; }
     ToolchainProvisioner& provisioner() { return *provisioner_; }
     BuildToolsInstaller& buildTools() { return *buildTools_; }
@@ -81,12 +87,16 @@ public:
     sdk::TireModelRegistry& tireModels() { return tireModels_; }
     core::config::PluginRegistrar& pluginRegistrar() { return registrar_; }
     const core::config::ConfigValidator& validator() const { return validator_; }
+    const core::config::ConfigPipeline& pipeline() const { return pipeline_; }
+    const sdk::IValueTextCodec& jsonCodec() const { return textCodec_; }
 
     // Converts the persisted model into what the build/run needs from the wizard's context.
     RobotBuildContext buildContext(const ProjectInspection& inspection) const;
 
 private:
     bool demo_ = false;
+    QString appVersion_;
+    std::filesystem::path appDataRoot_;
     QStringList startupProblems_;
     sdk::GamePluginRegistry plugins_;
     sdk::SeasonRegistry seasons_;
@@ -109,6 +119,7 @@ private:
     std::unique_ptr<ConfigRepository> configs_;
     std::unique_ptr<ProjectSession> session_;
     std::unique_ptr<IProjectRuntimeHost> runtime_;
+    std::unique_ptr<MultiplayerPanelModel> multiplayer_;
     std::unique_ptr<UpdateService> updates_;
     std::unique_ptr<ToolchainProvisioner> provisioner_;
     std::unique_ptr<BuildToolsInstaller> buildTools_;

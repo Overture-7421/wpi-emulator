@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "wpiemu/sdk/config/robot_config.h"
+#include "wpiemu/sdk/core/ids.h"
 #include "wpiemu/sdk/core/interface.h"
 #include "wpiemu/sdk/core/math.h"
 #include "wpiemu/sdk/core/units.h"
@@ -57,6 +59,7 @@ struct EntityGroupSample {
     Vec3 halfExtentsM;             // box
     std::string color = "#ffd000";
     std::vector<Vec3> positions;
+    std::vector<std::uint32_t> entityIds;  // optional parallel stable ids (same length as positions when populated)
 };
 
 struct HudValue {
@@ -83,6 +86,30 @@ struct SensorState {
     std::string id;                      // SensorConfig::id
     std::optional<double> sourceValue;   // the game value it read this tick; nullopt = source unavailable
     double reading = 0.0;                // what the robot sees: metres (Distance) or 1/0 digital level (BeamBreak)
+};
+
+// One robot in a multi-robot match snapshot.
+struct RobotSnapshot {
+    RobotId id;
+    std::string displayName;
+    proto::AllianceStation station = proto::AllianceStation::Red1;
+    bool isLocal = false;
+    bool connected = true;
+    bool enabled = false;
+    BodySample chassis;
+    std::vector<WheelSample> wheels;
+    std::vector<MechanismState> mechanisms;
+    std::vector<ZoneState> zones;
+    std::shared_ptr<const RobotConfig> config;  // optional immutable config for rendering this robot's 3D rig
+};
+
+// Match-level metadata for multiplayer HUD / status overlays.
+struct MatchSnapshotInfo {
+    bool active = false;
+    std::string phase;            // "Lobby", "Countdown", "Auto", "Gap", "Teleop", "Ended"
+    double phaseRemainingS = 0.0;
+    int redScore = 0;
+    int blueScore = 0;
 };
 
 class ISimSnapshot {
@@ -116,6 +143,12 @@ public:
     virtual std::uint64_t brownoutCount() const { return 0; }
     virtual const proto::DsState& driverStation() const = 0;
     virtual const PhysicsStats& physicsStats() const = 0;
+    // Multi-robot seam: all robots in a match snapshot (empty in legacy single-robot snapshots).
+    virtual std::span<const RobotSnapshot> robots() const { return {}; }
+    virtual const MatchSnapshotInfo& matchInfo() const {
+        static const MatchSnapshotInfo kEmpty{};
+        return kEmpty;
+    }
 
     // Convenience (non-virtual): HUD lookup by key, nullptr if absent.
     const Value* hudValue(std::string_view key) const {
@@ -150,6 +183,8 @@ struct SimSnapshotData {
     std::uint64_t brownoutCount = 0;
     proto::DsState driverStation;
     PhysicsStats physicsStats;
+    std::vector<RobotSnapshot> robots;
+    MatchSnapshotInfo matchInfo;
 };
 
 class SimSnapshot final : public ISimSnapshot {
@@ -179,6 +214,8 @@ public:
     std::uint64_t brownoutCount() const override { return d_.brownoutCount; }
     const proto::DsState& driverStation() const override { return d_.driverStation; }
     const PhysicsStats& physicsStats() const override { return d_.physicsStats; }
+    std::span<const RobotSnapshot> robots() const override { return d_.robots; }
+    const MatchSnapshotInfo& matchInfo() const override { return d_.matchInfo; }
 
 private:
     SimSnapshotData d_;
@@ -194,6 +231,8 @@ public:
     void addZone(ZoneState z) { data_.zones.push_back(std::move(z)); }
     void addCamera(CameraState c) { data_.cameras.push_back(std::move(c)); }
     void addSensor(SensorState s) { data_.sensors.push_back(std::move(s)); }
+    void addRobot(RobotSnapshot r) { data_.robots.push_back(std::move(r)); }
+    void setMatchInfo(MatchSnapshotInfo info) { data_.matchInfo = std::move(info); }
     EntityGroupSample& addEntityGroup(EntityGroupSample g) {
         data_.entityGroups.push_back(std::move(g));
         return data_.entityGroups.back();

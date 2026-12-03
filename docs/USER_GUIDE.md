@@ -214,6 +214,13 @@ depends on the installed package and platform; development builds and `--demo` d
 Disable the startup check in **File > Settings… > General**. For download verification,
 installation, and platform details, see [Updates](reference/app.md#updates).
 
+## Remote matches
+
+Use **File > Start remote match…** to host or join 3v3 practice or untimed matches with other
+`wpiemu_app` instances or the standalone simplified client (`wpiemu_client`), over the official
+Azure UDP relay (default) or direct LAN / VPN IP. See the
+[Multiplayer guide](guides/multiplayer.md).
+
 ## Troubleshooting and limits
 
 - **Robot does not start:** check Console and Validation; confirm the wrapper and its JARs,

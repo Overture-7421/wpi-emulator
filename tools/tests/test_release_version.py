@@ -118,6 +118,9 @@ class ArtifactTests(unittest.TestCase):
     def test_named_for_the_version_with_sidecars_is_ok(self):
         self.add("wpi-emulator-0.0.8-windows-x64.exe")
         self.add("wpi-emulator-0.0.8-windows-x64.zip")
+        self.add("wpi-emulator-client-0.0.8-windows-x64.exe")
+        self.add("wpi-emulator-client-0.0.8-windows-x64.zip")
+        self.add("wpi-emulator-client-0.0.8-linux-x86_64.AppImage")
         self.assertEqual(RV.artifact_errors(self.directory, "0.0.8"), [])
 
     def test_wrong_version_or_missing_sidecar_is_reported(self):

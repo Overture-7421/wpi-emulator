@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -58,11 +59,33 @@ public:
     std::optional<std::string> gameSpecificMessage() const override;
     // The values declared by gameValueInfos() (game_values.h); nullopt for any other id.
     std::optional<double> gameValue(std::string_view id) const override;
+    std::optional<double> gameValueForRobot(sdk::RobotId robot, std::string_view id) const override;
+    void onRobotAdded(sdk::SimContext& ctx, const sdk::RobotView& robot) override;
+    void onRobotRemoved(sdk::SimContext& ctx, sdk::RobotId robot) override;
+    void setReplicaMode(bool replica) override { replicaMode_ = replica; }
+    std::vector<sdk::ReplicatedEntityGroupDesc> replicatedEntityGroups() const override;
+    void exportEntities(std::vector<sdk::ReplicatedEntity>& out) const override;
+    void applyEntities(sdk::SimContext& ctx, std::span<const sdk::ReplicatedEntity> entities,
+                       bool replaceAll) override;
+    void despawnEntities(sdk::SimContext& ctx, std::span<const std::uint32_t> ids) override;
+    std::pair<int, int> allianceScores() const override {
+        return {hub_.score(Alliance::Red).points(), hub_.score(Alliance::Blue).points()};
+    }
+    std::uint16_t robotHeldPieceCount(sdk::RobotId robot) const override {
+        const int c = fuelInRobot(robot);
+        return static_cast<std::uint16_t>(c > 0 ? c : 0);
+    }
+    void setRobotHeldPieceCount(sdk::RobotId robot, std::uint16_t authoritativeCount) override;
+    bool isRobotLocalHudKey(std::string_view key) const override {
+        return key == hud::kFuelCount || key == hud::kFuelCapacity || key == hud::kShots || key == hud::kHubOwnActive;
+    }
     // ---- read-only view for HUD, tests and tools ----------------------------------------------
     const GameConfig& config() const { return config_; }
     int fuelInRobot() const { return meter_; }
+    int fuelInRobot(sdk::RobotId robot) const;
     int fuelOnField() const { return static_cast<int>(pool_.count()); }
     int shotsFired() const { return shots_; }
+    int shotsFired(sdk::RobotId robot) const;
     int fuelLost() const { return lost_; }
     int outpostStock(Alliance a) const { return outposts_[index(a)].stock; }
     const AllianceScore& score(Alliance a) const { return hub_.score(a); }
@@ -88,13 +111,33 @@ private:
         Alliance alliance;
         std::uint32_t fuel;
     };
+    struct RobotFuelState {
+        sdk::RobotId id;
+        int capacity = 0;
+        int preload = 0;
+        int meter = 0;
+        int shots = 0;
+        std::vector<std::unique_ptr<FuelZoneRuntime>> zones;
+        std::vector<IFuelIntakePort*> intakes;
+        std::vector<IFuelShooterPort*> shooters;
+    };
 
     void handleSensorEvents(sdk::SimContext& ctx);
     void despawnOutOfPlay(sdk::SimContext& ctx);
     void buildZones(sdk::SimContext& ctx);
+    void buildRobotZones(RobotFuelState& rf, const sdk::RobotConfig& cfg);
+    RobotFuelState* findRobotFuel(sdk::RobotId id);
+    const RobotFuelState* findRobotFuel(sdk::RobotId id) const;
     void stepZones(sdk::SimContext& ctx, double dt);
     void stepShooters(sdk::SimContext& ctx);
     void stepIntakes(sdk::SimContext& ctx);
+    void stepRobotZones(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view, double dt);
+    void stepRobotShooters(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view,
+                           sdk::SimTimeUs hostNowNetTimeUs);
+    void stepRobotIntakes(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view,
+                          sdk::SimTimeUs hostNowNetTimeUs, double dt);
+    void recordFuelHistory();
+    void syncPrimaryMeters(sdk::SimContext& ctx);
     void stepRecycling(sdk::SimContext& ctx, double dt);
     void stepHumanPlayers(sdk::SimContext& ctx, double dt);
     void refreshPositions();
@@ -112,9 +155,11 @@ private:
     bool matchTimed_ = false;   // the DS runs a timed match (Practice); otherwise free play without game timing
     bool matchResult_ = false;  // a timed match just stopped: its final score stays on the HUD
     bool resultCuePending_ = false;  // the result chime waits for the scoring window to close
+    bool replicaMode_ = false;  // client replica: evaluate visual zones locally, leave fuel lifecycle to host
     int meter_ = 0;
     int shots_ = 0;
     int lost_ = 0;
+    sdk::RobotId primaryRobotId_;
     std::vector<PendingRelease> pending_;
     std::array<OutpostState, 2> outposts_{};
 
@@ -122,9 +167,15 @@ private:
     std::vector<std::unique_ptr<FuelZoneRuntime>> zones_;
     std::vector<IFuelIntakePort*> intakes_;
     std::vector<IFuelShooterPort*> shooters_;
+    std::vector<RobotFuelState> robotStates_;
     std::vector<SensorHit> hits_;
     std::vector<std::uint32_t> scratchIds_;
     std::vector<sdk::Vec3> fuelPositions_;
+    std::vector<std::uint32_t> fuelIds_;
+    struct FuelHistoryFrame {
+        std::vector<std::pair<std::uint32_t, sdk::Vec3>> entries;
+    };
+    std::deque<FuelHistoryFrame> fuelHistory_;
 };
 
 }  // namespace wpiemu::plugins::game_2026

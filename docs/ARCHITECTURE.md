@@ -30,8 +30,9 @@ These are the production dependency rules. Tests may combine modules to verify t
 | Module | May depend on | Owns |
 |---|---|---|
 | `sdk` | C++ standard library | Header-only interfaces, values, registries (game plugins, seasons), protocol types, and fakes |
-| `core` | SDK; Box3D privately | Configuration/runtime, mechanisms, plants, and physics adapter |
+| `core` | SDK; Box3D privately | Configuration/runtime, mechanisms, plants, multi-robot match world, and physics adapter |
 | `ipc` | SDK | Local transport and message codec |
+| `net` | SDK; Monocypher privately | Qt-free UDP sockets, RUDP channels, E2E crypto, relay/direct links, replication, clock sync |
 | `hal_abi` | WPILib headers | Per-HAL-ABI includes, HAL clock and SimDevice constants for robot-process modules |
 | `bridges/hal` | SDK, `hal_abi`; HAL headers inside its binding | WPILib HAL device families; per-ABI sources in `abi/<abi>` |
 | `bridges/vendor` | SDK, `hal_abi`; backend headers inside the module | Vendor devices exposed through SimDevices |
@@ -40,11 +41,14 @@ These are the production dependency rules. Tests may combine modules to verify t
 | `halsim_ext` | SDK, IPC, bridge aggregator, `hal_abi`, WPILib HAL | Robot-process extension; per-ABI platform calls in `src/hal/abi/<abi>` |
 | Each `seasons/<year>/game` | SDK only | One game's field, entities, rules, and metadata |
 | `seasons/` | SDK and game plugins | Season packs (`season.json`), built-in plugin registration and the generated season catalog |
-| `app` | SDK, core, IPC, season and plugin aggregators, Qt | Desktop composition, host, editor, and run view |
-| `app/contract` | SDK and Qt | Host interface shared by editor and run view |
-| `app/ui` | SDK and Qt | Shared Qt support, including 3D scene helpers |
+| `app` | SDK, core, IPC, net, season and plugin aggregators, Qt | Desktop composition, host, editor, run view, and standalone simplified client |
+| `app/contract` | SDK and Qt | Host interface shared by editor, run view, and remote match client |
+| `app/ui` | SDK and Qt | Shared Qt support, including 3D scene helpers and relay address presets |
 | `app/editor` | SDK, Qt, `app/ui` | Editor page |
-| `app/runview` | SDK, Qt, `app/ui`, `app/contract` | Run page |
+| `app/runview` | SDK, Qt, `app/ui`, `app/contract` | Run page and multi-robot 3D scene |
+| `app/client` | SDK, core, net, `app/host` (`wpiemu_match_runtime`), `app/ui`, `app/runview`, `app/contract`, plugin aggregator, Qt | Standalone simplified desktop client (`wpiemu_client`, no robot process or WPILib) |
+| `relay/` | .NET 9 BCL only | Opaque UDP packet relay, UDP probe CLI, tests, and container image |
+| `infra/relay/` | Azure Bicep | Azure Container Instances templates, parameter files, and drift checks |
 
 Qt stays out of SDK, core, IPC, bridges, and plugins. Box3D and robot-process backend headers do
 not leak into SDK headers. The app registers game plugins through
