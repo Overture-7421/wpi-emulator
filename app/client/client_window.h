@@ -72,7 +72,6 @@ private:
     // Join page widgets
     QLineEdit* displayNameEdit_ = nullptr;
     QComboBox* roleCombo_ = nullptr;
-    QComboBox* allianceCombo_ = nullptr;
     QString selectedStartOptionId_;
     QLineEdit* inviteEdit_ = nullptr;
     QFormLayout* serverForm_ = nullptr;

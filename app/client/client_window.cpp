@@ -119,11 +119,6 @@ void ClientWindow::buildJoinPage() {
     roleCombo_->addItem(tr("Spectate (watch-only)"), static_cast<int>(sdk::net::ClientRole::Spectator));
     form->addRow(tr("Role:"), roleCombo_);
 
-    allianceCombo_ = ui::quietWheel(new QComboBox(playerGroup));
-    allianceCombo_->addItem(tr("Blue Alliance"), static_cast<int>(sdk::Alliance::Blue));
-    allianceCombo_->addItem(tr("Red Alliance"), static_cast<int>(sdk::Alliance::Red));
-    form->addRow(tr("Preferred alliance:"), allianceCombo_);
-
     outer->addWidget(playerGroup);
 
     auto* robotGroup = new QGroupBox(tr("Robot & Controls"), container);
@@ -189,7 +184,6 @@ void ClientWindow::buildJoinPage() {
 
     connect(roleCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
         const bool isSpec = roleCombo_->currentData().toInt() == static_cast<int>(sdk::net::ClientRole::Spectator);
-        allianceCombo_->setEnabled(!isSpec);
         pickRobotBtn_->setEnabled(!isSpec);
         controlsBtn_->setEnabled(!isSpec);
     });
@@ -403,10 +397,9 @@ void ClientWindow::joinMatch() {
     }
     const QString name = displayNameEdit_->text().trimmed().isEmpty() ? tr("Driver") : displayNameEdit_->text().trimmed();
     const auto role = static_cast<sdk::net::ClientRole>(roleCombo_->currentData().toInt());
-    const auto alliance = static_cast<sdk::Alliance>(allianceCombo_->currentData().toInt());
     selectedStartOptionId_.clear();
 
-    const auto st = host_.connectMatch(link.value(), name, role, alliance, robotConfig_, inputMap_);
+    const auto st = host_.connectMatch(link.value(), name, role, sdk::Alliance::Blue, robotConfig_, inputMap_);
     if (!st) {
         joinErrorLabel_->setText(QString::fromStdString(st.error().message));
         return;

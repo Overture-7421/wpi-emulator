@@ -290,6 +290,9 @@ TEST_CASE("MainWindow reuses the single RunPage for multiplayer, starts matches 
     client::ClientWindow simpleWin(regs, QStringLiteral(WPIEMU_APP_VERSION), nullptr,
                                    tmpSettings.filePath(QStringLiteral("simple_ds.ini")));
     REQUIRE(simpleWin.runPage() != nullptr);
+    for (const QLabel* lbl : simpleWin.pages()->widget(0)->findChildren<QLabel*>()) {
+        CHECK_FALSE(lbl->text().contains(QStringLiteral("alliance"), Qt::CaseInsensitive));
+    }
     CHECK(simpleWin.runPage()->multiplayerPresentation() == runview::DriverStationPresentation::SimplifiedClient);
     auto* simpleDs = simpleWin.runPage()->driverStationPanel();
     CHECK_FALSE(simpleDs->enableButton()->isVisibleTo(simpleDs));
