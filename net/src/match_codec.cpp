@@ -305,6 +305,12 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 w.u8(static_cast<std::uint8_t>(m.preferredAlliance));
                 w.flag(m.hasRejoinToken);
                 if (m.hasRejoinToken) w.bytes(m.rejoinToken);
+                w.flag(m.hasStartPose);
+                if (m.hasStartPose) {
+                    w.f32(m.startPose.xM);
+                    w.f32(m.startPose.yM);
+                    w.f32(m.startPose.headingRad);
+                }
                 w.str(m.robotConfigJson, kMaxRobotSpecJsonBytes, "robotConfigJson");
                 w.str(m.manualInputMapJson, kMaxInputMapJsonBytes, "manualInputMapJson");
             } else if constexpr (std::is_same_v<T, JoinAcceptMsg>) {
@@ -347,6 +353,30 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 w.u8(static_cast<std::uint8_t>(m.station));
                 w.str(m.displayName, kMaxDisplayNameBytes, "displayName");
                 w.str(m.robotConfigJson, kMaxRobotSpecJsonBytes, "robotConfigJson");
+                w.flag(m.hasStartPose);
+                if (m.hasStartPose) {
+                    w.f32(m.startPose.xM);
+                    w.f32(m.startPose.yM);
+                    w.f32(m.startPose.headingRad);
+                }
+            } else if constexpr (std::is_same_v<T, ClientLobbySetupMsg>) {
+                w.u8(static_cast<std::uint8_t>(MatchMessageType::ClientLobbySetup));
+                w.flag(m.changeAlliance);
+                w.u8(static_cast<std::uint8_t>(m.preferredAlliance));
+                w.flag(m.hasStartPose);
+                if (m.hasStartPose) {
+                    w.f32(m.startPose.xM);
+                    w.f32(m.startPose.yM);
+                    w.f32(m.startPose.headingRad);
+                }
+            } else if constexpr (std::is_same_v<T, LobbySetupResultMsg>) {
+                w.u8(static_cast<std::uint8_t>(MatchMessageType::LobbySetupResult));
+                w.flag(m.accepted);
+                w.u8(static_cast<std::uint8_t>(m.assignedStation));
+                w.f32(m.effectiveStartPose.xM);
+                w.f32(m.effectiveStartPose.yM);
+                w.f32(m.effectiveStartPose.headingRad);
+                w.str(m.detail, kMaxDetailBytes, "detail");
             } else if constexpr (std::is_same_v<T, ReadyStateMsg>) {
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::ReadyState));
                 w.flag(m.ready);
@@ -497,7 +527,7 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
     if (bytes.empty()) return makeError(ErrorCode::ProtocolError, "empty match message");
     Reader r(bytes);
     const std::uint8_t typeVal = r.u8();
-    if (typeVal < 1 || typeVal > 15) return makeError(ErrorCode::ProtocolError, "unknown match message type");
+    if (typeVal < 1 || typeVal > 17) return makeError(ErrorCode::ProtocolError, "unknown match message type");
     const auto type = static_cast<MatchMessageType>(typeVal);
 
     MatchMessage result;
@@ -511,6 +541,12 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
             m.preferredAlliance = r.boundedEnum<Alliance>(1, "preferredAlliance");
             m.hasRejoinToken = r.flag();
             if (m.hasRejoinToken) r.bytes(m.rejoinToken);
+            m.hasStartPose = r.flag();
+            if (m.hasStartPose) {
+                m.startPose.xM = r.f32();
+                m.startPose.yM = r.f32();
+                m.startPose.headingRad = r.f32();
+            }
             m.robotConfigJson = r.str(kMaxRobotSpecJsonBytes, "robotConfigJson");
             m.manualInputMapJson = r.str(kMaxInputMapJsonBytes, "manualInputMapJson");
             result = std::move(m);
@@ -565,6 +601,36 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
             m.station = r.boundedEnum<proto::AllianceStation>(5, "station");
             m.displayName = r.str(kMaxDisplayNameBytes, "displayName");
             m.robotConfigJson = r.str(kMaxRobotSpecJsonBytes, "robotConfigJson");
+            m.hasStartPose = r.flag();
+            if (m.hasStartPose) {
+                m.startPose.xM = r.f32();
+                m.startPose.yM = r.f32();
+                m.startPose.headingRad = r.f32();
+            }
+            result = std::move(m);
+            break;
+        }
+        case MatchMessageType::ClientLobbySetup: {
+            ClientLobbySetupMsg m;
+            m.changeAlliance = r.flag();
+            m.preferredAlliance = r.boundedEnum<Alliance>(1, "preferredAlliance");
+            m.hasStartPose = r.flag();
+            if (m.hasStartPose) {
+                m.startPose.xM = r.f32();
+                m.startPose.yM = r.f32();
+                m.startPose.headingRad = r.f32();
+            }
+            result = std::move(m);
+            break;
+        }
+        case MatchMessageType::LobbySetupResult: {
+            LobbySetupResultMsg m;
+            m.accepted = r.flag();
+            m.assignedStation = r.boundedEnum<proto::AllianceStation>(5, "assignedStation");
+            m.effectiveStartPose.xM = r.f32();
+            m.effectiveStartPose.yM = r.f32();
+            m.effectiveStartPose.headingRad = r.f32();
+            m.detail = r.str(kMaxDetailBytes, "detail");
             result = std::move(m);
             break;
         }

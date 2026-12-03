@@ -23,6 +23,8 @@ inline constexpr float kAllianceWallHeightM = 2.0f;      // [GM] driver station 
 inline constexpr float kGuardrailHeightM = 0.508f;       // [GM] 5.2: 20.0 in
 inline constexpr float kGuardrailThicknessM = 0.05f;     // approx
 inline constexpr float kGroundMarginM = 3.0f;            // ground slab extends past the field on every side
+inline constexpr float kAllianceZoneDepthM = inch(158.6);    // [GM] 5.3: 158.6 in (~4.028 m), bounded by ROBOT STARTING LINE
+inline constexpr float kStartingLineTapeWidthM = inch(2.0);  // [GM] 5.3: 2 in wide alliance-colored starting line tape
 
 // ---- hub ------------------------------------------------------------------------------------
 inline constexpr float kHubSizeM = inch(47.0);           // [GM] 5.4: 47 in x 47 in prism

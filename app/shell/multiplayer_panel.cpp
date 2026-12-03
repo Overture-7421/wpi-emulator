@@ -89,6 +89,14 @@ void MultiplayerDialog::buildHostTab(QWidget* tab) {
     if (gameCombo_->count() > 1) gameCombo_->setCurrentIndex(1);
     hostForm_->addRow(tr("Game:"), gameCombo_);
 
+    hostAllianceCombo_ = ui::quietWheel(new QComboBox(setupGroup));
+    hostAllianceCombo_->addItem(tr("Blue Alliance"), static_cast<int>(sdk::Alliance::Blue));
+    hostAllianceCombo_->addItem(tr("Red Alliance"), static_cast<int>(sdk::Alliance::Red));
+    hostForm_->addRow(tr("Alliance:"), hostAllianceCombo_);
+
+    hostStartPosCombo_ = ui::quietWheel(new QComboBox(setupGroup));
+    hostForm_->addRow(tr("Start position:"), hostStartPosCombo_);
+
     modeCombo_ = ui::quietWheel(new QComboBox(setupGroup));
     modeCombo_->addItem(tr("Online Relay (%1)").arg(model_.configuredRelayLabel()), kHostModeOnlineRelay);
     modeCombo_->addItem(tr("Direct IP (LAN / Localhost)"), kHostModeDirectIp);
@@ -193,6 +201,10 @@ void MultiplayerDialog::buildHostTab(QWidget* tab) {
 
     connect(modeCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this](int) { updateHostConnectionFields(); });
+    connect(gameCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int) { refreshHostStartPositions(); });
+    connect(hostAllianceCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int) { refreshHostStartPositions(); });
     connect(spectatorsCheck_, &QCheckBox::toggled, &model_, &MultiplayerPanelModel::setSpectatorsEnabled);
     connect(hostToggleBtn_, &QPushButton::clicked, this, [this]() {
         if (model_.hosting()) {
@@ -210,10 +222,20 @@ void MultiplayerDialog::buildHostTab(QWidget* tab) {
         const std::uint16_t port =
             isCustom ? static_cast<std::uint16_t>(relayPortSpin_->value()) : ui::kDefaultRelayPort;
         const QString advertise = (mode == kHostModeDirectIp) ? directAdvertiseEdit_->text().trimmed() : QString();
+        const auto hostAlliance = static_cast<sdk::Alliance>(hostAllianceCombo_->currentData().toInt());
+        std::optional<sdk::RobotStartPose> hostStartPose;
+        QString startOptId;
+        const int spIdx = hostStartPosCombo_->currentData().toInt();
+        if (spIdx >= 0 && static_cast<std::size_t>(spIdx) < hostStartOptions_.size()) {
+            const auto& sp = hostStartOptions_[static_cast<std::size_t>(spIdx)];
+            hostStartPose = sp.pose;
+            startOptId = QString::fromStdString(sp.id);
+        }
 
         const auto st = model_.startHosting(hostNameEdit_->text(), useRelay, relayHost, port,
                                             spectatorsCheck_->isChecked(), gameCombo_->currentData().toString(),
-                                            model_.activeRobotConfig(), advertise, isCustom);
+                                            model_.activeRobotConfig(), advertise, isCustom, hostAlliance,
+                                            hostStartPose, startOptId);
         if (!st) QMessageBox::warning(this, tr("Host Match"), QString::fromStdString(st.error().message));
     });
     connect(hostViewFieldBtn_, &QPushButton::clicked, this, [this]() {
@@ -274,6 +296,11 @@ void MultiplayerDialog::buildJoinTab(QWidget* tab) {
     joinAllianceCombo_->addItem(tr("Red Alliance"), static_cast<int>(sdk::Alliance::Red));
     joinForm_->addRow(tr("Preferred alliance:"), joinAllianceCombo_);
 
+    joinStartPosCombo_ = ui::quietWheel(new QComboBox(connGroup));
+    joinStartPosCombo_->setToolTip(
+        tr("Select a starting position from your robot config, or choose after joining in the lobby."));
+    joinForm_->addRow(tr("Start position:"), joinStartPosCombo_);
+
     joinServerCombo_ = ui::quietWheel(new QComboBox(connGroup));
     joinServerCombo_->addItem(tr("Default (%1)").arg(model_.configuredRelayLabel()), 0);
     joinServerCombo_->addItem(tr("Custom Relay Server"), 1);
@@ -320,6 +347,8 @@ void MultiplayerDialog::buildJoinTab(QWidget* tab) {
 
     connect(joinServerCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this](int) { updateJoinServerFields(); });
+    connect(joinAllianceCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int) { refreshJoinStartPositions(); });
     connect(joinToggleBtn_, &QPushButton::clicked, this, [this]() {
         if (model_.joinedAsClient()) {
             model_.leaveMatch();
@@ -331,8 +360,17 @@ void MultiplayerDialog::buildJoinTab(QWidget* tab) {
         const QString hostOverride = useCustom ? joinCustomHostEdit_->text().trimmed() : QString();
         const std::uint16_t port =
             useCustom ? static_cast<std::uint16_t>(joinCustomPortSpin_->value()) : ui::kDefaultRelayPort;
+        std::optional<sdk::RobotStartPose> preferredStart;
+        QString startOptId;
+        const int spIdx = joinStartPosCombo_->currentData().toInt();
+        if (spIdx >= 0 && static_cast<std::size_t>(spIdx) < joinStartOptions_.size()) {
+            const auto& sp = joinStartOptions_[static_cast<std::size_t>(spIdx)];
+            preferredStart = sp.pose;
+            startOptId = QString::fromStdString(sp.id);
+        }
         const auto st = model_.joinAsEmulator(joinInviteEdit_->text(), joinNameEdit_->text(), alliance,
-                                              model_.activeRobotConfig(), hostOverride, port);
+                                              model_.activeRobotConfig(), hostOverride, port, preferredStart,
+                                              startOptId);
         if (!st) QMessageBox::warning(this, tr("Join Match"), QString::fromStdString(st.error().message));
     });
     connect(joinViewFieldBtn_, &QPushButton::clicked, this, [this]() {
@@ -342,6 +380,48 @@ void MultiplayerDialog::buildJoinTab(QWidget* tab) {
     connect(clientReadyBtn_, &QPushButton::toggled, &model_, &MultiplayerPanelModel::setClientReady);
 }
 
+void MultiplayerDialog::refreshHostStartPositions() {
+    if (!hostStartPosCombo_ || !gameCombo_ || !hostAllianceCombo_) return;
+    hostStartPosCombo_->clear();
+    hostStartOptions_.clear();
+    hostStartPosCombo_->addItem(tr("Auto (Game Legal Default)"), -1);
+
+    const QString gameId = gameCombo_->currentData().toString();
+    const auto alliance = static_cast<sdk::Alliance>(hostAllianceCombo_->currentData().toInt());
+    const sdk::RobotConfig cfg = model_.activeRobotConfig();
+
+    for (const sdk::StartPosition& sp : model_.legalStartPresetsForGame(gameId, cfg.chassis)) {
+        if (sp.alliance != alliance) continue;
+        const int idx = static_cast<int>(hostStartOptions_.size());
+        hostStartOptions_.push_back(sp);
+        hostStartPosCombo_->addItem(QString::fromStdString(sp.label.empty() ? sp.id : sp.label), idx);
+    }
+    for (const sdk::StartPosition& sp : cfg.startPositions) {
+        if (sp.alliance != alliance) continue;
+        if (!model_.validateStartPoseForGame(gameId, alliance, sp.pose, cfg.chassis).ok()) continue;
+        const int idx = static_cast<int>(hostStartOptions_.size());
+        hostStartOptions_.push_back(sp);
+        hostStartPosCombo_->addItem(
+            tr("Robot: %1").arg(QString::fromStdString(sp.label.empty() ? sp.id : sp.label)), idx);
+    }
+}
+
+void MultiplayerDialog::refreshJoinStartPositions() {
+    if (!joinStartPosCombo_ || !joinAllianceCombo_) return;
+    joinStartPosCombo_->clear();
+    joinStartOptions_.clear();
+    joinStartPosCombo_->addItem(tr("Auto (Game Legal Default — changeable in lobby)"), -1);
+
+    const auto alliance = static_cast<sdk::Alliance>(joinAllianceCombo_->currentData().toInt());
+    const sdk::RobotConfig cfg = model_.activeRobotConfig();
+    for (const sdk::StartPosition& sp : cfg.startPositions) {
+        if (sp.alliance != alliance) continue;
+        const int idx = static_cast<int>(joinStartOptions_.size());
+        joinStartOptions_.push_back(sp);
+        joinStartPosCombo_->addItem(QString::fromStdString(sp.label.empty() ? sp.id : sp.label), idx);
+    }
+}
+
 void MultiplayerDialog::refreshProjectControls() {
     const bool hasProj = model_.hasOpenProject();
     const QString label = hasProj ? model_.openProjectName()
@@ -349,6 +429,8 @@ void MultiplayerDialog::refreshProjectControls() {
     for (QLabel* lbl : {hostProjectLabel_, joinProjectLabel_}) {
         if (lbl) lbl->setText(label);
     }
+    refreshHostStartPositions();
+    refreshJoinStartPositions();
 }
 
 void MultiplayerDialog::updateHostConnectionFields() {

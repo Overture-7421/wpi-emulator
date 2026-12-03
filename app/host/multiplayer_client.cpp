@@ -175,6 +175,70 @@ void MultiplayerClient::setInputMap(core::match::ManualInputMap map) {
     if (ownManualBrain_) ownManualBrain_->setInputMap(opts_.inputMap);
 }
 
+Status MultiplayerClient::requestLobbySetup(std::optional<sdk::Alliance> alliance,
+                                            std::optional<sdk::RobotStartPose> startPose,
+                                            bool resetStartPose) {
+    std::lock_guard lock(mutex_);
+    if (state_ != ClientSessionState::Joined) {
+        return sdk::makeError(sdk::ErrorCode::InvalidState, "Not joined to a match");
+    }
+    if (opts_.role == ClientRole::Spectator) {
+        return sdk::makeError(sdk::ErrorCode::InvalidState, "Spectators do not have a robot");
+    }
+    if (matchPhase_ != core::match::MatchPhase::Lobby) {
+        return sdk::makeError(sdk::ErrorCode::InvalidState, "Alliance and starting position can only be changed in the lobby");
+    }
+    ClientLobbySetupMsg msg;
+    msg.changeAlliance = alliance.has_value();
+    msg.preferredAlliance = alliance.value_or(proto::allianceOf(assignedStation_));
+    msg.hasStartPose = startPose.has_value() && !resetStartPose;
+    if (msg.hasStartPose) msg.startPose = *startPose;
+    if (msg.hasStartPose && replica_) {
+        const Status localCheck = replica_->validateStartPose(
+            msg.preferredAlliance, msg.startPose, opts_.robotConfig.chassis, assignedRobotId_);
+        if (!localCheck) return localCheck;
+    }
+    return link_->sendToHost(msg);
+}
+
+std::vector<sdk::StartPosition> MultiplayerClient::legalStartPresets() const {
+    std::lock_guard lock(mutex_);
+    if (replica_) return replica_->legalStartPresets(opts_.robotConfig.chassis);
+    if (reg_.plugins != nullptr && !gamePluginId_.empty()) {
+        if (const sdk::IGameModule* mod = reg_.plugins->find(gamePluginId_)) {
+            return mod->legalStartPresets(opts_.robotConfig.chassis);
+        }
+    }
+    return {};
+}
+
+Status MultiplayerClient::validateLocalStartPose(sdk::Alliance alliance, const sdk::RobotStartPose& pose) const {
+    std::lock_guard lock(mutex_);
+    if (replica_) return replica_->validateStartPose(alliance, pose, opts_.robotConfig.chassis, assignedRobotId_);
+    if (reg_.plugins != nullptr && !gamePluginId_.empty()) {
+        if (const sdk::IGameModule* mod = reg_.plugins->find(gamePluginId_)) {
+            return mod->validateStartPose(alliance, pose, opts_.robotConfig.chassis);
+        }
+    }
+    return sdk::validateDefaultAllianceStartPose(alliance, pose, opts_.robotConfig.chassis, sdk::FieldFrame{});
+}
+
+sdk::RobotStartPose MultiplayerClient::currentStartPose() const {
+    std::lock_guard lock(mutex_);
+    if (replica_ && assignedRobotId_.valid()) return replica_->startPoseOf(assignedRobotId_);
+    return currentStartPose_;
+}
+
+std::string MultiplayerClient::lastSetupNotice() const {
+    std::lock_guard lock(mutex_);
+    return lastSetupNotice_;
+}
+
+void MultiplayerClient::clearSetupNotice() {
+    std::lock_guard lock(mutex_);
+    lastSetupNotice_.clear();
+}
+
 void MultiplayerClient::setLocalRobotHook(LocalRobotHook hook) {
     std::lock_guard lock(mutex_);
     localRobotHook_ = std::move(hook);
@@ -293,20 +357,27 @@ void MultiplayerClient::buildReplicaWorldLocked() {
 
     // Spawn own robot immediately
     if (assignedRobotId_.valid()) {
-        ensureRobotInReplicaLocked(assignedRobotId_, assignedStation_, opts_.displayName, opts_.robotConfig);
+        const auto spIt = knownStartPoses_.find(assignedRobotId_);
+        ensureRobotInReplicaLocked(assignedRobotId_, assignedStation_, opts_.displayName, opts_.robotConfig,
+                                   spIt != knownStartPoses_.end() ? std::optional(spIt->second) : opts_.preferredStartPose);
+        currentStartPose_ = replica_->startPoseOf(assignedRobotId_);
     }
     // Spawn any already-synced peers
     for (const auto& [rid, cfg] : knownSpecs_) {
         if (rid == assignedRobotId_ || !cfg) continue;
-        ensureRobotInReplicaLocked(rid, knownStations_[rid], knownNames_[rid], *cfg);
+        const auto spIt = knownStartPoses_.find(rid);
+        ensureRobotInReplicaLocked(rid, knownStations_[rid], knownNames_[rid], *cfg,
+                                   spIt != knownStartPoses_.end() ? std::optional(spIt->second) : std::nullopt);
     }
 }
 
 void MultiplayerClient::ensureRobotInReplicaLocked(RobotId id, proto::AllianceStation station,
-                                                   const std::string& name, const RobotConfig& cfg) {
+                                                   const std::string& name, const RobotConfig& cfg,
+                                                   const std::optional<sdk::RobotStartPose>& startPose) {
     if (!replica_ || !id.valid()) return;
     if (replica_->bodyOf(id).valid()) {
         (void)replica_->setRobotStation(id, station);
+        if (startPose) (void)replica_->setRobotStartPose(id, *startPose);
         return;
     }
     core::match::RobotSpawnSpec spec;
@@ -314,6 +385,7 @@ void MultiplayerClient::ensureRobotInReplicaLocked(RobotId id, proto::AllianceSt
     spec.displayName = name;
     spec.station = station;
     spec.config = cfg;
+    spec.startPose = startPose;
     spec.isLocal = (id == assignedRobotId_);
     if (spec.isLocal && opts_.role == ClientRole::SimplifiedPlayer) {
         auto brain = std::make_unique<core::match::ManualBrain>(opts_.inputMap);
@@ -357,7 +429,15 @@ void MultiplayerClient::handleRobotSpecSync(const RobotSpecSyncMsg& spec) {
     knownSpecs_[spec.robotId] = std::make_shared<const RobotConfig>(cfg);
     knownNames_[spec.robotId] = spec.displayName;
     knownStations_[spec.robotId] = spec.station;
-    if (replica_) ensureRobotInReplicaLocked(spec.robotId, spec.station, spec.displayName, cfg);
+    if (spec.hasStartPose) {
+        knownStartPoses_[spec.robotId] = spec.startPose;
+        if (spec.robotId == assignedRobotId_) currentStartPose_ = spec.startPose;
+    }
+    if (spec.robotId == assignedRobotId_) assignedStation_ = spec.station;
+    if (replica_) {
+        ensureRobotInReplicaLocked(spec.robotId, spec.station, spec.displayName, cfg,
+                                   spec.hasStartPose ? std::optional(spec.startPose) : std::nullopt);
+    }
 }
 
 void MultiplayerClient::applyMatchPhaseLocked(core::match::MatchPhase next) {
@@ -470,6 +550,10 @@ void MultiplayerClient::handleNetEvent(const wnet::ClientInboundEvent& ev) {
                 req.hasRejoinToken = true;
                 req.rejoinToken = *opts_.rejoinToken;
             }
+            if (opts_.preferredStartPose) {
+                req.hasStartPose = true;
+                req.startPose = *opts_.preferredStartPose;
+            }
             if (opts_.role != ClientRole::Spectator) {
                 req.robotConfigJson = encodeRobotJson(opts_.robotConfig);
                 if (opts_.role == ClientRole::SimplifiedPlayer) {
@@ -501,6 +585,14 @@ void MultiplayerClient::handleNetEvent(const wnet::ClientInboundEvent& ev) {
                 applyMatchPhaseLocked(static_cast<core::match::MatchPhase>(ros->matchPhase));
             } else if (const auto* sp = std::get_if<RobotSpecSyncMsg>(&ev.message)) {
                 handleRobotSpecSync(*sp);
+            } else if (const auto* res = std::get_if<LobbySetupResultMsg>(&ev.message)) {
+                assignedStation_ = res->assignedStation;
+                currentStartPose_ = res->effectiveStartPose;
+                lastSetupNotice_ = res->accepted ? std::string{} : res->detail;
+                if (replica_ && assignedRobotId_.valid()) {
+                    (void)replica_->setRobotStation(assignedRobotId_, assignedStation_);
+                    (void)replica_->setRobotStartPose(assignedRobotId_, currentStartPose_);
+                }
             } else if (const auto* mc = std::get_if<MatchControlMsg>(&ev.message)) {
                 applyMatchPhaseLocked(static_cast<core::match::MatchPhase>(mc->matchPhase));
                 gameSpecificMessage_ = mc->gameSpecificMessage;

@@ -37,6 +37,8 @@ private:
     void buildJoinTab(QWidget* tab);
     void updateHostConnectionFields();
     void updateJoinServerFields();
+    void refreshHostStartPositions();
+    void refreshJoinStartPositions();
     void refreshProjectControls();
     void refreshUi();
 
@@ -52,6 +54,9 @@ private:
     QSpinBox* relayPortSpin_ = nullptr;
     QLineEdit* directAdvertiseEdit_ = nullptr;
     QComboBox* gameCombo_ = nullptr;
+    QComboBox* hostAllianceCombo_ = nullptr;
+    QComboBox* hostStartPosCombo_ = nullptr;
+    std::vector<sdk::StartPosition> hostStartOptions_;
     QLabel* hostProjectLabel_ = nullptr;
     QCheckBox* spectatorsCheck_ = nullptr;
     QPushButton* hostToggleBtn_ = nullptr;
@@ -75,6 +80,8 @@ private:
     QLineEdit* joinNameEdit_ = nullptr;
     QLineEdit* joinInviteEdit_ = nullptr;
     QComboBox* joinAllianceCombo_ = nullptr;
+    QComboBox* joinStartPosCombo_ = nullptr;
+    std::vector<sdk::StartPosition> joinStartOptions_;
     QComboBox* joinServerCombo_ = nullptr;
     QWidget* joinCustomServerRow_ = nullptr;
     QLineEdit* joinCustomHostEdit_ = nullptr;

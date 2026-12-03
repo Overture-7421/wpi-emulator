@@ -6,6 +6,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -209,6 +210,20 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
                          &MultiplayerPanelModel::returnToLobby);
         QObject::connect(dsPanel, &runview::DriverStationPanel::clientReadyToggled, &mp,
                          &MultiplayerPanelModel::setClientReady);
+        QObject::connect(runPage, &runview::RunPage::multiplayerAllianceRequested, &mp,
+                         [&mp, runPage](sdk::Alliance alliance) {
+                             if (auto st = mp.setLocalAlliance(alliance); !st) {
+                                 QMessageBox::warning(runPage, QObject::tr("Alliance"),
+                                                      QString::fromStdString(st.error().message));
+                             }
+                         });
+        QObject::connect(runPage, &runview::RunPage::multiplayerStartPoseRequested, &mp,
+                         [&mp, runPage](bool useDefault, sdk::RobotStartPose pose, QString optionId) {
+                             if (auto st = mp.setLocalStartPose(useDefault, pose, optionId); !st) {
+                                 QMessageBox::warning(runPage, QObject::tr("Starting Position"),
+                                                      QString::fromStdString(st.error().message));
+                             }
+                         });
 
         const auto syncMultiplayerRunUi = [&mp, mpBar, roleScoreLabel, codeEdit, copyBtn, statusLabel, leaveBtn,
                                            runPage]() {
@@ -240,6 +255,31 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
             rs.stationText = formatStationText(mp.localStation());
             runPage->setRemoteDriverStationState(rs);
 
+            runview::MultiplayerLobbySetupState setup;
+            setup.visible = true;
+            setup.editable = (phase == core::match::MatchPhase::Lobby);
+            setup.alliance = sdk::proto::allianceOf(mp.localStation());
+            setup.currentPose = mp.localStartPose();
+            setup.selectedOptionId = mp.selectedStartOptionId();
+            setup.notice = mp.setupNotice();
+            setup.validatePose = [&mp](sdk::Alliance a, const sdk::RobotStartPose& p) {
+                return mp.validateActiveStartPose(a, p);
+            };
+            for (const sdk::StartPosition& sp : mp.activeLegalStartPresets()) {
+                setup.options.push_back({QString::fromStdString(sp.id),
+                                         QString::fromStdString(sp.label.empty() ? sp.id : sp.label), sp.alliance,
+                                         sp.pose, true, true, {}});
+            }
+            const sdk::RobotConfig cfg = mp.activeRobotConfig();
+            for (const sdk::StartPosition& sp : cfg.startPositions) {
+                const auto check = mp.validateActiveStartPose(sp.alliance, sp.pose);
+                setup.options.push_back({QString::fromStdString(sp.id),
+                                         QString::fromStdString(sp.label.empty() ? sp.id : sp.label), sp.alliance,
+                                         sp.pose, false, check.ok(),
+                                         check.ok() ? QString() : QString::fromStdString(check.error().message)});
+            }
+            runPage->setMultiplayerLobbySetup(setup);
+
             const auto entries = mp.roster();
             int players = 0;
             int readyPlayers = 0;
@@ -265,12 +305,14 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
                                                                   : QObject::tr("Copy Invite"));
                 }
             }
-            statusLabel->setText(
+            QString statusText =
                 isHost ? QObject::tr("Players: %1/6 (%2 ready) • %3")
                              .arg(players)
                              .arg(readyPlayers)
                              .arg(mp.localRobotStatusText())
-                       : QObject::tr("%1 • %2").arg(mp.clientStatusText(), mp.localRobotStatusText()));
+                       : QObject::tr("%1 • %2").arg(mp.clientStatusText(), mp.localRobotStatusText());
+            if (!setup.notice.isEmpty()) statusText += QStringLiteral(" • %1").arg(setup.notice);
+            statusLabel->setText(statusText);
             leaveBtn->setText(isHost ? QObject::tr("Close Room") : QObject::tr("Leave Match"));
         };
         syncMultiplayerRunUi();

@@ -20,7 +20,8 @@ sdk::Status RemoteRuntimeHost::connectMatch(const net::InviteLink& invite, const
                                             sdk::net::ClientRole role, sdk::Alliance preferredAlliance,
                                             const sdk::RobotConfig& robotConfig,
                                             const core::match::ManualInputMap& inputMap,
-                                            std::optional<std::array<std::uint8_t, 16>> rejoinToken) {
+                                            std::optional<std::array<std::uint8_t, 16>> rejoinToken,
+                                            std::optional<sdk::RobotStartPose> preferredStartPose) {
     disconnectMatch();
 
     localConfig_ = std::make_shared<const sdk::RobotConfig>(robotConfig);
@@ -28,6 +29,7 @@ sdk::Status RemoteRuntimeHost::connectMatch(const net::InviteLink& invite, const
     lastDisplayName_ = displayName;
     lastRole_ = role;
     lastAlliance_ = preferredAlliance;
+    lastPreferredStartPose_ = preferredStartPose;
     lastRobotConfig_ = robotConfig;
     lastInputMap_ = inputMap;
     hasLastJoin_ = true;
@@ -38,6 +40,7 @@ sdk::Status RemoteRuntimeHost::connectMatch(const net::InviteLink& invite, const
     opts.displayName = displayName.toStdString();
     opts.role = role;
     opts.preferredAlliance = preferredAlliance;
+    opts.preferredStartPose = preferredStartPose;
     opts.robotConfig = robotConfig;
     opts.inputMap = inputMap;
     opts.rejoinToken = rejoinToken;
@@ -83,7 +86,7 @@ void RemoteRuntimeHost::disconnectMatch() {
 bool RemoteRuntimeHost::rejoinLastMatch() {
     if (!hasLastJoin_) return false;
     return connectMatch(lastInvite_, lastDisplayName_, lastRole_, lastAlliance_, lastRobotConfig_, lastInputMap_,
-                        savedRejoinToken_)
+                        savedRejoinToken_, lastPreferredStartPose_)
         .ok();
 }
 
@@ -96,6 +99,37 @@ void RemoteRuntimeHost::setReady(bool ready) {
 void RemoteRuntimeHost::setInputMap(const core::match::ManualInputMap& map) {
     lastInputMap_ = map;
     if (client_) client_->setInputMap(map);
+}
+
+sdk::Status RemoteRuntimeHost::requestLobbySetup(std::optional<sdk::Alliance> alliance,
+                                                 std::optional<sdk::RobotStartPose> startPose,
+                                                 bool resetStartPose) {
+    if (!client_) return sdk::makeError(sdk::ErrorCode::InvalidState, "Not connected");
+    client_->clearSetupNotice();
+    const auto st = client_->requestLobbySetup(alliance, startPose, resetStartPose);
+    emit matchStateChanged();
+    return st;
+}
+
+std::vector<sdk::StartPosition> RemoteRuntimeHost::legalStartPresets() const {
+    return client_ ? client_->legalStartPresets() : std::vector<sdk::StartPosition>{};
+}
+
+sdk::Status RemoteRuntimeHost::validateStartPose(sdk::Alliance alliance, const sdk::RobotStartPose& pose) const {
+    if (!client_) return sdk::makeError(sdk::ErrorCode::InvalidState, "Not connected");
+    return client_->validateLocalStartPose(alliance, pose);
+}
+
+sdk::RobotStartPose RemoteRuntimeHost::currentStartPose() const {
+    return client_ ? client_->currentStartPose() : sdk::RobotStartPose{};
+}
+
+QString RemoteRuntimeHost::lastSetupNotice() const {
+    return client_ ? QString::fromStdString(client_->lastSetupNotice()) : QString();
+}
+
+void RemoteRuntimeHost::clearSetupNotice() {
+    if (client_) client_->clearSetupNotice();
 }
 
 host::ClientSessionState RemoteRuntimeHost::sessionState() const {

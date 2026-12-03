@@ -862,3 +862,113 @@ TEST_CASE("2026 multiplayer client never accumulates duplicate/phantom fuel bodi
     CHECK(clientEnts.size() == hostEnts.size());
     CHECK(sortedIds(clientEnts) == sortedIds(hostEnts));
 }
+
+TEST_CASE("2026 REBUILT legal starting positions: players select alliance & legal start pose and host rejects illegal ones") {
+    E2ERegistries reg;
+    const sdk::IGameModule* mod2026 = reg.plugins.find("game_2026");
+    REQUIRE(mod2026 != nullptr);
+
+    // 1. Validate 2026 REBUILT G303 rules directly across multiple chassis sizes
+    for (float sizeM : {0.65f, 0.75f, 0.92f}) {
+        sdk::ChassisSpec ch;
+        ch.sizeM = {sizeM, sizeM, 0.22f};
+        const auto presets = mod2026->legalStartPresets(ch);
+        REQUIRE(presets.size() == 10);
+        for (const sdk::StartPosition& sp : presets) {
+            INFO("preset=", sp.id, " size=", sizeM);
+            CHECK(mod2026->validateStartPose(sp.alliance, sp.pose, ch).ok());
+            // A Blue preset must be rejected for Red alliance and vice versa
+            const sdk::Alliance opposite = sp.alliance == sdk::Alliance::Blue ? sdk::Alliance::Red : sdk::Alliance::Blue;
+            CHECK_FALSE(mod2026->validateStartPose(opposite, sp.pose, ch).ok());
+        }
+        // Illegal placements: back against alliance wall (off starting line), neutral zone, inside Hub, on Bump, out of bounds
+        CHECK_FALSE(mod2026->validateStartPose(sdk::Alliance::Blue, {1.5f, 4.0f, 0.f}, ch).ok());
+        CHECK_FALSE(mod2026->validateStartPose(sdk::Alliance::Blue, {8.2f, 4.0f, 0.f}, ch).ok());
+        CHECK_FALSE(mod2026->validateStartPose(sdk::Alliance::Blue, {4.35f, 4.035f, 0.f}, ch).ok());  // Hub contact
+        CHECK_FALSE(mod2026->validateStartPose(sdk::Alliance::Blue, {4.20f, 2.50f, 0.f}, ch).ok());   // Bump contact
+        CHECK_FALSE(mod2026->validateStartPose(sdk::Alliance::Blue, {4.00f, 0.05f, 0.f}, ch).ok());   // Outside guardrail
+    }
+
+    // 2. End-to-end multiplayer lobby: join with legal pose, switch alliance, pick legal preset, reject illegal & overlapping poses
+    ManualWallClock clock;
+    net::ImpairedPacketHub hub(clock, {});
+
+    const sdk::RobotConfig bot = makeSwerveBot();
+    const auto presets = mod2026->legalStartPresets(bot.chassis);
+    auto findPreset = [&](std::string_view id) {
+        for (const auto& sp : presets)
+            if (sp.id == id) return sp.pose;
+        REQUIRE(false);
+        return sdk::RobotStartPose{};
+    };
+
+    const sdk::RobotStartPose blueCenter = findPreset("blue_center");
+    const sdk::RobotStartPose blueRightTrench = findPreset("blue_right_trench");
+    const sdk::RobotStartPose redCenter = findPreset("red_center");
+
+    HostMatchOptions hopts;
+    hopts.appVersion = "1.0.0";
+    hopts.hostDisplayName = "Host";
+    hopts.hostStation = sdk::proto::AllianceStation::Blue1;
+    hopts.hostStartPose = blueCenter;
+    hopts.hostRobotConfig = bot;
+    hopts.gamePluginId = "game_2026";
+    hopts.socket = hub.bind("10.0.9.1", 7900);
+    hopts.wallClock = &clock;
+    auto host = MultiplayerHost::create(reg.view(), std::move(hopts)).value();
+    CHECK(host->hostStartPose().xM == doctest::Approx(blueCenter.xM));
+    CHECK(host->hostStartPose().yM == doctest::Approx(blueCenter.yM));
+
+    const auto invite = net::InviteLink::parse(host->inviteLinkString()).value();
+    ClientMatchOptions copts;
+    copts.invite = invite;
+    copts.appVersion = "1.0.0";
+    copts.displayName = "Joiner";
+    copts.role = sdk::net::ClientRole::SimplifiedPlayer;
+    copts.preferredAlliance = sdk::Alliance::Blue;
+    copts.preferredStartPose = blueRightTrench;
+    copts.robotConfig = bot;
+    copts.inputMap = core::match::ManualInputMap::defaultFor(bot);
+    copts.socket = hub.bind("10.0.9.2", 7901);
+    copts.wallClock = &clock;
+    auto client = MultiplayerClient::create(reg.view(), std::move(copts)).value();
+
+    auto pump = [&](int steps) {
+        for (int i = 0; i < steps; ++i) {
+            clock.advance(std::chrono::milliseconds{10});
+            host->stepOnce(false);
+            client->stepOnce(false);
+        }
+    };
+    pump(60);
+    REQUIRE(client->sessionState() == ClientSessionState::Joined);
+    CHECK(sdk::proto::allianceOf(client->assignedStation()) == sdk::Alliance::Blue);
+    CHECK(client->currentStartPose().xM == doctest::Approx(blueRightTrench.xM));
+    CHECK(client->currentStartPose().yM == doctest::Approx(blueRightTrench.yM));
+
+    // Illegal: trying to overlap Host's blueCenter start pose is rejected
+    CHECK_FALSE(client->requestLobbySetup(std::nullopt, blueCenter).ok());
+    // Illegal: trying to start in Neutral Zone (off starting line) is rejected
+    CHECK_FALSE(client->requestLobbySetup(std::nullopt, sdk::RobotStartPose{8.2f, 4.0f, 0.f}).ok());
+
+    // Legal: switch alliance to Red and pick Red Center in Lobby!
+    REQUIRE(client->requestLobbySetup(sdk::Alliance::Red, redCenter).ok());
+    pump(40);
+    CHECK(sdk::proto::allianceOf(client->assignedStation()) == sdk::Alliance::Red);
+    CHECK(client->currentStartPose().xM == doctest::Approx(redCenter.xM));
+    CHECK(client->currentStartPose().yM == doctest::Approx(redCenter.yM));
+    CHECK(client->lastSetupNotice().empty());
+
+    // Host verifies the client robot physically moved onto the Red Center start pose
+    const sdk::RobotStartPose hostSeenClientPose = host->world().startPoseOf(client->assignedRobotId());
+    CHECK(hostSeenClientPose.xM == doctest::Approx(redCenter.xM));
+    CHECK(hostSeenClientPose.yM == doctest::Approx(redCenter.yM));
+
+    // Once match starts, lobby alliance / start pose changes are rejected!
+    client->setReady(true);
+    pump(30);
+    REQUIRE(host->startMatch());
+    pump(20);
+    CHECK_FALSE(client->requestLobbySetup(sdk::Alliance::Blue, std::nullopt).ok());
+    CHECK_FALSE(host->setHostAlliance(sdk::Alliance::Red).ok());
+}

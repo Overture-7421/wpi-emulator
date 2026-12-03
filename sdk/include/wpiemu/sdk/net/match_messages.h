@@ -10,6 +10,7 @@
 #include <variant>
 #include <vector>
 
+#include "wpiemu/sdk/config/start_position.h"
 #include "wpiemu/sdk/core/ids.h"
 #include "wpiemu/sdk/core/math.h"
 #include "wpiemu/sdk/core/units.h"
@@ -82,6 +83,8 @@ enum class MatchMessageType : std::uint8_t {
     ClientActuatorFrame = 13,
     WorldCoreSnapshot = 14,
     WorldEntityChunk = 15,
+    ClientLobbySetup = 16,
+    LobbySetupResult = 17,
 };
 
 struct MatchTimelineWire {
@@ -99,6 +102,8 @@ struct JoinRequestMsg {
     Alliance preferredAlliance = Alliance::Blue;
     std::array<std::uint8_t, 16> rejoinToken{};
     bool hasRejoinToken = false;
+    bool hasStartPose = false;
+    RobotStartPose startPose;
     std::string robotConfigJson;
     std::string manualInputMapJson;
 };
@@ -142,6 +147,22 @@ struct RobotSpecSyncMsg {
     proto::AllianceStation station = proto::AllianceStation::Red1;
     std::string displayName;
     std::string robotConfigJson;
+    bool hasStartPose = false;
+    RobotStartPose startPose;
+};
+
+struct ClientLobbySetupMsg {
+    bool changeAlliance = false;
+    Alliance preferredAlliance = Alliance::Blue;
+    bool hasStartPose = false;
+    RobotStartPose startPose;
+};
+
+struct LobbySetupResultMsg {
+    bool accepted = true;
+    proto::AllianceStation assignedStation = proto::AllianceStation::Blue1;
+    RobotStartPose effectiveStartPose;
+    std::string detail;
 };
 
 struct ReadyStateMsg {
@@ -266,7 +287,9 @@ using MatchMessage = std::variant<
     ClientInputFrameMsg,
     ClientActuatorFrameMsg,
     WorldCoreSnapshotMsg,
-    WorldEntityChunkMsg>;
+    WorldEntityChunkMsg,
+    ClientLobbySetupMsg,
+    LobbySetupResultMsg>;
 
 // Reliable-ordered (Ch 0) vs unreliable-sequenced (Ch 1/2).
 inline bool isReliableMatchMessage(const MatchMessage& msg) {

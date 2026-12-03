@@ -46,6 +46,7 @@ struct HostMatchOptions {
     std::string appVersion = "0.0.0";
     std::string hostDisplayName = "Host";
     sdk::proto::AllianceStation hostStation = sdk::proto::AllianceStation::Blue1;
+    std::optional<sdk::RobotStartPose> hostStartPose;
     sdk::RobotConfig hostRobotConfig;
     std::string gamePluginId;  // empty = plain default field
     core::match::MatchTimelineConfig timeline;
@@ -95,6 +96,11 @@ public:
     void setHostReady(bool ready);
     void setSpectatorsEnabled(bool enabled);
     bool assignStation(sdk::net::PeerId peerId, sdk::proto::AllianceStation station);
+    sdk::Status setHostAlliance(sdk::Alliance alliance);
+    sdk::Status setHostStartPose(const std::optional<sdk::RobotStartPose>& pose);
+    sdk::RobotStartPose hostStartPose() const;
+    std::vector<sdk::StartPosition> legalStartPresetsForHost() const;
+    sdk::Status validateStartPoseForHost(sdk::Alliance alliance, const sdk::RobotStartPose& pose) const;
     bool kickPeer(sdk::net::PeerId peerId);
     bool allPlayersReady() const;
     bool startMatch();   // requires Lobby/Ended and allPlayersReady()
@@ -143,8 +149,11 @@ private:
 
     void handleNetEvent(const net::HostInboundEvent& ev);
     void handleJoinRequest(sdk::net::PeerId peerId, const sdk::net::JoinRequestMsg& req);
+    void handleClientLobbySetup(sdk::net::PeerId peerId, const sdk::net::ClientLobbySetupMsg& msg);
     void handleDisconnect(sdk::net::PeerId peerId);
     std::optional<sdk::proto::AllianceStation> pickFreeStation(sdk::Alliance preferred) const;
+    std::optional<sdk::proto::AllianceStation> pickFreeStationOn(sdk::Alliance alliance,
+                                                                 sdk::net::PeerId ignorePeer = 0) const;
     bool stationOccupied(sdk::proto::AllianceStation station, sdk::net::PeerId ignorePeer = 0) const;
     std::size_t activeSpectatorCount() const;
     void broadcastRosterLocked();

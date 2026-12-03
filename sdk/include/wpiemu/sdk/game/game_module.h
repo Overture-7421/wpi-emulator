@@ -88,6 +88,17 @@ public:
     // other. Default: unknown (no symmetry).
     virtual FieldFrame fieldFrame() const { return {}; }
 
+    // Validates whether `pose` is a legal pre-match starting placement for a robot on `alliance` under this
+    // season's game manual. Default: inside the field on the alliance's half.
+    virtual Status validateStartPose(Alliance alliance, const RobotStartPose& pose,
+                                     const ChassisSpec& chassis) const {
+        return validateDefaultAllianceStartPose(alliance, pose, chassis, fieldFrame());
+    }
+
+    // Optional season-provided legal starting presets sized for `chassis` (both alliances).
+    // Empty means callers fall back to generic alliance-station defaults.
+    virtual std::vector<StartPosition> legalStartPresets(const ChassisSpec& /*chassis*/) const { return {}; }
+
     // Cross-cutting game logic hook after IGameState::step each tick (e.g. match timer phases).
     virtual void onTick(SimContext& /*ctx*/, double /*dtSeconds*/) {}
 };

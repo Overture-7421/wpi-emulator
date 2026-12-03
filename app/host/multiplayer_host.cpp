@@ -147,6 +147,12 @@ Status MultiplayerHost::init() {
     hostSpec.displayName = opts_.hostDisplayName.empty() ? "Host" : opts_.hostDisplayName;
     hostSpec.station = opts_.hostStation;
     hostSpec.config = opts_.hostRobotConfig;
+    if (opts_.hostStartPose &&
+        world_->validateStartPose(proto::allianceOf(opts_.hostStation), *opts_.hostStartPose,
+                                  opts_.hostRobotConfig.chassis)
+            .ok()) {
+        hostSpec.startPose = *opts_.hostStartPose;
+    }
     hostSpec.isLocal = true;
     hostConfigJson_ = encodeConfigJson(hostSpec.config);
     if (opts_.hostActuatorSource) {
@@ -230,14 +236,17 @@ bool MultiplayerHost::stationOccupied(proto::AllianceStation station, PeerId ign
     return false;
 }
 
-std::optional<proto::AllianceStation> MultiplayerHost::pickFreeStation(Alliance preferred) const {
-    for (Alliance a : {preferred, otherAlliance(preferred)}) {
-        for (int num = 1; num <= 3; ++num) {
-            const auto st = proto::stationOf(a, num);
-            if (!stationOccupied(st)) return st;
-        }
+std::optional<proto::AllianceStation> MultiplayerHost::pickFreeStationOn(Alliance alliance, PeerId ignorePeer) const {
+    for (int num = 1; num <= 3; ++num) {
+        const auto st = proto::stationOf(alliance, num);
+        if (!stationOccupied(st, ignorePeer)) return st;
     }
     return std::nullopt;
+}
+
+std::optional<proto::AllianceStation> MultiplayerHost::pickFreeStation(Alliance preferred) const {
+    if (const auto st = pickFreeStationOn(preferred)) return st;
+    return pickFreeStationOn(otherAlliance(preferred));
 }
 
 std::size_t MultiplayerHost::activeSpectatorCount() const {
@@ -254,6 +263,8 @@ bool MultiplayerHost::assignStation(PeerId peerId, proto::AllianceStation statio
     if (peerId == kHostPeerId) {
         opts_.hostStation = station;
         (void)world_->setRobotStation(hostRobotId_, station);
+        link_->broadcastReliable(RobotSpecSyncMsg{hostRobotId_, opts_.hostStation, opts_.hostDisplayName,
+                                                  hostConfigJson_, true, world_->startPoseOf(hostRobotId_)});
         broadcastRosterLocked();
         return true;
     }
@@ -261,8 +272,65 @@ bool MultiplayerHost::assignStation(PeerId peerId, proto::AllianceStation statio
     if (it == peers_.end() || it->second.role == ClientRole::Spectator) return false;
     it->second.station = station;
     (void)world_->setRobotStation(it->second.robotId, station);
+    link_->broadcastReliable(RobotSpecSyncMsg{it->second.robotId, it->second.station, it->second.displayName,
+                                              it->second.robotConfigJson, true,
+                                              world_->startPoseOf(it->second.robotId)});
     broadcastRosterLocked();
     return true;
+}
+
+Status MultiplayerHost::setHostAlliance(Alliance alliance) {
+    std::lock_guard lock(mutex_);
+    if (controller_->active()) {
+        return makeError(ErrorCode::InvalidState, "Cannot change alliance while a match is running");
+    }
+    if (proto::allianceOf(opts_.hostStation) == alliance) return okStatus();
+    const auto nextStation = pickFreeStationOn(alliance, kHostPeerId);
+    if (!nextStation) {
+        return makeError(ErrorCode::InvalidState, "Requested alliance is full (3/3)");
+    }
+    opts_.hostStation = *nextStation;
+    (void)world_->setRobotStation(hostRobotId_, opts_.hostStation);
+    link_->broadcastReliable(RobotSpecSyncMsg{hostRobotId_, opts_.hostStation, opts_.hostDisplayName, hostConfigJson_,
+                                              true, world_->startPoseOf(hostRobotId_)});
+    broadcastRosterLocked();
+    snapshotSlot_.publish(world_->buildSnapshot(false, controller_->snapshotInfo(), hostRobotId_));
+    return okStatus();
+}
+
+Status MultiplayerHost::setHostStartPose(const std::optional<sdk::RobotStartPose>& pose) {
+    std::lock_guard lock(mutex_);
+    if (controller_->active()) {
+        return makeError(ErrorCode::InvalidState, "Cannot change starting position while a match is running");
+    }
+    if (pose) {
+        const auto* cfg = world_->configOf(hostRobotId_);
+        const Status st = world_->validateStartPose(proto::allianceOf(opts_.hostStation), *pose,
+                                                    cfg ? cfg->chassis : opts_.hostRobotConfig.chassis, hostRobotId_);
+        if (!st) return st;
+    }
+    (void)world_->setRobotStartPose(hostRobotId_, pose);
+    link_->broadcastReliable(RobotSpecSyncMsg{hostRobotId_, opts_.hostStation, opts_.hostDisplayName, hostConfigJson_,
+                                              true, world_->startPoseOf(hostRobotId_)});
+    snapshotSlot_.publish(world_->buildSnapshot(false, controller_->snapshotInfo(), hostRobotId_));
+    return okStatus();
+}
+
+sdk::RobotStartPose MultiplayerHost::hostStartPose() const {
+    std::lock_guard lock(mutex_);
+    return world_->startPoseOf(hostRobotId_);
+}
+
+std::vector<sdk::StartPosition> MultiplayerHost::legalStartPresetsForHost() const {
+    std::lock_guard lock(mutex_);
+    const auto* cfg = world_->configOf(hostRobotId_);
+    return world_->legalStartPresets(cfg ? cfg->chassis : opts_.hostRobotConfig.chassis);
+}
+
+Status MultiplayerHost::validateStartPoseForHost(Alliance alliance, const sdk::RobotStartPose& pose) const {
+    std::lock_guard lock(mutex_);
+    const auto* cfg = world_->configOf(hostRobotId_);
+    return world_->validateStartPose(alliance, pose, cfg ? cfg->chassis : opts_.hostRobotConfig.chassis, hostRobotId_);
 }
 
 bool MultiplayerHost::kickPeer(PeerId peerId) {
@@ -534,6 +602,17 @@ void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req
     spawn.isLocal = false;
     spawn.connected = true;
     spawn.actuatorSource = std::move(actSrc);
+
+    std::string startPoseNotice;
+    if (req.hasStartPose) {
+        const Status st = world_->validateStartPose(proto::allianceOf(*freeStation), req.startPose, clientCfg.chassis);
+        if (st.ok()) {
+            spawn.startPose = req.startPose;
+        } else {
+            startPoseNotice = "Requested starting position adjusted to game default: " + st.error().message;
+        }
+    }
+
     auto ridRes = world_->addRobot(std::move(spawn));
     if (!ridRes) {
         reject(JoinRejectReason::InvalidRobotSpec, "could not build remote robot: " + ridRes.error().message);
@@ -565,14 +644,77 @@ void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req
     acc.hostSignPublicKey = link_->hostSignPublicKey();
     (void)link_->sendToPeer(peerId, acc);
 
+    const sdk::RobotStartPose effectiveStart = world_->startPoseOf(slot.robotId);
+    if (!startPoseNotice.empty()) {
+        (void)link_->sendToPeer(peerId, LobbySetupResultMsg{false, slot.station, effectiveStart, startPoseNotice});
+    }
+
     // Broadcast this new robot's spec to existing peers, and send existing robot specs to the new peer
-    const RobotSpecSyncMsg newSpec{slot.robotId, slot.station, slot.displayName, slot.robotConfigJson};
+    const RobotSpecSyncMsg newSpec{slot.robotId, slot.station, slot.displayName, slot.robotConfigJson, true,
+                                   effectiveStart};
     link_->broadcastReliable(newSpec);
     peers_.emplace(peerId, std::move(slot));
     broadcaster_.reset();
     syncAllRobotSpecsToPeerLocked(peerId);
     broadcastRosterLocked();
     broadcastMatchControlLocked();
+}
+
+void MultiplayerHost::handleClientLobbySetup(PeerId peerId, const ClientLobbySetupMsg& msg) {
+    const auto it = peers_.find(peerId);
+    if (it == peers_.end() || it->second.role == ClientRole::Spectator || !it->second.robotId.valid()) return;
+    PeerSlot& slot = it->second;
+    const sdk::RobotStartPose currentStart = world_->startPoseOf(slot.robotId);
+
+    auto sendResult = [&](bool accepted, proto::AllianceStation station, const sdk::RobotStartPose& pose,
+                          std::string detail) {
+        (void)link_->sendToPeer(peerId, LobbySetupResultMsg{accepted, station, pose, std::move(detail)});
+    };
+
+    if (controller_->active()) {
+        sendResult(false, slot.station, currentStart, "Cannot change alliance or starting position during a match");
+        return;
+    }
+
+    proto::AllianceStation targetStation = slot.station;
+    if (msg.changeAlliance && msg.preferredAlliance != proto::allianceOf(slot.station)) {
+        const auto nextStation = pickFreeStationOn(msg.preferredAlliance, peerId);
+        if (!nextStation) {
+            sendResult(false, slot.station, currentStart, "Requested alliance is full (3/3)");
+            return;
+        }
+        targetStation = *nextStation;
+    }
+
+    const Alliance targetAlliance = proto::allianceOf(targetStation);
+    const auto* cfg = world_->configOf(slot.robotId);
+    if (msg.hasStartPose) {
+        if (!cfg) {
+            sendResult(false, slot.station, currentStart, "Robot configuration unavailable");
+            return;
+        }
+        const Status st = world_->validateStartPose(targetAlliance, msg.startPose, cfg->chassis, slot.robotId);
+        if (!st) {
+            sendResult(false, slot.station, currentStart, st.error().message);
+            return;
+        }
+    }
+
+    if (targetStation != slot.station) {
+        slot.station = targetStation;
+        (void)world_->setRobotStation(slot.robotId, slot.station);
+    }
+    if (msg.hasStartPose) {
+        (void)world_->setRobotStartPose(slot.robotId, msg.startPose);
+    } else if (!msg.changeAlliance) {
+        (void)world_->setRobotStartPose(slot.robotId, std::nullopt);
+    }
+
+    const sdk::RobotStartPose finalStart = world_->startPoseOf(slot.robotId);
+    link_->broadcastReliable(RobotSpecSyncMsg{slot.robotId, slot.station, slot.displayName, slot.robotConfigJson, true,
+                                              finalStart});
+    broadcastRosterLocked();
+    sendResult(true, slot.station, finalStart, {});
 }
 
 void MultiplayerHost::handleDisconnect(PeerId peerId) {
@@ -615,6 +757,8 @@ void MultiplayerHost::handleNetEvent(const wnet::HostInboundEvent& ev) {
                     it->second.ready = rs->ready;
                     broadcastRosterLocked();
                 }
+            } else if (const auto* setup = std::get_if<ClientLobbySetupMsg>(&ev.message)) {
+                handleClientLobbySetup(ev.peerId, *setup);
             } else if (const auto* ping = std::get_if<ClockPingMsg>(&ev.message)) {
                 const auto hostWallUs = std::chrono::duration_cast<std::chrono::microseconds>(
                                             wallClock_.now().time_since_epoch())
@@ -644,15 +788,18 @@ void MultiplayerHost::handleNetEvent(const wnet::HostInboundEvent& ev) {
 }
 
 void MultiplayerHost::syncAllRobotSpecsToPeerLocked(PeerId peerId) {
-    (void)link_->sendToPeer(peerId, RobotSpecSyncMsg{hostRobotId_, opts_.hostStation, opts_.hostDisplayName, hostConfigJson_});
+    (void)link_->sendToPeer(peerId, RobotSpecSyncMsg{hostRobotId_, opts_.hostStation, opts_.hostDisplayName,
+                                                     hostConfigJson_, true, world_->startPoseOf(hostRobotId_)});
     for (const auto& [pid, p] : peers_) {
         if (p.role != ClientRole::Spectator && p.robotId.valid()) {
-            (void)link_->sendToPeer(peerId, RobotSpecSyncMsg{p.robotId, p.station, p.displayName, p.robotConfigJson});
+            (void)link_->sendToPeer(peerId, RobotSpecSyncMsg{p.robotId, p.station, p.displayName, p.robotConfigJson,
+                                                             true, world_->startPoseOf(p.robotId)});
         }
     }
     for (const PeerSlot& d : disconnectedSlots_) {
         if (d.role != ClientRole::Spectator && d.robotId.valid()) {
-            (void)link_->sendToPeer(peerId, RobotSpecSyncMsg{d.robotId, d.station, d.displayName, d.robotConfigJson});
+            (void)link_->sendToPeer(peerId, RobotSpecSyncMsg{d.robotId, d.station, d.displayName, d.robotConfigJson,
+                                                             true, world_->startPoseOf(d.robotId)});
         }
     }
 }

@@ -106,6 +106,7 @@ struct MatchWorld::RobotSlot {
     bool connected = true;
     std::shared_ptr<RobotConfig> config;
     std::optional<RobotStartPose> startOverride;
+    RobotStartPose resolvedStartPose;
 
     runtime::DeviceHub hub;
     runtime::BatteryModel battery;
@@ -214,9 +215,87 @@ Status MatchWorld::init(MatchWorldParts& parts) {
 }
 
 Pose3 MatchWorld::spawnPoseFor(const RobotSlot& r) const {
-    const RobotStartPose start =
-        r.startOverride ? *r.startOverride : defaultStationStartPose(r.station, fieldFrame_);
-    return Pose3{{start.xM, start.yM, r.chassis.spawnPose.position.z}, Quat::fromYaw(start.headingRad)};
+    return Pose3{{r.resolvedStartPose.xM, r.resolvedStartPose.yM, r.chassis.spawnPose.position.z},
+                 Quat::fromYaw(r.resolvedStartPose.headingRad)};
+}
+
+std::vector<StartPosition> MatchWorld::legalStartPresets(const ChassisSpec& chassis) const {
+    if (module_ != nullptr) return module_->legalStartPresets(chassis);
+    return {};
+}
+
+RobotStartPose MatchWorld::defaultStartPoseFor(proto::AllianceStation station, const ChassisSpec& chassis,
+                                               RobotId ignoreRobot) const {
+    const Alliance alliance = proto::allianceOf(station);
+    const int num = proto::stationNumberOf(station);  // 1..3
+    const auto presets = legalStartPresets(chassis);
+    std::vector<RobotStartPose> candidates;
+    for (const StartPosition& sp : presets) {
+        if (sp.alliance == alliance) candidates.push_back(sp.pose);
+    }
+    if (!candidates.empty()) {
+        // Prefer widely separated slots (e.g. indices 0, 2, 4 when 5 presets exist) first, then any remaining free preset.
+        const std::size_t n = candidates.size();
+        const std::size_t preferred =
+            (n >= 5) ? static_cast<std::size_t>((num - 1) * 2) : static_cast<std::size_t>(num - 1) % n;
+        if (validateStartPose(alliance, candidates[preferred], chassis, ignoreRobot).ok()) {
+            return candidates[preferred];
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::size_t idx = (preferred + i) % n;
+            if (validateStartPose(alliance, candidates[idx], chassis, ignoreRobot).ok()) {
+                return candidates[idx];
+            }
+        }
+        return candidates[preferred];
+    }
+    return defaultStationStartPose(station, fieldFrame_);
+}
+
+Status MatchWorld::validateStartPose(Alliance alliance, const RobotStartPose& pose,
+                                     const ChassisSpec& chassis, RobotId ignoreRobot) const {
+    const Status gameCheck = module_ != nullptr
+                                 ? module_->validateStartPose(alliance, pose, chassis)
+                                 : validateDefaultAllianceStartPose(alliance, pose, chassis, fieldFrame_);
+    if (!gameCheck) return gameCheck;
+
+    // Ensure the robot footprint does not overlap any other robot's starting placement.
+    const auto cornersA = robotFootprintCorners(pose, chassisFootprintXY(chassis));
+    const float cA = std::cos(pose.headingRad), sA = std::sin(pose.headingRad);
+    for (const auto& other : slots_) {
+        if (!other || other->id == ignoreRobot) continue;
+        const RobotStartPose& otherPose = other->resolvedStartPose;
+        const auto cornersB = robotFootprintCorners(otherPose, chassisFootprintXY(other->config->chassis));
+        const float cB = std::cos(otherPose.headingRad), sB = std::sin(otherPose.headingRad);
+
+        // 2D SAT across the 4 face normals of both oriented footprints (with 3 cm separation pad).
+        const std::array<std::pair<float, float>, 4> axes = {{{cA, sA}, {-sA, cA}, {cB, sB}, {-sB, cB}}};
+        bool separated = false;
+        for (const auto& [ax, ay] : axes) {
+            float minA = 1e9f, maxA = -1e9f;
+            for (const Vec3& p : cornersA) {
+                const float pr = p.x * ax + p.y * ay;
+                minA = std::min(minA, pr);
+                maxA = std::max(maxA, pr);
+            }
+            float minB = 1e9f, maxB = -1e9f;
+            for (const Vec3& p : cornersB) {
+                const float pr = p.x * ax + p.y * ay;
+                minB = std::min(minB, pr);
+                maxB = std::max(maxB, pr);
+            }
+            constexpr float kPadM = 0.03f;
+            if (maxA + kPadM <= minB || maxB + kPadM <= minA) {
+                separated = true;
+                break;
+            }
+        }
+        if (!separated) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "Starting position overlaps another robot (" + other->displayName + ")");
+        }
+    }
+    return okStatus();
 }
 
 Result<RobotId> MatchWorld::addRobot(RobotSpawnSpec spec) {
@@ -326,7 +405,9 @@ Result<RobotId> MatchWorld::addRobot(RobotSpawnSpec spec) {
         *slot->config, module_ != nullptr ? module_->aprilTagLayout() : AprilTagLayout{});
     slot->sensors = std::make_unique<runtime::SensorSystem>(*slot->config);
 
-    // 5. Place at station spawn pose
+    // 5. Place at resolved start pose
+    slot->resolvedStartPose =
+        slot->startOverride ? *slot->startOverride : defaultStartPoseFor(slot->station, slot->config->chassis, id);
     world_->setPose(slot->chassis.body, spawnPoseFor(*slot));
 
     slots_.push_back(std::move(slot));
@@ -361,10 +442,39 @@ bool MatchWorld::setRobotConnected(RobotId id, bool connected) {
 bool MatchWorld::setRobotStation(RobotId id, proto::AllianceStation station) {
     RobotSlot* s = findSlot(id);
     if (!s) return false;
+    const bool allianceChanged = proto::allianceOf(s->station) != proto::allianceOf(station);
     s->station = station;
     s->ds.station = station;
+    if (allianceChanged && s->startOverride &&
+        !validateStartPose(proto::allianceOf(station), *s->startOverride, s->config->chassis, id).ok()) {
+        s->startOverride.reset();
+    }
+    s->resolvedStartPose = s->startOverride ? *s->startOverride : defaultStartPoseFor(s->station, s->config->chassis, id);
+    if (s->chassis.body.valid()) {
+        world_->setPose(s->chassis.body, spawnPoseFor(*s));
+        world_->setLinearVelocity(s->chassis.body, Vec3{});
+        world_->setAngularVelocity(s->chassis.body, Vec3{});
+    }
     rebuildViews();
     return true;
+}
+
+bool MatchWorld::setRobotStartPose(RobotId id, const std::optional<RobotStartPose>& pose) {
+    RobotSlot* s = findSlot(id);
+    if (!s) return false;
+    s->startOverride = pose;
+    s->resolvedStartPose = s->startOverride ? *s->startOverride : defaultStartPoseFor(s->station, s->config->chassis, id);
+    if (s->chassis.body.valid()) {
+        world_->setPose(s->chassis.body, spawnPoseFor(*s));
+        world_->setLinearVelocity(s->chassis.body, Vec3{});
+        world_->setAngularVelocity(s->chassis.body, Vec3{});
+    }
+    return true;
+}
+
+RobotStartPose MatchWorld::startPoseOf(RobotId id) const {
+    const RobotSlot* s = findSlot(id);
+    return s ? s->resolvedStartPose : RobotStartPose{};
 }
 
 bool MatchWorld::setRobotDriverStation(RobotId id, const proto::DsState& ds) {

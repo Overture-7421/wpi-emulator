@@ -37,6 +37,7 @@ struct ClientMatchOptions {
     std::string displayName = "Player";
     sdk::net::ClientRole role = sdk::net::ClientRole::SimplifiedPlayer;
     sdk::Alliance preferredAlliance = sdk::Alliance::Blue;
+    std::optional<sdk::RobotStartPose> preferredStartPose;
     sdk::RobotConfig robotConfig;
     core::match::ManualInputMap inputMap;
     std::optional<std::array<std::uint8_t, 16>> rejoinToken;
@@ -75,6 +76,14 @@ public:
     void setReady(bool ready);
     void setJoysticks(const std::array<sdk::proto::JoystickState, 6>& joysticks);
     void setInputMap(core::match::ManualInputMap map);
+    sdk::Status requestLobbySetup(std::optional<sdk::Alliance> alliance,
+                                  std::optional<sdk::RobotStartPose> startPose,
+                                  bool resetStartPose = false);
+    std::vector<sdk::StartPosition> legalStartPresets() const;
+    sdk::Status validateLocalStartPose(sdk::Alliance alliance, const sdk::RobotStartPose& pose) const;
+    sdk::RobotStartPose currentStartPose() const;
+    std::string lastSetupNotice() const;
+    void clearSetupNotice();
 
     // ---- emulator client IPC hook (for EmulatorPlayer running local unmodified robot code) ---
     using LocalRobotHook = std::function<void(core::match::MatchWorld& world, sdk::RobotId localRobotId,
@@ -114,7 +123,8 @@ private:
     sdk::proto::DsState effectiveDriverStationLocked() const;
     void buildReplicaWorldLocked();
     void ensureRobotInReplicaLocked(sdk::RobotId id, sdk::proto::AllianceStation station,
-                                    const std::string& name, const sdk::RobotConfig& cfg);
+                                    const std::string& name, const sdk::RobotConfig& cfg,
+                                    const std::optional<sdk::RobotStartPose>& startPose = std::nullopt);
     void streamInputsOrActuatorsLocked();
     void publishClientSnapshotLocked();
 
@@ -146,6 +156,9 @@ private:
     std::map<sdk::RobotId, std::shared_ptr<const sdk::RobotConfig>> knownSpecs_;
     std::map<sdk::RobotId, std::string> knownNames_;
     std::map<sdk::RobotId, sdk::proto::AllianceStation> knownStations_;
+    std::map<sdk::RobotId, sdk::RobotStartPose> knownStartPoses_;
+    sdk::RobotStartPose currentStartPose_;
+    std::string lastSetupNotice_;
 
     // Local predictive replica (playing clients only; null for spectators)
     std::unique_ptr<core::match::MatchWorld> replica_;

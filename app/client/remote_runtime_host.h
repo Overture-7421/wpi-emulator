@@ -30,7 +30,8 @@ public:
     sdk::Status connectMatch(const net::InviteLink& invite, const QString& displayName, sdk::net::ClientRole role,
                              sdk::Alliance preferredAlliance, const sdk::RobotConfig& robotConfig,
                              const core::match::ManualInputMap& inputMap,
-                             std::optional<std::array<std::uint8_t, 16>> rejoinToken = std::nullopt);
+                             std::optional<std::array<std::uint8_t, 16>> rejoinToken = std::nullopt,
+                             std::optional<sdk::RobotStartPose> preferredStartPose = std::nullopt);
     void disconnectMatch();
     bool rejoinLastMatch();
     bool canRejoin() const { return hasLastJoin_ && lastRole_ != sdk::net::ClientRole::Spectator; }
@@ -38,6 +39,15 @@ public:
     void setReady(bool ready);
     bool isReady() const { return localReady_; }
     void setInputMap(const core::match::ManualInputMap& map);
+    sdk::Status requestLobbySetup(std::optional<sdk::Alliance> alliance,
+                                  std::optional<sdk::RobotStartPose> startPose,
+                                  bool resetStartPose = false);
+    std::vector<sdk::StartPosition> legalStartPresets() const;
+    sdk::Status validateStartPose(sdk::Alliance alliance, const sdk::RobotStartPose& pose) const;
+    sdk::RobotStartPose currentStartPose() const;
+    QString lastSetupNotice() const;
+    void clearSetupNotice();
+    const sdk::RobotConfig& robotConfig() const { return lastRobotConfig_; }
 
     host::ClientSessionState sessionState() const;
     QString statusDetail() const;
@@ -95,6 +105,7 @@ private:
     QString lastDisplayName_;
     sdk::net::ClientRole lastRole_ = sdk::net::ClientRole::SimplifiedPlayer;
     sdk::Alliance lastAlliance_ = sdk::Alliance::Blue;
+    std::optional<sdk::RobotStartPose> lastPreferredStartPose_;
     sdk::RobotConfig lastRobotConfig_;
     core::match::ManualInputMap lastInputMap_;
     std::array<std::uint8_t, 16> savedRejoinToken_{};

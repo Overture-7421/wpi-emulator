@@ -107,6 +107,14 @@ public:
     bool removeRobot(sdk::RobotId id);
     bool setRobotConnected(sdk::RobotId id, bool connected);
     bool setRobotStation(sdk::RobotId id, sdk::proto::AllianceStation station);
+    bool setRobotStartPose(sdk::RobotId id, const std::optional<sdk::RobotStartPose>& pose);
+    sdk::RobotStartPose startPoseOf(sdk::RobotId id) const;
+    sdk::Status validateStartPose(sdk::Alliance alliance, const sdk::RobotStartPose& pose,
+                                  const sdk::ChassisSpec& chassis, sdk::RobotId ignoreRobot = {}) const;
+    std::vector<sdk::StartPosition> legalStartPresets(const sdk::ChassisSpec& chassis) const;
+    sdk::RobotStartPose defaultStartPoseFor(sdk::proto::AllianceStation station,
+                                            const sdk::ChassisSpec& chassis,
+                                            sdk::RobotId ignoreRobot = {}) const;
     bool setRobotDriverStation(sdk::RobotId id, const sdk::proto::DsState& ds);
     bool setRobotActuatorSource(sdk::RobotId id, std::unique_ptr<IActuatorSource> source);
 

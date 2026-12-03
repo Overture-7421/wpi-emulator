@@ -99,7 +99,9 @@ public:
     sdk::Status startHosting(const QString& displayName, bool useRelay, const QString& relayHost,
                              std::uint16_t port, bool spectatorsEnabled, const QString& gamePluginId,
                              const sdk::RobotConfig& robotConfig, const QString& advertiseHost = {},
-                             bool customRelay = false);
+                             bool customRelay = false, sdk::Alliance hostAlliance = sdk::Alliance::Blue,
+                             std::optional<sdk::RobotStartPose> hostStartPose = std::nullopt,
+                             const QString& startOptionId = {});
     void stopHosting();
     bool hosting() const { return host_ != nullptr; }
     bool hostingWithBuiltInRelay() const { return host_ != nullptr && hostUsesBuiltInRelay_; }
@@ -118,7 +120,9 @@ public:
     // ---- emulator client controls --------------------------------------------------------
     sdk::Status joinAsEmulator(const QString& roomCodeOrUri, const QString& displayName,
                                sdk::Alliance preferredAlliance, const sdk::RobotConfig& robotConfig,
-                               const QString& relayHostOverride = {}, std::uint16_t relayPort = 7777);
+                               const QString& relayHostOverride = {}, std::uint16_t relayPort = 7777,
+                               std::optional<sdk::RobotStartPose> preferredStartPose = std::nullopt,
+                               const QString& startOptionId = {});
     void leaveMatch();
     void stopAll();
     bool joinedAsClient() const { return client_ != nullptr; }
@@ -126,6 +130,20 @@ public:
     bool clientReady() const { return clientReady_; }
     QString clientStatusText() const;
     double clientRttMs() const;
+
+    // ---- lobby alliance & legal starting-position controls -------------------------------
+    sdk::Status setLocalAlliance(sdk::Alliance alliance);
+    sdk::Status setLocalStartPose(bool useDefault, const sdk::RobotStartPose& pose, const QString& optionId = {});
+    std::vector<sdk::StartPosition> legalStartPresetsForGame(const QString& gamePluginId,
+                                                             const sdk::ChassisSpec& chassis) const;
+    sdk::Status validateStartPoseForGame(const QString& gamePluginId, sdk::Alliance alliance,
+                                         const sdk::RobotStartPose& pose, const sdk::ChassisSpec& chassis) const;
+    std::vector<sdk::StartPosition> activeLegalStartPresets() const;
+    sdk::Status validateActiveStartPose(sdk::Alliance alliance, const sdk::RobotStartPose& pose) const;
+    sdk::RobotStartPose localStartPose() const;
+    QString selectedStartOptionId() const { return selectedStartOptionId_; }
+    QString setupNotice() const;
+    QString activeGamePluginId() const { return QString::fromStdString(activeGamePluginId_); }
 
     // ---- shared observation --------------------------------------------------------------
     std::vector<MultiplayerRosterRow> roster() const;
@@ -161,6 +179,8 @@ private:
     std::unique_ptr<host::MultiplayerRobotBridge> robotBridge_;
     std::shared_ptr<const sdk::RobotConfig> activeLocalConfig_;
     std::string activeGamePluginId_;
+    QString selectedStartOptionId_;
+    QString lastSetupNotice_;
     bool clientSceneBuilt_ = false;
     bool hostUsesBuiltInRelay_ = false;
     bool clientReady_ = false;

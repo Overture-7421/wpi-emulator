@@ -759,3 +759,61 @@ TEST_CASE("SnapshotInterpolator prunes stale entities and clears on backwards ho
     REQUIRE(out.size() == 1);
     CHECK(out[0].id == 99);
 }
+
+TEST_CASE("Match codec round-trips ClientLobbySetupMsg, LobbySetupResultMsg, and startPose fields") {
+    {
+        JoinRequestMsg jr;
+        jr.protocolVersion = kMatchProtocolVersion;
+        jr.appVersion = "1.0.0";
+        jr.displayName = "Driver";
+        jr.role = ClientRole::SimplifiedPlayer;
+        jr.preferredAlliance = sdk::Alliance::Red;
+        jr.hasStartPose = true;
+        jr.startPose = {12.54f, 0.64f, 3.14f};
+        std::vector<std::byte> wire;
+        REQUIRE(encodeMatchMessage(jr, wire).ok());
+        auto dec = decodeMatchMessage(wire);
+        REQUIRE(dec.ok());
+        const auto* got = std::get_if<JoinRequestMsg>(&dec.value());
+        REQUIRE(got != nullptr);
+        CHECK(got->hasStartPose);
+        CHECK(got->startPose.xM == doctest::Approx(12.54f));
+        CHECK(got->startPose.yM == doctest::Approx(0.64f));
+        CHECK(got->startPose.headingRad == doctest::Approx(3.14f));
+    }
+    {
+        ClientLobbySetupMsg msg;
+        msg.changeAlliance = true;
+        msg.preferredAlliance = sdk::Alliance::Red;
+        msg.hasStartPose = true;
+        msg.startPose = {12.90f, 4.03f, 3.14159f};
+        std::vector<std::byte> wire;
+        REQUIRE(encodeMatchMessage(msg, wire).ok());
+        auto dec = decodeMatchMessage(wire);
+        REQUIRE(dec.ok());
+        const auto* got = std::get_if<ClientLobbySetupMsg>(&dec.value());
+        REQUIRE(got != nullptr);
+        CHECK(got->changeAlliance);
+        CHECK(got->preferredAlliance == sdk::Alliance::Red);
+        CHECK(got->hasStartPose);
+        CHECK(got->startPose.xM == doctest::Approx(12.90f));
+        CHECK(got->startPose.yM == doctest::Approx(4.03f));
+    }
+    {
+        LobbySetupResultMsg res;
+        res.accepted = false;
+        res.assignedStation = sdk::proto::AllianceStation::Blue2;
+        res.effectiveStartPose = {3.62f, 4.03f, 0.0f};
+        res.detail = "bumpers must overlap starting line";
+        std::vector<std::byte> wire;
+        REQUIRE(encodeMatchMessage(res, wire).ok());
+        auto dec = decodeMatchMessage(wire);
+        REQUIRE(dec.ok());
+        const auto* got = std::get_if<LobbySetupResultMsg>(&dec.value());
+        REQUIRE(got != nullptr);
+        CHECK_FALSE(got->accepted);
+        CHECK(got->assignedStation == sdk::proto::AllianceStation::Blue2);
+        CHECK(got->effectiveStartPose.xM == doctest::Approx(3.62f));
+        CHECK(got->detail == res.detail);
+    }
+}

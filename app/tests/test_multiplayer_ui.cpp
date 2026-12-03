@@ -352,4 +352,59 @@ TEST_CASE("DriverStationPanel buttons and stats never clip or overlap across Sol
     checkNoClipping(runview::DriverStationPresentation::MultiplayerEmulator, "MultiplayerEmulator");
     checkNoClipping(runview::DriverStationPresentation::SimplifiedClient, "SimplifiedClient");
 }
+
+TEST_CASE("RunPage exposes Alliance and legal Start Position controls in multiplayer lobby and locks them during match") {
+    GuiEnvironment hostEnv;
+    ShellController hostController(*hostEnv.services);
+    MainWindow hostWin(*hostEnv.services, hostController, hostEnv.ui,
+                       createShellPages(*hostEnv.services, hostEnv.ui, &hostController));
+    const auto runPages = hostWin.findChildren<runview::RunPage*>();
+    REQUIRE(runPages.size() == 1);
+    auto* hostRun = runPages.front();
+
+    sdk::RobotConfig cfg = hostEnv.services->multiplayer().activeRobotConfig();
+    // Add one legal Blue preset and one illegal Neutral-Zone start position to robot.json
+    const auto presets = hostEnv.services->multiplayer().legalStartPresetsForGame(QStringLiteral("game_2026"), cfg.chassis);
+    REQUIRE(!presets.empty());
+    cfg.startPositions.push_back({"custom_legal", "My Legal Blue", sdk::Alliance::Blue, presets.front().pose});
+    cfg.startPositions.push_back({"custom_illegal", "Illegal Midfield", sdk::Alliance::Blue, {8.2f, 4.0f, 0.f}});
+
+    REQUIRE(hostEnv.services->multiplayer()
+                .startHosting(QStringLiteral("Host"), false, QString(), 0, true, QStringLiteral("game_2026"), cfg,
+                              QStringLiteral("127.0.0.1"), false, sdk::Alliance::Blue)
+                .ok());
+    QCoreApplication::processEvents();
+
+    REQUIRE(hostRun->allianceButton() != nullptr);
+    REQUIRE(hostRun->startPositionButton() != nullptr);
+    CHECK(hostRun->allianceButton()->isVisibleTo(hostRun));
+    CHECK(hostRun->allianceButton()->isEnabled());
+    CHECK(hostRun->allianceButton()->text() == QStringLiteral("BLUE"));
+    CHECK(hostRun->startPositionButton()->isVisibleTo(hostRun));
+    CHECK(hostRun->startPositionButton()->isEnabled());
+
+    // Verify start position menu lists legal game presets & disables the illegal midfield custom position
+    bool sawLegalPreset = false;
+    bool sawDisabledIllegal = false;
+    for (QAction* a : hostRun->startPositionMenu()->actions()) {
+        if (a->text().contains(QStringLiteral("Center (Hub)"))) sawLegalPreset = a->isEnabled();
+        if (a->text().contains(QStringLiteral("Illegal Midfield"))) sawDisabledIllegal = !a->isEnabled();
+    }
+    CHECK(sawLegalPreset);
+    CHECK(sawDisabledIllegal);
+
+    // Click Alliance button in Lobby -> switches host to Red!
+    hostRun->allianceButton()->click();
+    QCoreApplication::processEvents();
+    CHECK(sdk::proto::allianceOf(hostEnv.services->multiplayer().localStation()) == sdk::Alliance::Red);
+    CHECK(hostRun->allianceButton()->text() == QStringLiteral("RED"));
+
+    // Start match -> Alliance and Start Position controls lock during live match
+    REQUIRE(hostEnv.services->multiplayer().startMatch());
+    QCoreApplication::processEvents();
+    CHECK_FALSE(hostRun->allianceButton()->isEnabled());
+    CHECK_FALSE(hostRun->startPositionButton()->isEnabled());
+
+    hostEnv.services->multiplayer().stopHosting();
+}
 #endif

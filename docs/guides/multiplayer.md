@@ -28,8 +28,14 @@ Multiplayer UI in `wpiemu_app` is behind an **Experimental** toggle (off by defa
    into its normal **Run** view with a compact multiplayer banner at the top. Click **Copy Code** to
    share the room code with players (for custom relay servers or direct LAN hosting, an invite link
    is copied instead).
-4. Players choose a preferred alliance; the host auto-assigns the first open station (`Red1`–`Blue3`)
-   and can open **Lobby & Roster…** at any time to reassign stations or kick peers.
+4. Players choose their preferred **Alliance** and **Start position** when joining—and can change
+   either in the **Lobby** directly from the **Run** view's **BLUE / RED** and **Start position**
+   controls (including season-legal presets, legal custom positions from `robot.json`, or a custom
+   pose dialog with live legality feedback). The host enforces that year's game plugin starting rules
+   (`IGameModule::validateStartPose`, e.g., 2026 REBUILT G303 bumpers overlapping the alliance's
+   Robot Starting Line without contacting the Bump, Hub, Trench posts, or another robot) and rejects
+   illegal or overlapping placements. The host can also open **Lobby & Roster…** to reassign stations
+   or kick peers.
 5. Once every player clicks **Ready**, start the match directly from the **Run** view's Driver
    Station (**Start Match**) — or press **E-STOP MATCH** (`Space`) to abort — running the real-time
    Practice timeline (Countdown → Auto → Gap → Teleop → Ended). Pause, step, time scale, and reset

@@ -26,9 +26,11 @@ Data contracts live in `sdk/include/wpiemu/sdk/net/match_messages.h`; bounded ho
 codecs live in `net/src/match_codec.cpp`. Exact match on `kMatchProtocolVersion` and `appVersion`
 is required to join (no compatibility shims).
 
-- **Reliable-ordered control (RUDP Ch 0, up to 64 KiB fragmented):** `JoinRequest`, `JoinAccept`,
-  `JoinReject`, `RosterUpdate`, `RobotSpecSync`, `ReadyState`, `HostAdmin`, `MatchControl`,
-  `SoundCueEvent`.
+- **Reliable-ordered control (RUDP Ch 0, up to 64 KiB fragmented):** `JoinRequest` (carries
+  preferred alliance and optional starting pose), `JoinAccept`, `JoinReject`, `RosterUpdate`,
+  `RobotSpecSync` (carries resolved starting pose), `ReadyState`, `HostAdmin`, `ClientLobbySetup`
+  (lobby alliance and starting-position change request validated against `IGameModule::validateStartPose`
+  and teammate separation), `LobbySetupResult`, `MatchControl`, `SoundCueEvent`.
 - **Unreliable-sequenced client upstream (RUDP Ch 1, 50 Hz):** `ClientInputFrame`,
   `ClientActuatorFrame`, `ClockPing` / `ClockPong`.
 - **Unreliable host-to-room broadcast (50 Hz, MTU-bounded ≤ 1200 B):**

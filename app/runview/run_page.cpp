@@ -6,12 +6,17 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFontDatabase>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
+#include <QPushButton>
 #include <QSplitter>
 #include <QStyle>
 #include <QSignalBlocker>
@@ -87,6 +92,13 @@ void RunPage::build() {
     startButton_ = viewport_->addStartPositionControl(startMenu_);
     allianceButton_ = viewport_->addAllianceControl();
     connect(allianceButton_, &QToolButton::clicked, this, [this] {
+        if (dsPanel_->presentation() != DriverStationPresentation::Solo) {
+            if (mpLobbySetup_.visible && mpLobbySetup_.editable) {
+                emit multiplayerAllianceRequested(mpLobbySetup_.alliance == sdk::Alliance::Red ? sdk::Alliance::Blue
+                                                                                               : sdk::Alliance::Red);
+            }
+            return;
+        }
         ds_.setAlliance(ds_.alliance() == sdk::Alliance::Red ? sdk::Alliance::Blue : sdk::Alliance::Red);
     });
     connect(&ds_, &DriverStationModel::changed, this, &RunPage::updateAllianceButton);
@@ -327,8 +339,19 @@ void RunPage::setMultiplayerPresentation(DriverStationPresentation mode) {
     const bool simple = (mode == DriverStationPresentation::SimplifiedClient);
 
     viewport_->setSoloControlsVisible(solo);
-    if (startButton_ != nullptr) startButton_->setVisible(solo);
-    if (allianceButton_ != nullptr) allianceButton_->setVisible(solo);
+    if (solo) {
+        mpLobbySetup_ = MultiplayerLobbySetupState{};
+        if (startButton_ != nullptr) startButton_->setVisible(true);
+        if (allianceButton_ != nullptr) {
+            allianceButton_->setVisible(true);
+            allianceButton_->setEnabled(true);
+        }
+        updateAllianceButton();
+        rebuildStartMenu();
+    } else {
+        if (startButton_ != nullptr) startButton_->setVisible(mpLobbySetup_.visible);
+        if (allianceButton_ != nullptr) allianceButton_->setVisible(mpLobbySetup_.visible);
+    }
 
     if (simple) {
         setConsoleVisible(false);
@@ -362,6 +385,103 @@ void RunPage::setRemoteDriverStationState(const RemoteDriverStationState& state)
     }
 }
 
+void RunPage::setMultiplayerLobbySetup(const MultiplayerLobbySetupState& state) {
+    const bool menuChanged = mpLobbySetup_.visible != state.visible || mpLobbySetup_.editable != state.editable ||
+                             mpLobbySetup_.alliance != state.alliance ||
+                             mpLobbySetup_.selectedOptionId != state.selectedOptionId ||
+                             mpLobbySetup_.options != state.options;
+    const bool allianceChanged = mpLobbySetup_.alliance != state.alliance || mpLobbySetup_.editable != state.editable ||
+                                 mpLobbySetup_.visible != state.visible || mpLobbySetup_.notice != state.notice;
+    mpLobbySetup_ = state;
+
+    if (dsPanel_->presentation() == DriverStationPresentation::Solo) return;
+
+    if (startButton_ != nullptr) {
+        startButton_->setVisible(mpLobbySetup_.visible);
+        startButton_->setEnabled(mpLobbySetup_.visible && mpLobbySetup_.editable);
+    }
+    if (allianceButton_ != nullptr) {
+        allianceButton_->setVisible(mpLobbySetup_.visible);
+        allianceButton_->setEnabled(mpLobbySetup_.visible && mpLobbySetup_.editable);
+    }
+    if (allianceChanged) {
+        updateAllianceButton();
+        scene_.setDriverStation(mpLobbySetup_.alliance, ds_.station());
+    }
+    if (menuChanged) rebuildStartMenu();
+}
+
+void RunPage::openCustomMultiplayerStartDialog() {
+    if (!mpLobbySetup_.visible || !mpLobbySetup_.editable) return;
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("Custom Starting Position"));
+    auto* root = new QVBoxLayout(&dlg);
+    auto* form = new QFormLayout();
+
+    auto* xSpin = new QDoubleSpinBox(&dlg);
+    xSpin->setRange(-2.0, 25.0);
+    xSpin->setDecimals(3);
+    xSpin->setSingleStep(0.05);
+    xSpin->setSuffix(tr(" m"));
+    xSpin->setValue(static_cast<double>(mpLobbySetup_.currentPose.xM));
+
+    auto* ySpin = new QDoubleSpinBox(&dlg);
+    ySpin->setRange(-2.0, 15.0);
+    ySpin->setDecimals(3);
+    ySpin->setSingleStep(0.05);
+    ySpin->setSuffix(tr(" m"));
+    ySpin->setValue(static_cast<double>(mpLobbySetup_.currentPose.yM));
+
+    auto* hSpin = new QDoubleSpinBox(&dlg);
+    hSpin->setRange(-180.0, 180.0);
+    hSpin->setDecimals(1);
+    hSpin->setSingleStep(15.0);
+    hSpin->setSuffix(QStringLiteral("°"));
+    hSpin->setValue(sdk::radToDeg(static_cast<double>(mpLobbySetup_.currentPose.headingRad)));
+
+    form->addRow(tr("Field X:"), xSpin);
+    form->addRow(tr("Field Y:"), ySpin);
+    form->addRow(tr("Heading:"), hSpin);
+    root->addLayout(form);
+
+    auto* statusLbl = new QLabel(&dlg);
+    statusLbl->setWordWrap(true);
+    root->addWidget(statusLbl);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    root->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+
+    auto currentPose = [&]() {
+        return sdk::RobotStartPose{static_cast<float>(xSpin->value()), static_cast<float>(ySpin->value()),
+                                   static_cast<float>(sdk::degToRad(hSpin->value()))};
+    };
+    auto revalidate = [&]() {
+        bool legal = true;
+        QString msg = tr("Legal starting position for %1 alliance.")
+                          .arg(mpLobbySetup_.alliance == sdk::Alliance::Red ? tr("Red") : tr("Blue"));
+        if (mpLobbySetup_.validatePose) {
+            const auto st = mpLobbySetup_.validatePose(mpLobbySetup_.alliance, currentPose());
+            if (!st) {
+                legal = false;
+                msg = QString::fromStdString(st.error().message);
+            }
+        }
+        statusLbl->setText(legal ? tr("✓ %1").arg(msg) : tr("✗ %1").arg(msg));
+        statusLbl->setStyleSheet(legal ? QStringLiteral("color: #2e9e5b;") : QStringLiteral("color: #e5484d;"));
+        if (auto* okBtn = buttons->button(QDialogButtonBox::Ok)) okBtn->setEnabled(legal);
+    };
+    connect(xSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dlg, revalidate);
+    connect(ySpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dlg, revalidate);
+    connect(hSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dlg, revalidate);
+    revalidate();
+
+    if (dlg.exec() == QDialog::Accepted) {
+        emit multiplayerStartPoseRequested(false, currentPose(), QStringLiteral("__custom__"));
+    }
+}
+
 void RunPage::rebuildZoneMenu() {
     zoneMenu_->clear();
     const QStringList labels = scene_.zoneLabels();
@@ -381,6 +501,64 @@ void RunPage::rebuildStartMenu() {
         a->deleteLater();
     }
     for (QActionGroup* g : startMenu_->findChildren<QActionGroup*>(Qt::FindDirectChildrenOnly)) g->deleteLater();
+
+    if (dsPanel_ != nullptr && dsPanel_->presentation() != DriverStationPresentation::Solo) {
+        auto* group = new QActionGroup(startMenu_);
+        group->setExclusive(true);
+        const QString current = mpLobbySetup_.selectedOptionId;
+        QString currentLabel = tr("Station Default");
+
+        QAction* defAct = startMenu_->addAction(tr("Station Default (Legal)"));
+        defAct->setCheckable(true);
+        defAct->setChecked(current.isEmpty());
+        defAct->setEnabled(mpLobbySetup_.editable);
+        group->addAction(defAct);
+        connect(defAct, &QAction::triggered, this, [this] {
+            emit multiplayerStartPoseRequested(true, sdk::RobotStartPose{}, QString());
+        });
+
+        auto addCategory = [&](bool presets, const QString& title) {
+            bool any = false;
+            for (const MultiplayerStartOption& opt : mpLobbySetup_.options) {
+                if (opt.alliance != mpLobbySetup_.alliance || opt.isGamePreset != presets) continue;
+                if (!any) startMenu_->addSection(title);
+                any = true;
+                const QString text = opt.legal ? opt.label : tr("%1 (Illegal)").arg(opt.label);
+                QAction* a = startMenu_->addAction(text);
+                a->setCheckable(true);
+                a->setChecked(opt.id == current);
+                a->setEnabled(mpLobbySetup_.editable && opt.legal);
+                if (!opt.legal && !opt.reason.isEmpty()) a->setToolTip(opt.reason);
+                group->addAction(a);
+                const sdk::RobotStartPose pose = opt.pose;
+                const QString optId = opt.id;
+                connect(a, &QAction::triggered, this, [this, pose, optId] {
+                    emit multiplayerStartPoseRequested(false, pose, optId);
+                });
+                if (opt.id == current) currentLabel = opt.label;
+            }
+        };
+        const QString side = mpLobbySetup_.alliance == sdk::Alliance::Red ? tr("Red") : tr("Blue");
+        addCategory(true, tr("%1 Legal Starting Positions").arg(side));
+        addCategory(false, tr("Robot Config Positions (%1)").arg(side));
+
+        startMenu_->addSeparator();
+        QAction* customAct = startMenu_->addAction(tr("Custom Position…"));
+        customAct->setEnabled(mpLobbySetup_.editable);
+        connect(customAct, &QAction::triggered, this, &RunPage::openCustomMultiplayerStartDialog);
+        if (current == QLatin1String("__custom__")) currentLabel = tr("Custom");
+
+        if (startButton_ != nullptr) {
+            startButton_->setEnabled(mpLobbySetup_.visible && mpLobbySetup_.editable);
+            startButton_->setToolTip(
+                mpLobbySetup_.editable
+                    ? tr("Starting position: %1. Choose any legal starting position for this game in the lobby.")
+                          .arg(currentLabel)
+                    : tr("Starting position: %1 (locked while match is running)").arg(currentLabel));
+        }
+        return;
+    }
+
     const QString current = host_.startPosition();
     auto* group = new QActionGroup(startMenu_);
     group->setExclusive(true);
@@ -411,13 +589,26 @@ void RunPage::rebuildStartMenu() {
 }
 
 void RunPage::updateAllianceButton() {
-    const bool red = ds_.alliance() == sdk::Alliance::Red;
+    const bool mp = dsPanel_ != nullptr && dsPanel_->presentation() != DriverStationPresentation::Solo;
+    const sdk::Alliance activeAlliance = mp ? mpLobbySetup_.alliance : ds_.alliance();
+    const bool red = activeAlliance == sdk::Alliance::Red;
     allianceButton_->setText(red ? tr("RED") : tr("BLUE"));
-    allianceButton_->setToolTip(tr("Running as the %1 alliance. Click to switch to %2.").arg(red ? tr("Red") : tr("Blue"), red ? tr("Blue") : tr("Red")));
+    if (mp) {
+        allianceButton_->setToolTip(
+            mpLobbySetup_.editable
+                ? tr("Assigned to %1 alliance. Click to switch to %2 alliance (if a slot is open).")
+                      .arg(red ? tr("Red") : tr("Blue"), red ? tr("Blue") : tr("Red"))
+                : tr("Assigned to %1 alliance (locked during match).").arg(red ? tr("Red") : tr("Blue")));
+    } else {
+        allianceButton_->setToolTip(
+            tr("Running as the %1 alliance. Click to switch to %2.")
+                .arg(red ? tr("Red") : tr("Blue"), red ? tr("Blue") : tr("Red")));
+    }
     allianceButton_->setAccessibleName(tr("Alliance: %1").arg(red ? tr("Red") : tr("Blue")));
     allianceButton_->setStyleSheet(QStringLiteral(
         "QToolButton { color: white; font-weight: 700; border-radius: 8px; border: 1px solid rgba(255,255,255,90); background: %1; }"
-        "QToolButton:hover { border-color: white; }")
+        "QToolButton:hover { border-color: white; }"
+        "QToolButton:disabled { opacity: 0.7; }")
                                        .arg(red ? QStringLiteral("#c93a3f") : QStringLiteral("#3a6fd8")));
 }
 
@@ -495,7 +686,12 @@ void RunPage::refreshControls(const sdk::ISimSnapshot* snapshot) {
     const RunControlState c = deriveControlState(host_.status(), paused);
     restartAction_->setEnabled(c.simulating);
     restartRobotAction_->setEnabled(c.canRestart);
-    startButton_->setEnabled(c.simulating && !startPositions_.empty());
+    if (dsPanel_ == nullptr || dsPanel_->presentation() == DriverStationPresentation::Solo) {
+        startButton_->setEnabled(c.simulating && !startPositions_.empty());
+    } else {
+        startButton_->setEnabled(mpLobbySetup_.visible && mpLobbySetup_.editable);
+        if (allianceButton_ != nullptr) allianceButton_->setEnabled(mpLobbySetup_.visible && mpLobbySetup_.editable);
+    }
     speedCombo_->setEnabled(c.simulating);
 }
 

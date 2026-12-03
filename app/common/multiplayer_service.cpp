@@ -109,6 +109,7 @@ QString MultiplayerPanelModel::openProjectName() const {
 }
 
 sdk::RobotConfig MultiplayerPanelModel::activeRobotConfig() const {
+    if (activeLocalConfig_) return *activeLocalConfig_;
     if (const auto cfg = services_.session().config()) return *cfg;
     const auto scene = services_.runtime().scene();
     if (scene.config) return *scene.config;
@@ -208,7 +209,9 @@ void MultiplayerPanelModel::teardownRobotBridge() {
 sdk::Status MultiplayerPanelModel::startHosting(const QString& displayName, bool useRelay, const QString& relayHost,
                                                 std::uint16_t port, bool spectatorsEnabled, const QString& gamePluginId,
                                                 const sdk::RobotConfig& robotConfig, const QString& advertiseHost,
-                                                bool customRelay) {
+                                                bool customRelay, sdk::Alliance hostAlliance,
+                                                std::optional<sdk::RobotStartPose> hostStartPose,
+                                                const QString& startOptionId) {
     stopAll();
 
     const bool useCode = hasOpenProject();
@@ -226,6 +229,8 @@ sdk::Status MultiplayerPanelModel::startHosting(const QString& displayName, bool
     host::HostMatchOptions opts;
     opts.appVersion = appVersion().toStdString();
     opts.hostDisplayName = displayName.trimmed().isEmpty() ? "Host" : displayName.trimmed().toStdString();
+    opts.hostStation = sdk::proto::stationOf(hostAlliance, 1);
+    opts.hostStartPose = hostStartPose;
     opts.hostRobotConfig = robotConfig;
     opts.gamePluginId = gamePluginId.toStdString();
     opts.spectatorsEnabled = spectatorsEnabled;
@@ -251,11 +256,13 @@ sdk::Status MultiplayerPanelModel::startHosting(const QString& displayName, bool
     hostUsesBuiltInRelay_ =
         useRelay && !customRelay && configuredRelayPreset() != static_cast<int>(ui::RelayPreset::Custom);
     activeLocalConfig_ = std::make_shared<const sdk::RobotConfig>(robotConfig);
+    selectedStartOptionId_ = hostStartPose ? startOptionId : QString();
+    lastSetupNotice_.clear();
     host_ = std::move(res).value();
     robotBridge_ = std::move(bridge);
     if (robotBridge_) host_->setLocalRobotHook(robotBridge_->makeHook());
 
-    rebuildSceneFor(gamePluginId.toStdString(), activeLocalConfig_, sdk::proto::AllianceStation::Red1);
+    rebuildSceneFor(gamePluginId.toStdString(), activeLocalConfig_, sdk::proto::stationOf(hostAlliance, 1));
     host_->startLoop();
     pollTimer_.start();
     pumpRuntime();
@@ -275,6 +282,9 @@ void MultiplayerPanelModel::stopHosting() {
     host_.reset();
     hostUsesBuiltInRelay_ = false;
     if (!client_) {
+        activeLocalConfig_.reset();
+        selectedStartOptionId_.clear();
+        lastSetupNotice_.clear();
         pollTimer_.stop();
         runtimeHost_->setStatus(HostStatus{});
         if (wasActive_) {
@@ -343,7 +353,9 @@ bool MultiplayerPanelModel::kickPeer(sdk::net::PeerId peerId) {
 
 sdk::Status MultiplayerPanelModel::joinAsEmulator(const QString& roomCodeOrUri, const QString& displayName,
                                                   sdk::Alliance preferredAlliance, const sdk::RobotConfig& robotConfig,
-                                                  const QString& relayHostOverride, std::uint16_t relayPort) {
+                                                  const QString& relayHostOverride, std::uint16_t relayPort,
+                                                  std::optional<sdk::RobotStartPose> preferredStartPose,
+                                                  const QString& startOptionId) {
     stopAll();
 
     const QString defaultHost =
@@ -371,6 +383,7 @@ sdk::Status MultiplayerPanelModel::joinAsEmulator(const QString& roomCodeOrUri, 
     opts.displayName = displayName.trimmed().isEmpty() ? "Emulator" : displayName.trimmed().toStdString();
     opts.role = useCode ? sdk::net::ClientRole::EmulatorPlayer : sdk::net::ClientRole::SimplifiedPlayer;
     opts.preferredAlliance = preferredAlliance;
+    opts.preferredStartPose = preferredStartPose;
     opts.robotConfig = robotConfig;
     opts.inputMap = core::match::ManualInputMap::defaultFor(robotConfig);
     opts.physicsWorkers = core::physics::resolveWorkerCount(
@@ -385,6 +398,8 @@ sdk::Status MultiplayerPanelModel::joinAsEmulator(const QString& roomCodeOrUri, 
     clientReady_ = false;
     clientSceneBuilt_ = false;
     activeLocalConfig_ = std::make_shared<const sdk::RobotConfig>(robotConfig);
+    selectedStartOptionId_ = preferredStartPose ? startOptionId : QString();
+    lastSetupNotice_.clear();
     client_ = std::move(res).value();
     robotBridge_ = std::move(bridge);
     if (robotBridge_) client_->setLocalRobotHook(robotBridge_->makeHook());
@@ -410,6 +425,9 @@ void MultiplayerPanelModel::leaveMatch() {
     clientReady_ = false;
     clientSceneBuilt_ = false;
     if (!host_) {
+        activeLocalConfig_.reset();
+        selectedStartOptionId_.clear();
+        lastSetupNotice_.clear();
         pollTimer_.stop();
         runtimeHost_->setStatus(HostStatus{});
         if (wasActive_) {
@@ -429,6 +447,109 @@ void MultiplayerPanelModel::setClientReady(bool ready) {
     clientReady_ = ready;
     if (client_) client_->setReady(ready);
     emit changed();
+}
+
+sdk::Status MultiplayerPanelModel::setLocalAlliance(sdk::Alliance alliance) {
+    if (host_) {
+        const auto st = host_->setHostAlliance(alliance);
+        if (st) {
+            selectedStartOptionId_.clear();
+            lastSetupNotice_.clear();
+        } else {
+            lastSetupNotice_ = QString::fromStdString(st.error().message);
+        }
+        emit changed();
+        return st;
+    }
+    if (client_) {
+        client_->clearSetupNotice();
+        const auto st = client_->requestLobbySetup(alliance, std::nullopt, false);
+        if (st) {
+            selectedStartOptionId_.clear();
+            lastSetupNotice_.clear();
+        } else {
+            lastSetupNotice_ = QString::fromStdString(st.error().message);
+        }
+        emit changed();
+        return st;
+    }
+    return sdk::makeError(sdk::ErrorCode::InvalidState, "No active multiplayer session");
+}
+
+sdk::Status MultiplayerPanelModel::setLocalStartPose(bool useDefault, const sdk::RobotStartPose& pose,
+                                                     const QString& optionId) {
+    if (host_) {
+        const auto st = host_->setHostStartPose(useDefault ? std::nullopt : std::optional(pose));
+        if (st) {
+            selectedStartOptionId_ = useDefault ? QString() : optionId;
+            lastSetupNotice_.clear();
+        } else {
+            lastSetupNotice_ = QString::fromStdString(st.error().message);
+        }
+        emit changed();
+        return st;
+    }
+    if (client_) {
+        client_->clearSetupNotice();
+        const auto st =
+            client_->requestLobbySetup(std::nullopt, useDefault ? std::nullopt : std::optional(pose), useDefault);
+        if (st) {
+            selectedStartOptionId_ = useDefault ? QString() : optionId;
+            lastSetupNotice_.clear();
+        } else {
+            lastSetupNotice_ = QString::fromStdString(st.error().message);
+        }
+        emit changed();
+        return st;
+    }
+    return sdk::makeError(sdk::ErrorCode::InvalidState, "No active multiplayer session");
+}
+
+std::vector<sdk::StartPosition> MultiplayerPanelModel::legalStartPresetsForGame(const QString& gamePluginId,
+                                                                                const sdk::ChassisSpec& chassis) const {
+    if (gamePluginId.isEmpty()) return {};
+    if (const sdk::IGameModule* mod = services_.plugins().find(gamePluginId.toStdString())) {
+        return mod->legalStartPresets(chassis);
+    }
+    return {};
+}
+
+sdk::Status MultiplayerPanelModel::validateStartPoseForGame(const QString& gamePluginId, sdk::Alliance alliance,
+                                                            const sdk::RobotStartPose& pose,
+                                                            const sdk::ChassisSpec& chassis) const {
+    if (!gamePluginId.isEmpty()) {
+        if (const sdk::IGameModule* mod = services_.plugins().find(gamePluginId.toStdString())) {
+            return mod->validateStartPose(alliance, pose, chassis);
+        }
+    }
+    return sdk::validateDefaultAllianceStartPose(alliance, pose, chassis, sdk::FieldFrame{});
+}
+
+std::vector<sdk::StartPosition> MultiplayerPanelModel::activeLegalStartPresets() const {
+    if (host_) return host_->legalStartPresetsForHost();
+    if (client_) return client_->legalStartPresets();
+    return {};
+}
+
+sdk::Status MultiplayerPanelModel::validateActiveStartPose(sdk::Alliance alliance,
+                                                           const sdk::RobotStartPose& pose) const {
+    if (host_) return host_->validateStartPoseForHost(alliance, pose);
+    if (client_) return client_->validateLocalStartPose(alliance, pose);
+    return sdk::makeError(sdk::ErrorCode::InvalidState, "No active multiplayer session");
+}
+
+sdk::RobotStartPose MultiplayerPanelModel::localStartPose() const {
+    if (host_) return host_->hostStartPose();
+    if (client_) return client_->currentStartPose();
+    return {};
+}
+
+QString MultiplayerPanelModel::setupNotice() const {
+    if (client_) {
+        const std::string n = client_->lastSetupNotice();
+        if (!n.empty()) return QString::fromStdString(n);
+    }
+    return lastSetupNotice_;
 }
 
 QString MultiplayerPanelModel::clientStatusText() const {
