@@ -274,14 +274,16 @@ TEST_CASE("MatchCodec round-trips all 15 messages, fits MTU snapshots, and resis
     CHECK(c2.robots[2].pose.position.x == doctest::Approx(core.robots[2].pose.position.x).epsilon(0.002));
     CHECK(c2.robots[2].pose.rotation.yaw() == doctest::Approx(core.robots[2].pose.rotation.yaw()).epsilon(0.002));
 
-    // 60-entity chunk fits inside MTU (< 1050 B)
+    // Max-entity chunk fits inside MTU even with full despawns
     WorldEntityChunkMsg chunk;
     chunk.snapshotSeq = 42;
     chunk.hostSimTimeUs = 12'345'000;
     chunk.chunkIndex = 0;
     chunk.totalChunks = 2;
-    for (int i = 0; i < 60; ++i) {
-        chunk.entities.push_back({static_cast<std::uint32_t>(i + 1), 0, false, {8.0f + i * 0.05f, 4.0f, 0.1f}, {0.5f, 0.f, 0.f}});
+    for (std::size_t i = 0; i < kMaxEntitiesPerChunk; ++i) {
+        chunk.entities.push_back(
+            {static_cast<std::uint32_t>(i + 1), 0, false, {8.0f + static_cast<float>(i) * 0.05f, 4.0f, 0.1f},
+             {0.5f, 0.f, 0.f}});
     }
     std::vector<std::byte> chunkBytes;
     REQUIRE(encodeMatchMessage(chunk, chunkBytes).ok());
@@ -555,22 +557,130 @@ TEST_CASE("SnapshotBroadcaster never marks budget-truncated entities as sent and
         live.push_back({i, 0, {1.f + 0.02f * static_cast<float>(i), 2.f, 0.075f}, {0.f, 0.f, 0.f}, true});
     }
 
-    // 50 Hz ticks (20 ms each): 180 -> 360 -> 408 (full field delivered in 60 ms without dropping truncated entities!)
+    // 50 Hz ticks (20 ms each): 156 -> 312 -> 408 (full field delivered in 60 ms without dropping truncated entities!)
     const auto c1 = broadcaster.buildEntityChunks(1, 20'000, live);
     for (const auto& ch : c1) interp.pushEntityChunk(ch);
     std::vector<sdk::ReplicatedEntity> seen1;
     interp.latestEntities(seen1);
-    CHECK(seen1.size() == 180);
+    CHECK(seen1.size() == 156);
 
     const auto c2 = broadcaster.buildEntityChunks(2, 40'000, live);
     for (const auto& ch : c2) interp.pushEntityChunk(ch);
     std::vector<sdk::ReplicatedEntity> seen2;
     interp.latestEntities(seen2);
-    CHECK(seen2.size() == 360);
+    CHECK(seen2.size() == 312);
 
     const auto c3 = broadcaster.buildEntityChunks(3, 60'000, live);
     for (const auto& ch : c3) interp.pushEntityChunk(ch);
     std::vector<sdk::ReplicatedEntity> seen3;
     interp.latestEntities(seen3);
     CHECK(seen3.size() == 408);
+}
+
+TEST_CASE("Worst-case WorldEntityChunkMsg with full entities and despawns fits inside kMaxRelayPayloadBytes after sealing") {
+    BroadcastCipher bc;
+    const auto sec = InviteSecret::generate().value();
+    REQUIRE(bc.initHost(sec.roomId()).ok());
+
+    WorldEntityChunkMsg ch;
+    ch.snapshotSeq = 42;
+    ch.hostSimTimeUs = 840'000;
+    ch.entities.resize(kMaxEntitiesPerChunk);
+    ch.despawnedIds.resize(kMaxDespawnsPerChunk, 1u);
+
+    std::vector<std::byte> encoded, sealed;
+    REQUIRE(encodeMatchMessage(ch, encoded).ok());
+    REQUIRE(bc.seal(encoded, sealed).ok());
+    CHECK(1 + sealed.size() <= kMaxRelayPayloadBytes);
+}
+
+TEST_CASE("HostNetLink automatically re-registers its relay room after a relay restart or missing KeepAlive echoes") {
+    ManualClock clock;
+    ImpairedPacketHub hub(clock);
+    const NetAddress relayAddr{"10.8.0.1", 7777, false};
+    auto relaySock = hub.bind(relayAddr.ip, relayAddr.port);
+
+    const auto secret = InviteSecret::generate().value();
+    HostLinkConfig hcfg;
+    hcfg.useRelay = true;
+    hcfg.relayHost = relayAddr.ip;
+    hcfg.relayPort = relayAddr.port;
+    hcfg.secret = secret;
+    HostNetLink host(hcfg, hub.bind("10.8.0.2", 40000), clock);
+    REQUIRE(host.start().ok());
+    CHECK(host.state() == LinkState::ConnectingRelay);
+
+    int createRoomCount = 0;
+    bool relayRunning = true;
+    auto pumpFakeRelay = [&]() {
+        NetAddress from;
+        std::vector<std::byte> rx;
+        while (true) {
+            auto got = relaySock->tryReceive(from, rx);
+            if (!got || !got.value()) break;
+            if (!relayRunning) continue;
+            auto env = decodeRelayEnvelope(rx);
+            if (!env) continue;
+            const auto& pkt = env.value();
+            std::vector<std::byte> wire;
+            if (pkt.header.type == RelayPacketType::ChallengeRequest && pkt.payload.size() >= 8) {
+                std::vector<std::byte> resp(40, std::byte{0xAB});
+                std::memcpy(resp.data(), pkt.payload.data(), 8);
+                REQUIRE(encodeRelayEnvelope({RelayPacketType::ChallengeResponse, 0, {}, 0, 0}, resp, wire).ok());
+                (void)relaySock->sendTo(from, wire);
+            } else if (pkt.header.type == RelayPacketType::CreateRoom) {
+                ++createRoomCount;
+                std::array<std::byte, 3> resp{std::byte{0}, std::byte{0}, std::byte{1}};
+                REQUIRE(encodeRelayEnvelope({RelayPacketType::CreateRoomAck, 0, pkt.header.roomId, 0, 1}, resp, wire).ok());
+                (void)relaySock->sendTo(from, wire);
+            } else if (pkt.header.type == RelayPacketType::KeepAlive) {
+                REQUIRE(encodeRelayEnvelope({RelayPacketType::KeepAlive, 0, pkt.header.roomId, 0, 1}, pkt.payload, wire).ok());
+                (void)relaySock->sendTo(from, wire);
+            }
+        }
+    };
+
+    std::vector<HostInboundEvent> ev;
+    for (int i = 0; i < 20 && host.state() != LinkState::Ready; ++i) {
+        clock.advance(std::chrono::milliseconds{100});
+        pumpFakeRelay();
+        host.poll(ev);
+    }
+    REQUIRE(host.state() == LinkState::Ready);
+    REQUIRE(createRoomCount == 1);
+
+    // 1. Relay sends PeerDisconnected(HostPeerId) on KeepAlive after an immediate restart -> host re-registers right away!
+    {
+        std::array<std::byte, 3> p{std::byte{0}, std::byte{1}, std::byte{2}};
+        std::vector<std::byte> wire;
+        REQUIRE(encodeRelayEnvelope({RelayPacketType::PeerDisconnected, 0, secret.roomId(), 0, 1}, p, wire).ok());
+        (void)relaySock->sendTo(host.localAddress(), wire);
+        host.poll(ev);
+        CHECK(host.state() == LinkState::ConnectingRelay);
+        for (int i = 0; i < 20 && host.state() != LinkState::Ready; ++i) {
+            clock.advance(std::chrono::milliseconds{100});
+            pumpFakeRelay();
+            host.poll(ev);
+        }
+        CHECK(host.state() == LinkState::Ready);
+        CHECK(createRoomCount == 2);
+    }
+
+    // 2. Relay goes completely silent for > 9 s, then comes back -> host detects missed KeepAlive and re-registers!
+    relayRunning = false;
+    for (int i = 0; i < 100; ++i) {
+        clock.advance(std::chrono::milliseconds{100});
+        pumpFakeRelay();
+        host.poll(ev);
+    }
+    CHECK(host.state() == LinkState::ConnectingRelay);
+
+    relayRunning = true;
+    for (int i = 0; i < 30 && host.state() != LinkState::Ready; ++i) {
+        clock.advance(std::chrono::milliseconds{100});
+        pumpFakeRelay();
+        host.poll(ev);
+    }
+    CHECK(host.state() == LinkState::Ready);
+    CHECK(createRoomCount == 3);
 }

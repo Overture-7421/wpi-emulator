@@ -452,7 +452,10 @@ void MultiplayerClient::handleNetEvent(const wnet::ClientInboundEvent& ev) {
                     req.manualInputMapJson = encodeInputMapJson(opts_.inputMap);
                 }
             }
-            (void)link_->sendToHost(req);
+            if (auto st = link_->sendToHost(req); !st) {
+                state_ = ClientSessionState::Rejected;
+                statusDetail_ = "Failed to send join request: " + st.error().message;
+            }
             break;
         }
         case wnet::ClientInboundEvent::Kind::Disconnected:

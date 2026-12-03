@@ -361,7 +361,21 @@ public sealed class RelayRouter
 
     private void HandleKeepAlive(IPEndPoint sender, RelayHeader header, ReadOnlySpan<byte> payload, DateTimeOffset now, List<OutboundDatagram> outbound)
     {
-        if (!_rooms.TryGetValue(header.RoomId, out RoomEntry? room)) return;
+        if (!_rooms.TryGetValue(header.RoomId, out RoomEntry? room))
+        {
+            // Notify peers (including a host whose room vanished after a relay restart) immediately
+            // instead of forcing a 10-15 s silent timeout. Payload is 3 B (< 8 B KeepAlive payload = zero amplification).
+            if (header.RoomId != RoomId.Zero && payload.Length >= 8)
+            {
+                Span<byte> p = stackalloc byte[3];
+                BinaryPrimitives.WriteUInt16BigEndian(p[..2], RelayEnvelope.HostPeerId);
+                p[2] = (byte)DisconnectReason.HostClosed;
+                outbound.Add(new OutboundDatagram(
+                    sender,
+                    RelayEnvelope.Encode(new RelayHeader(RelayPacketType.PeerDisconnected, 0, header.RoomId, 0, header.SenderPeerId), p)));
+            }
+            return;
+        }
         if (!room.Peers.TryGetValue(header.SenderPeerId, out PeerEntry? peer) || !peer.EndPoint.Equals(sender)) return;
         peer.LastSeen = now;
         outbound.Add(new OutboundDatagram(

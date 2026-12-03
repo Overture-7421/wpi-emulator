@@ -134,6 +134,7 @@ Status HostNetLink::start() {
     const auto now = clock_.now();
     lastRelaySend_ = now - std::chrono::seconds{10};
     lastKeepAlive_ = now;
+    lastRelayRecv_ = now;
 
     if (!config_.useRelay) {
         state_ = LinkState::Ready;
@@ -335,6 +336,7 @@ void HostNetLink::handleRelayPacket(const RelayPacketView& pkt, std::chrono::ste
                 if (st == RelayAckStatus::Ok) {
                     state_ = LinkState::Ready;
                     lastKeepAlive_ = now;
+                    lastRelayRecv_ = now;
                 } else if (st == RelayAckStatus::BadCookie) {
                     hasRelayCookie_ = false;
                 } else {
@@ -344,14 +346,25 @@ void HostNetLink::handleRelayPacket(const RelayPacketView& pkt, std::chrono::ste
             }
             break;
         case RelayPacketType::ForwardUnicast:
+            lastRelayRecv_ = now;
             if (pkt.header.roomId == roomId_ && pkt.header.senderPeerId >= 2) {
                 handleInnerPacket(pkt.header.senderPeerId, NetAddress{}, pkt.payload, now, eventsOut);
             }
             break;
+        case RelayPacketType::KeepAlive:
+            if (pkt.header.roomId == roomId_) lastRelayRecv_ = now;
+            break;
         case RelayPacketType::PeerDisconnected:
             if (pkt.header.roomId == roomId_ && pkt.payload.size() >= 3) {
                 const PeerId deadId = readBe16(pkt.payload.data());
-                if (peers_.erase(deadId) > 0) {
+                if (deadId == kHostPeerId) {
+                    // Relay no longer has our room (e.g. relay container restarted): re-register automatically!
+                    hasRelayCookie_ = false;
+                    state_ = LinkState::ConnectingRelay;
+                    lastRelaySend_ = now - std::chrono::seconds{1};
+                    stepRelayRegistration(now);
+                } else if (peers_.erase(deadId) > 0) {
+                    lastRelayRecv_ = now;
                     eventsOut.push_back({HostInboundEvent::Kind::PeerDisconnected, deadId, {}, "relay peer disconnected"});
                 }
             }
@@ -392,12 +405,20 @@ void HostNetLink::poll(std::vector<HostInboundEvent>& eventsOut) {
 
     if (config_.useRelay) {
         if (state_ == LinkState::ConnectingRelay) stepRelayRegistration(now);
-        if (state_ == LinkState::Ready && now - lastKeepAlive_ >= std::chrono::seconds{4}) {
-            lastKeepAlive_ = now;
-            RelayHeader hdr{RelayPacketType::KeepAlive, 0, roomId_, kHostPeerId, 0};
-            std::array<std::byte, 8> ts{};
-            std::vector<std::byte> wire;
-            if (encodeRelayEnvelope(hdr, ts, wire).ok()) (void)socket_->sendTo(relayAddr_, wire);
+        if (state_ == LinkState::Ready) {
+            if (now - lastRelayRecv_ > config_.relayKeepAliveTimeout) {
+                // Relay stopped echoing KeepAlive (e.g. relay restarted or NAT rebinding dropped endpoint): re-create room!
+                hasRelayCookie_ = false;
+                state_ = LinkState::ConnectingRelay;
+                lastRelaySend_ = now - std::chrono::seconds{1};
+                stepRelayRegistration(now);
+            } else if (now - lastKeepAlive_ >= std::chrono::seconds{3}) {
+                lastKeepAlive_ = now;
+                RelayHeader hdr{RelayPacketType::KeepAlive, 0, roomId_, kHostPeerId, 0};
+                std::array<std::byte, 8> ts{};
+                std::vector<std::byte> wire;
+                if (encodeRelayEnvelope(hdr, ts, wire).ok()) (void)socket_->sendTo(relayAddr_, wire);
+            }
         }
     }
 
@@ -582,7 +603,7 @@ void ClientNetLink::poll(std::vector<ClientInboundEvent>& eventsOut) {
         stepHandshake(now);
     }
 
-    if (config_.invite.useRelay && relayJoined_ && now - lastKeepAlive_ >= std::chrono::seconds{4}) {
+    if (config_.invite.useRelay && relayJoined_ && now - lastKeepAlive_ >= std::chrono::seconds{3}) {
         lastKeepAlive_ = now;
         RelayHeader hdr{RelayPacketType::KeepAlive, 0, roomId_, localPeerId_, 0};
         std::array<std::byte, 8> ts{};

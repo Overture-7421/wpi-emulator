@@ -315,4 +315,26 @@ public sealed class RelayTests
         }
         Assert.Equal(5000, router.ForwardedPackets);
     }
+
+    [Fact]
+    public void KeepAlive_For_Missing_Room_Notifies_PeerDisconnected_Without_Amplification()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var router = new RelayRouter(new RelayOptions(), now);
+        var outb = new List<OutboundDatagram>();
+        var roomId = new RoomId(0xDEAD, 0xBEEF);
+
+        byte[] keepAlive = RelayEnvelope.Encode(
+            new RelayHeader(RelayPacketType.KeepAlive, 0, roomId, RelayEnvelope.HostPeerId, 0),
+            new byte[8]);
+        router.HandleDatagram(HostEp, keepAlive, now, outb);
+
+        Assert.Single(outb);
+        Assert.True(outb[0].Data.Length <= keepAlive.Length);
+        Assert.True(RelayEnvelope.TryDecode(outb[0].Data, out RelayHeader hdr, out ReadOnlySpan<byte> payload));
+        Assert.Equal(RelayPacketType.PeerDisconnected, hdr.Type);
+        Assert.Equal(roomId, hdr.RoomId);
+        Assert.Equal(RelayEnvelope.HostPeerId, BinaryPrimitives.ReadUInt16BigEndian(payload[..2]));
+        Assert.Equal((byte)DisconnectReason.HostClosed, payload[2]);
+    }
 }

@@ -45,7 +45,8 @@ struct HostLinkConfig {
     std::uint16_t bindPort = 0;  // 0 = ephemeral
     InviteSecret secret;
     std::uint8_t maxPeers = static_cast<std::uint8_t>(sdk::net::kMaxPeersPerRoom);
-    std::chrono::milliseconds peerTimeout{10000};
+    std::chrono::milliseconds peerTimeout{15000};
+    std::chrono::milliseconds relayKeepAliveTimeout{9000};
 };
 
 struct HostInboundEvent {
@@ -122,6 +123,7 @@ private:
     bool hasRelayCookie_ = false;
     std::chrono::steady_clock::time_point lastRelaySend_{};
     std::chrono::steady_clock::time_point lastKeepAlive_{};
+    std::chrono::steady_clock::time_point lastRelayRecv_{};
 
     sdk::net::PeerId nextDirectPeerId_ = 2;
     std::map<NetAddress, sdk::net::PeerId> directAddrToPeer_;
@@ -131,7 +133,7 @@ private:
 struct ClientLinkConfig {
     InviteLink invite;
     std::chrono::milliseconds connectTimeout{10000};
-    std::chrono::milliseconds idleTimeout{10000};
+    std::chrono::milliseconds idleTimeout{15000};
 };
 
 struct ClientInboundEvent {

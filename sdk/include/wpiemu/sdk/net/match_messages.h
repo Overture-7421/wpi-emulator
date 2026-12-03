@@ -26,12 +26,12 @@ inline constexpr std::size_t kMaxDisplayNameBytes = 48;
 inline constexpr std::size_t kMaxAppVersionBytes = 48;
 inline constexpr std::size_t kMaxDetailBytes = 160;
 inline constexpr std::size_t kMaxGameIdBytes = 48;
-inline constexpr std::size_t kMaxRobotSpecJsonBytes = 49152;
+inline constexpr std::size_t kMaxRobotSpecJsonBytes = 56320;
 inline constexpr std::size_t kMaxInputMapJsonBytes = 8192;
 inline constexpr std::size_t kMaxActuatorSlots = 48;
 inline constexpr std::size_t kMaxWheelsPerRobot = 8;
 inline constexpr std::size_t kMaxMechanismsPerRobot = 12;
-inline constexpr std::size_t kMaxEntitiesPerChunk = 60;
+inline constexpr std::size_t kMaxEntitiesPerChunk = 52;
 inline constexpr std::size_t kMaxDespawnsPerChunk = 64;
 inline constexpr std::size_t kMaxHudEntries = 24;
 

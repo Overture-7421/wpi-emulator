@@ -18,7 +18,7 @@
 namespace wpiemu::net {
 
 struct SnapshotBroadcasterOptions {
-    std::size_t maxChunksPerTick = 3;        // up to 3 * 60 = 180 pieces per 50 Hz tick (full field in <= 60 ms, <= 200 pkt/s)
+    std::size_t maxChunksPerTick = 3;        // up to 3 * 52 = 156 pieces per 50 Hz tick (full field in <= 60 ms, <= 200 pkt/s)
     std::size_t sleepSweepPerTick = 20;      // sleeping pieces refreshed per 50 Hz tick (full 408-piece sweep ~0.4 s)
     float dirtyMoveThresholdM = 0.01f;       // > 1 cm since last broadcast = high priority
 };
