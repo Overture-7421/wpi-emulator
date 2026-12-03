@@ -52,7 +52,7 @@ private:
     QSpinBox* relayPortSpin_ = nullptr;
     QLineEdit* directAdvertiseEdit_ = nullptr;
     QComboBox* gameCombo_ = nullptr;
-    QCheckBox* hostRunCodeCheck_ = nullptr;
+    QLabel* hostProjectLabel_ = nullptr;
     QCheckBox* spectatorsCheck_ = nullptr;
     QPushButton* hostToggleBtn_ = nullptr;
     QPushButton* hostViewFieldBtn_ = nullptr;
@@ -79,7 +79,7 @@ private:
     QWidget* joinCustomServerRow_ = nullptr;
     QLineEdit* joinCustomHostEdit_ = nullptr;
     QSpinBox* joinCustomPortSpin_ = nullptr;
-    QCheckBox* joinRunCodeCheck_ = nullptr;
+    QLabel* joinProjectLabel_ = nullptr;
     QPushButton* joinToggleBtn_ = nullptr;
     QPushButton* joinViewFieldBtn_ = nullptr;
     QPushButton* clientReadyBtn_ = nullptr;

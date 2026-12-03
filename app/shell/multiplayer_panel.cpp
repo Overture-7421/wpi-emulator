@@ -112,8 +112,8 @@ void MultiplayerDialog::buildHostTab(QWidget* tab) {
     directAdvertiseEdit_->setPlaceholderText(tr("LAN IP or 127.0.0.1"));
     hostForm_->addRow(tr("Advertise IP:"), directAdvertiseEdit_);
 
-    hostRunCodeCheck_ = new QCheckBox(setupGroup);
-    hostForm_->addRow(tr("Local robot:"), hostRunCodeCheck_);
+    hostProjectLabel_ = ui::mutedLabel(QString(), setupGroup);
+    hostForm_->addRow(tr("Robot project:"), hostProjectLabel_);
 
     spectatorsCheck_ = new QCheckBox(tr("Allow watch-only spectators (max 6)"), setupGroup);
     spectatorsCheck_->setChecked(true);
@@ -210,11 +210,10 @@ void MultiplayerDialog::buildHostTab(QWidget* tab) {
         const std::uint16_t port =
             isCustom ? static_cast<std::uint16_t>(relayPortSpin_->value()) : ui::kDefaultRelayPort;
         const QString advertise = (mode == kHostModeDirectIp) ? directAdvertiseEdit_->text().trimmed() : QString();
-        const bool runCode = hostRunCodeCheck_->isEnabled() && hostRunCodeCheck_->isChecked();
 
         const auto st = model_.startHosting(hostNameEdit_->text(), useRelay, relayHost, port,
                                             spectatorsCheck_->isChecked(), gameCombo_->currentData().toString(),
-                                            model_.activeRobotConfig(), advertise, isCustom, runCode);
+                                            model_.activeRobotConfig(), advertise, isCustom);
         if (!st) QMessageBox::warning(this, tr("Host Match"), QString::fromStdString(st.error().message));
     });
     connect(hostViewFieldBtn_, &QPushButton::clicked, this, [this]() {
@@ -293,8 +292,8 @@ void MultiplayerDialog::buildJoinTab(QWidget* tab) {
     jCustomLayout->addWidget(joinCustomPortSpin_);
     joinForm_->addRow(tr("Custom server:"), joinCustomServerRow_);
 
-    joinRunCodeCheck_ = new QCheckBox(connGroup);
-    joinForm_->addRow(tr("Local robot:"), joinRunCodeCheck_);
+    joinProjectLabel_ = ui::mutedLabel(QString(), connGroup);
+    joinForm_->addRow(tr("Robot project:"), joinProjectLabel_);
 
     root->addWidget(connGroup);
 
@@ -332,9 +331,8 @@ void MultiplayerDialog::buildJoinTab(QWidget* tab) {
         const QString hostOverride = useCustom ? joinCustomHostEdit_->text().trimmed() : QString();
         const std::uint16_t port =
             useCustom ? static_cast<std::uint16_t>(joinCustomPortSpin_->value()) : ui::kDefaultRelayPort;
-        const bool runCode = joinRunCodeCheck_->isEnabled() && joinRunCodeCheck_->isChecked();
         const auto st = model_.joinAsEmulator(joinInviteEdit_->text(), joinNameEdit_->text(), alliance,
-                                              model_.activeRobotConfig(), hostOverride, port, runCode);
+                                              model_.activeRobotConfig(), hostOverride, port);
         if (!st) QMessageBox::warning(this, tr("Join Match"), QString::fromStdString(st.error().message));
     });
     connect(joinViewFieldBtn_, &QPushButton::clicked, this, [this]() {
@@ -346,13 +344,10 @@ void MultiplayerDialog::buildJoinTab(QWidget* tab) {
 
 void MultiplayerDialog::refreshProjectControls() {
     const bool hasProj = model_.hasOpenProject();
-    const QString label = hasProj ? tr("Run robot code from '%1'").arg(model_.openProjectName())
-                                  : tr("Manual drive (open a WPILib project to run robot code)");
-    for (QCheckBox* box : {hostRunCodeCheck_, joinRunCodeCheck_}) {
-        if (!box) continue;
-        box->setText(label);
-        box->setEnabled(hasProj);
-        box->setChecked(hasProj);
+    const QString label = hasProj ? model_.openProjectName()
+                                  : tr("None open (open a WPILib project to run robot code)");
+    for (QLabel* lbl : {hostProjectLabel_, joinProjectLabel_}) {
+        if (lbl) lbl->setText(label);
     }
 }
 

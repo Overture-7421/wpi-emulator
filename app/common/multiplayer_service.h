@@ -99,7 +99,7 @@ public:
     sdk::Status startHosting(const QString& displayName, bool useRelay, const QString& relayHost,
                              std::uint16_t port, bool spectatorsEnabled, const QString& gamePluginId,
                              const sdk::RobotConfig& robotConfig, const QString& advertiseHost = {},
-                             bool customRelay = false, bool runLocalRobotCode = false);
+                             bool customRelay = false);
     void stopHosting();
     bool hosting() const { return host_ != nullptr; }
     bool hostingWithBuiltInRelay() const { return host_ != nullptr && hostUsesBuiltInRelay_; }
@@ -118,8 +118,7 @@ public:
     // ---- emulator client controls --------------------------------------------------------
     sdk::Status joinAsEmulator(const QString& roomCodeOrUri, const QString& displayName,
                                sdk::Alliance preferredAlliance, const sdk::RobotConfig& robotConfig,
-                               const QString& relayHostOverride = {}, std::uint16_t relayPort = 7777,
-                               bool runLocalRobotCode = false);
+                               const QString& relayHostOverride = {}, std::uint16_t relayPort = 7777);
     void leaveMatch();
     void stopAll();
     bool joinedAsClient() const { return client_ != nullptr; }

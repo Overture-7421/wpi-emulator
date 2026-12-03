@@ -208,10 +208,10 @@ void MultiplayerPanelModel::teardownRobotBridge() {
 sdk::Status MultiplayerPanelModel::startHosting(const QString& displayName, bool useRelay, const QString& relayHost,
                                                 std::uint16_t port, bool spectatorsEnabled, const QString& gamePluginId,
                                                 const sdk::RobotConfig& robotConfig, const QString& advertiseHost,
-                                                bool customRelay, bool runLocalRobotCode) {
+                                                bool customRelay) {
     stopAll();
 
-    const bool useCode = runLocalRobotCode && hasOpenProject();
+    const bool useCode = hasOpenProject();
     if (useCode) services_.runtime().stop();
 
     std::unique_ptr<host::MultiplayerRobotBridge> bridge;
@@ -343,8 +343,7 @@ bool MultiplayerPanelModel::kickPeer(sdk::net::PeerId peerId) {
 
 sdk::Status MultiplayerPanelModel::joinAsEmulator(const QString& roomCodeOrUri, const QString& displayName,
                                                   sdk::Alliance preferredAlliance, const sdk::RobotConfig& robotConfig,
-                                                  const QString& relayHostOverride, std::uint16_t relayPort,
-                                                  bool runLocalRobotCode) {
+                                                  const QString& relayHostOverride, std::uint16_t relayPort) {
     stopAll();
 
     const QString defaultHost =
@@ -354,7 +353,7 @@ sdk::Status MultiplayerPanelModel::joinAsEmulator(const QString& roomCodeOrUri, 
                                                   effectivePort);
     if (!parsed) return parsed.error();
 
-    const bool useCode = runLocalRobotCode && hasOpenProject();
+    const bool useCode = hasOpenProject();
     if (useCode) services_.runtime().stop();
 
     std::unique_ptr<host::MultiplayerRobotBridge> bridge;

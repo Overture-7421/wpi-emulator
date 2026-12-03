@@ -210,6 +210,9 @@ TEST_CASE("MainWindow reuses the single RunPage for multiplayer, starts matches 
 
     hostWin.showMultiplayerDialog();
     REQUIRE(hostWin.multiplayerDialog() != nullptr);
+    for (const QCheckBox* cb : hostWin.multiplayerDialog()->findChildren<QCheckBox*>()) {
+        CHECK_FALSE(cb->text().contains(QStringLiteral("Run robot code"), Qt::CaseInsensitive));
+    }
 
     sdk::RobotConfig cfg = hostEnv.services->multiplayer().activeRobotConfig();
     REQUIRE(hostEnv.services->multiplayer()

@@ -22,7 +22,8 @@ Multiplayer UI in `wpiemu_app` is behind an **Experimental** toggle (off by defa
    and drive manually with keyboard or gamepad), then open **File > Multiplayer (3v3)…**.
 2. On the **Host Match** tab, pick the season game or the plain default FRC field, leave
    **Connection** on **Online Relay** (or choose **Direct IP (LAN / Localhost)** / **Custom Relay Server**),
-   and choose whether to run your open project's robot code and allow watch-only spectators (up to 6).
+   and choose whether to allow watch-only spectators (up to 6). If a robot project is open, `wpiemu_app`
+   automatically runs its robot code.
 3. Click **Create Room**. The lobby window hides automatically and `wpiemu_app` switches straight
    into its normal **Run** view with a compact multiplayer banner at the top. Click **Copy Code** to
    share the room code with players (for custom relay servers or direct LAN hosting, an invite link
@@ -38,8 +39,8 @@ Multiplayer UI in `wpiemu_app` is behind an **Experimental** toggle (off by defa
 
 1. Open your team's robot project and open **File > Multiplayer (3v3)… > Join Match**.
 2. Paste the host's room code (or full `wpiemu://...` invite link for direct LAN / custom servers),
-   enter a display name and preferred alliance, leave **Run robot code** ticked (or untick for manual
-   drive), and click **Join Match**.
+   enter a display name and preferred alliance, and click **Join Match**. `wpiemu_app` automatically
+   uses the opened robot project and code.
 3. The lobby hides and `wpiemu_app` reuses its normal **Run** view to show the live 3v3 match while
    your unmodified WPILib robot code runs in local 5 ms lock-step. The Driver Station clearly shows
    **Driver Station controlled by match host (FMS)** with read-only live match status, a **Ready for
