@@ -189,7 +189,7 @@ TEST_CASE("Multiplayer E2E: full 3v3 match plus 2 spectators on 2026 REBUILT wit
     pumpAll(240, true);
     CHECK(host->matchPhase() == core::match::MatchPhase::Ended);
 
-    // Spectator snapshot has all 6 robots (none local) AND replicated 2026 fuel pieces!
+    // Spectator snapshot has all 6 robots (none local) AND replicated game pieces with metadata!
     auto specSnap = clients[5]->latestSnapshot();
     REQUIRE(specSnap != nullptr);
     CHECK(specSnap->robots().size() == 6);
@@ -273,6 +273,7 @@ TEST_CASE("Multiplayer E2E: mid-match disconnect disables robot while match cont
     rejoinOpts.appVersion = "1.0.0";
     rejoinOpts.displayName = "Dropper";
     rejoinOpts.role = sdk::net::ClientRole::SimplifiedPlayer;
+    rejoinOpts.preferredAlliance = sdk::Alliance::Red;
     rejoinOpts.robotConfig = makeSwerveBot();
     rejoinOpts.inputMap = core::match::ManualInputMap::defaultFor(rejoinOpts.robotConfig);
     rejoinOpts.rejoinToken = token;
@@ -289,13 +290,13 @@ TEST_CASE("Multiplayer E2E: mid-match disconnect disables robot while match cont
     CHECK(rejoined->assignedStation() == originalStation);
 }
 
-TEST_CASE("Latency acceptance (60ms RTT, +/-10ms jitter, 3% loss): EmulatorClient PID and hybrid replica stay smooth and consistent") {
+TEST_CASE("High-latency acceptance (120ms RTT, +/-20ms jitter, 5% loss): EmulatorClient and SimplifiedClient feel identical to local solo") {
     E2ERegistries reg;
     ManualWallClock clock;
     net::NetworkImpairment imp;
-    imp.oneWayLatency = std::chrono::milliseconds{30};
-    imp.jitter = std::chrono::milliseconds{10};
-    imp.lossRate = 0.03;
+    imp.oneWayLatency = std::chrono::milliseconds{60};  // 120 ms RTT (internet relay!)
+    imp.jitter = std::chrono::milliseconds{20};
+    imp.lossRate = 0.05;
     imp.seed = 2026;
     net::ImpairedPacketHub hub(clock, imp);
 
@@ -305,48 +306,91 @@ TEST_CASE("Latency acceptance (60ms RTT, +/-10ms jitter, 3% loss): EmulatorClien
     hopts.hostStation = sdk::proto::AllianceStation::Red1;
     hopts.hostRobotConfig = makeSwerveBot();
     hopts.gamePluginId = "game_2026";
-    hopts.timeline = {0.1, 0.1, 0.0, 10.0};
+    hopts.timeline = {0.2, 0.1, 0.0, 10.0};
     hopts.socket = hub.bind("10.0.2.1", 7300);
     hopts.wallClock = &clock;
     auto host = MultiplayerHost::create(reg.view(), std::move(hopts)).value();
     const auto invite = net::InviteLink::parse(host->inviteLinkString()).value();
 
-    ClientMatchOptions copts;
-    copts.invite = invite;
-    copts.appVersion = "1.0.0";
-    copts.displayName = "EmuPIDBot";
-    copts.role = sdk::net::ClientRole::EmulatorPlayer;
-    copts.preferredAlliance = sdk::Alliance::Blue;
-    copts.robotConfig = makeSwerveBot();
-    copts.socket = hub.bind("10.0.2.2", 7301);
-    copts.wallClock = &clock;
-    auto emu = MultiplayerClient::create(reg.view(), std::move(copts)).value();
+    const auto botCfg = makeSwerveBot();
+    const auto presets2026 = reg.plugins.find("game_2026")->legalStartPresets(botCfg.chassis);
+    auto presetPose = [&](std::string_view id) {
+        for (const auto& sp : presets2026)
+            if (sp.id == id) return sp.pose;
+        REQUIRE(false);
+        return sdk::RobotStartPose{};
+    };
 
-    // Wait for join under impaired 60 ms RTT + loss
-    for (int i = 0; i < 160 && emu->sessionState() != ClientSessionState::Joined; ++i) {
+    ClientMatchOptions emuOpts;
+    emuOpts.invite = invite;
+    emuOpts.appVersion = "1.0.0";
+    emuOpts.displayName = "EmuPIDBot";
+    emuOpts.role = sdk::net::ClientRole::EmulatorPlayer;
+    emuOpts.preferredAlliance = sdk::Alliance::Blue;
+    emuOpts.preferredStartPose = presetPose("blue_left_trench");  // clear trench lane to x = 6.5 m
+    emuOpts.robotConfig = botCfg;
+    emuOpts.socket = hub.bind("10.0.2.2", 7301);
+    emuOpts.wallClock = &clock;
+    auto emu = MultiplayerClient::create(reg.view(), std::move(emuOpts)).value();
+
+    ClientMatchOptions simpOpts;
+    simpOpts.invite = invite;
+    simpOpts.appVersion = "1.0.0";
+    simpOpts.displayName = "SimpleBot";
+    simpOpts.role = sdk::net::ClientRole::SimplifiedPlayer;
+    simpOpts.preferredAlliance = sdk::Alliance::Blue;
+    simpOpts.preferredStartPose = presetPose("blue_right_trench");  // clear right trench lane
+    simpOpts.robotConfig = botCfg;
+    simpOpts.inputMap = core::match::ManualInputMap::defaultFor(simpOpts.robotConfig);
+    simpOpts.socket = hub.bind("10.0.2.3", 7302);
+    simpOpts.wallClock = &clock;
+    auto simp = MultiplayerClient::create(reg.view(), std::move(simpOpts)).value();
+
+    // Wait for both clients to join under 120 ms RTT + 5% loss
+    for (int i = 0; i < 300 && (emu->sessionState() != ClientSessionState::Joined ||
+                                simp->sessionState() != ClientSessionState::Joined);
+         ++i) {
         clock.advance(std::chrono::milliseconds{10});
         host->stepOnce(false);
         emu->stepOnce(false);
+        simp->stepOnce(false);
     }
     REQUIRE(emu->sessionState() == ClientSessionState::Joined);
+    REQUIRE(simp->sessionState() == ClientSessionState::Joined);
+
     emu->setReady(true);
-    for (int i = 0; i < 60 && !host->allPlayersReady(); ++i) {
+    simp->setReady(true);
+    for (int i = 0; i < 160 && !host->allPlayersReady(); ++i) {
         clock.advance(std::chrono::milliseconds{10});
         host->stepOnce(false);
         emu->stepOnce(false);
+        simp->stepOnce(false);
     }
     REQUIRE(host->startMatch());
 
-    // Run 3 seconds (600 ticks @ 5 ms) with a 20 ms simulated robot PID loop driving own robot to x = 6.5 m!
-    const sdk::RobotId botId = emu->assignedRobotId();
+    // Warm up past countdown + ClockSync under 120 ms RTT
+    for (int i = 0; i < 80; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        emu->stepOnce(true);
+        simp->stepOnce(true);
+    }
+
+    // Drive BOTH EmulatorClient (20 ms PID loop) AND SimplifiedClient (full stick forward) for 2.5 seconds!
+    const sdk::RobotId emuId = emu->assignedRobotId();
+    const sdk::RobotId simpId = simp->assignedRobotId();
+    const float simpStartX = simp->replicaWorld()->poseOf(simpId).position.x;
+    simp->setJoysticks(makeStick(-1.0f));
     const char* wheelNames[4] = {"fl", "fr", "bl", "br"};
-    for (int tick = 0; tick < 600; ++tick) {
+    float simpMaxVelDrop = 0.f;
+    float simpPrevVx = 0.f;
+    for (int tick = 0; tick < 500; ++tick) {
         if ((tick % 4) == 0 && emu->replicaWorld() != nullptr) {
             const auto ds = emu->effectiveDriverStation();
-            const float x = emu->replicaWorld()->poseOf(botId).position.x;
-            const float vx = emu->replicaWorld()->linearVelocityOf(botId).x;
+            const float x = emu->replicaWorld()->poseOf(emuId).position.x;
+            const float vx = emu->replicaWorld()->linearVelocityOf(emuId).x;
             const double volts = ds.enabled ? std::clamp((6.5 - x) * 5.0 - vx * 1.4, -10.0, 10.0) : 0.0;
-            if (auto* rhub = emu->replicaWorld()->hubOf(botId)) {
+            if (auto* rhub = emu->replicaWorld()->hubOf(emuId)) {
                 for (const char* wn : wheelNames) {
                     rhub->setDirectSlotVoltage({sdk::slot_owner::kDrivetrain, std::string(wn) + ".drive"}, volts);
                     rhub->setDirectSlotVoltage({sdk::slot_owner::kDrivetrain, std::string(wn) + ".steer"}, 0.0);
@@ -356,25 +400,39 @@ TEST_CASE("Latency acceptance (60ms RTT, +/-10ms jitter, 3% loss): EmulatorClien
         clock.advance(std::chrono::milliseconds{5});
         host->stepOnce(true);
         emu->stepOnce(true);
+        simp->stepOnce(true);
+
+        if (tick < 60) {  // initial acceleration window: zero RTT pullback!
+            const float vx = simp->replicaWorld()->linearVelocityOf(simpId).x;
+            if (vx < simpPrevVx) simpMaxVelDrop = std::max(simpMaxVelDrop, simpPrevVx - vx);
+            simpPrevVx = vx;
+        }
     }
 
-    const float hostX = host->world().poseOf(botId).position.x;
-    const float clientX = emu->replicaWorld()->poseOf(botId).position.x;
-    const auto metrics = emu->reconciliationMetrics();
+    const float hostEmuX = host->world().poseOf(emuId).position.x;
+    const float clientEmuX = emu->replicaWorld()->poseOf(emuId).position.x;
+    const float hostSimpX = host->world().poseOf(simpId).position.x;
+    const float clientSimpX = simp->replicaWorld()->poseOf(simpId).position.x;
+    const auto emuMetrics = emu->netMetrics();
+    const auto simpMetrics = simp->netMetrics();
 
-    CHECK(metrics.appliedSnapshots >= 25);
-    CHECK(hostX > 5.5f);                                // robot actually drove cleanly toward x=6.5m!
-    CHECK(std::abs(hostX - clientX) < 0.20f);           // client replica converged closely to host!
-    CHECK(metrics.ownSnaps <= 2);                       // smooth blending without visual stutter/glitches!
-    CHECK(emu->rttMs() == doctest::Approx(60.0).epsilon(20.0));
+    CHECK(emuMetrics.appliedSnapshots >= 25);
+    CHECK(emuMetrics.appliedTeleports == 0);   // zero mid-match pullbacks or teleports!
+    CHECK(simpMetrics.appliedTeleports == 0);
+    CHECK(simpMaxVelDrop < 0.05f);             // SimplifiedClient accelerates monotonically with 0 ms lag!
+    CHECK(hostEmuX > 5.5f);
+    CHECK(std::abs(hostEmuX - clientEmuX) < 0.35f);
+    CHECK(clientSimpX > simpStartX + 1.5f);
+    CHECK(std::abs(hostSimpX - clientSimpX) < 0.75f);  // moving at full speed under 120 ms RTT (~60 ms 1-way lead)
+    CHECK(emu->rttMs() == doctest::Approx(120.0).epsilon(35.0));
 }
 
-TEST_CASE("2026 fuel rolling off the bump converges cleanly without reappearing on top or losing unseen pieces") {
+TEST_CASE("2026 fuel rolling off the bump replicates smoothly via ballistic interpolation without disappearing") {
     E2ERegistries reg;
     ManualWallClock clock;
     net::NetworkImpairment imp;
-    imp.oneWayLatency = std::chrono::milliseconds{30};
-    imp.jitter = std::chrono::milliseconds{5};
+    imp.oneWayLatency = std::chrono::milliseconds{40};
+    imp.jitter = std::chrono::milliseconds{8};
     imp.lossRate = 0.0;
     imp.seed = 9001;
     net::ImpairedPacketHub hub(clock, imp);
@@ -417,55 +475,66 @@ TEST_CASE("2026 fuel rolling off the bump converges cleanly without reappearing 
     }
     REQUIRE(host->startMatch());
 
-    // Let clock sync warm up and initial full fuel set replicate, then place fuel #1 near the top of the Blue bump
-    // (x = 4.6256, y = 2.51, z = 0.25) with a small nudge so it rolls down the ramp on both host and client!
     for (int i = 0; i < 60; ++i) {
         clock.advance(std::chrono::milliseconds{5});
         host->stepOnce(true);
         client->stepOnce(true);
     }
+    // Place fuel #1 on the Blue bump so it rolls down onto the carpet, and despawn fuel #2 on the host.
     const sdk::ReplicatedEntity bumpFuel{1u, 0u, {4.66f, 2.51f, 0.25f}, {0.35f, 0.f, 0.f}, false};
-    host->world().reconcileEntities({&bumpFuel, 1}, false, 1.0f, 0.0f);
-    client->replicaWorld()->reconcileEntities({&bumpFuel, 1}, false, 1.0f, 0.0f);
-
-    // Also despawn fuel #2 on the host: client MUST remove ONLY #2 without wiping the rest of the 407 pieces.
+    host->world().applyEntities({&bumpFuel, 1}, false);
     const std::uint32_t dropId = 2u;
     host->world().despawnEntities({&dropId, 1});
 
+    // Wait for the client to observe fuel #1's placement atop the bump, then verify monotonic roll-off (0 upward teleports!).
+    bool sawOnBump = false;
     float prevZ = 0.25f;
     int upwardTeleports = 0;
     for (int i = 0; i < 300; ++i) {
         clock.advance(std::chrono::milliseconds{5});
         host->stepOnce(true);
         client->stepOnce(true);
-        std::vector<sdk::ReplicatedEntity> ce;
-        client->replicaWorld()->exportEntities(ce);
-        for (const auto& e : ce) {
-            if (e.id == 1u) {
-                if (e.position.z - prevZ > 0.08f) ++upwardTeleports;
-                prevZ = e.position.z;
-                break;
+        if (const auto snap = client->latestSnapshot(); snap && !snap->entityGroups().empty()) {
+            const auto& g = snap->entityGroups()[0];
+            for (std::size_t k = 0; k < g.entityIds.size() && k < g.positions.size(); ++k) {
+                if (g.entityIds[k] == 1u) {
+                    const float z = g.positions[k].z;
+                    if (!sawOnBump) {
+                        if (z > 0.18f) {
+                            sawOnBump = true;
+                            prevZ = z;
+                        }
+                    } else {
+                        if (z - prevZ > 0.08f) ++upwardTeleports;
+                        prevZ = z;
+                    }
+                    break;
+                }
             }
         }
     }
+    CHECK(sawOnBump);
 
-    std::vector<sdk::ReplicatedEntity> hostEnts, clientEnts;
+    std::vector<sdk::ReplicatedEntity> hostEnts;
     host->world().exportEntities(hostEnts);
-    client->replicaWorld()->exportEntities(clientEnts);
-    CHECK(clientEnts.size() == hostEnts.size());
+    const auto clientSnap = client->latestSnapshot();
+    REQUIRE(clientSnap != nullptr);
+    REQUIRE(clientSnap->entityGroups().size() == 1);
+    CHECK(clientSnap->entityGroups()[0].entityIds.size() == hostEnts.size());
     CHECK(upwardTeleports == 0);
 
     sdk::Vec3 hostP{}, clientP{};
     for (const auto& e : hostEnts)
         if (e.id == 1u) hostP = e.position;
-    for (const auto& e : clientEnts)
-        if (e.id == 1u) clientP = e.position;
-    CHECK(hostP.z < 0.12f);                               // rolled off the bump onto the carpet
-    CHECK(clientP.z < 0.12f);                             // client stayed on the carpet, did not reappear on top!
-    CHECK(sdk::length(hostP - clientP) < 0.25f);          // converged with host!
+    const auto& cg = clientSnap->entityGroups()[0];
+    for (std::size_t k = 0; k < cg.entityIds.size() && k < cg.positions.size(); ++k)
+        if (cg.entityIds[k] == 1u) clientP = cg.positions[k];
+    CHECK(hostP.z < 0.12f);
+    CHECK(clientP.z < 0.12f);
+    CHECK(sdk::length(hostP - clientP) < 0.25f);
 }
 
-TEST_CASE("MultiplayerRobotBridge drives host and emulator client robots in lock-step over IPC") {
+TEST_CASE("MultiplayerRobotBridge drives host and emulator client in lock-step and survives startMatch and returnToLobby resets") {
     class ScriptedIpcRobot final : public core::runtime::IRobotLink {
     public:
         ScriptedIpcRobot(core::runtime::MessageInbox& inbox, std::uint64_t linkId, double motorVolts)
@@ -474,8 +543,7 @@ TEST_CASE("MultiplayerRobotBridge drives host and emulator client robots in lock
         sdk::Status send(const sdk::proto::Message& message) override {
             if (const auto* ack = std::get_if<sdk::proto::HelloAck>(&message)) {
                 helloAccepted = ack->accepted;
-                sessionId = ack->sessionId;
-                runEpoch = ack->runEpoch;
+                follower_.begin(ack->sessionId, ack->runEpoch);
                 for (std::uint32_t i = 0; i < 4; ++i) {
                     core::runtime::InboundEvent ann;
                     ann.kind = core::runtime::InboundEvent::Kind::Message;
@@ -483,19 +551,29 @@ TEST_CASE("MultiplayerRobotBridge drives host and emulator client robots in lock
                     ann.message = sdk::testing::talonFxAnnounce(i + 1u, static_cast<int>(i + 1));
                     inbox_.push(std::move(ann));
                 }
+            } else if (const auto* ctrl = std::get_if<sdk::proto::SimControl>(&message)) {
+                const auto dec = follower_.onControl(*ctrl);
+                if (dec.apply && ctrl->command == sdk::proto::SimCommand::Reset) ++resetCount;
             } else if (const auto* ds = std::get_if<sdk::proto::DsState>(&message)) {
                 lastEnabled = ds->enabled;
             } else if (const auto* sf = std::get_if<sdk::proto::SensorFrame>(&message)) {
+                // Validate strict LockstepFollower monotonic tick + epoch rules just like the real HALSim extension!
+                const auto act = follower_.onSensorFrame(*sf);
+                if (act == sdk::proto::FollowerAction::ProtocolError) {
+                    ++protocolErrors;
+                    core::runtime::InboundEvent ev;
+                    ev.kind = core::runtime::InboundEvent::Kind::Message;
+                    ev.linkId = linkId_;
+                    ev.message = follower_.makeAck(*sf, sdk::proto::TickResult::ProtocolError);
+                    inbox_.push(std::move(ev));
+                    return sdk::okStatus();
+                }
+                if (act == sdk::proto::FollowerAction::Drop) return sdk::okStatus();
                 ++sensorFrames;
-                sdk::proto::ActuatorFrame af;
-                af.sessionId = sf->sessionId;
-                af.runEpoch = sf->runEpoch;
-                af.tick = sf->tick;
-                af.ackTick = sf->tick;
+                sdk::proto::ActuatorFrame af = follower_.makeAck(*sf, sdk::proto::TickResult::Completed);
                 af.robotLoopCount = sensorFrames;
                 const double volts = lastEnabled ? motorVolts_ : 0.0;
                 for (std::uint32_t i = 0; i < 4; ++i) {
-                    // Signal 1 is kMotorVoltage on talonFxAnnounce
                     af.samples.push_back({sdk::DeviceId{i + 1u}, 1u, volts});
                 }
                 core::runtime::InboundEvent ev;
@@ -512,14 +590,15 @@ TEST_CASE("MultiplayerRobotBridge drives host and emulator client robots in lock
 
         bool helloAccepted = false;
         bool lastEnabled = false;
-        std::uint64_t sessionId = 0;
-        std::uint64_t runEpoch = 0;
         std::uint64_t sensorFrames = 0;
+        int resetCount = 0;
+        int protocolErrors = 0;
 
     private:
         core::runtime::MessageInbox& inbox_;
         std::uint64_t linkId_ = 1;
         double motorVolts_ = 0.0;
+        sdk::proto::LockstepFollower follower_;
         bool open_ = true;
     };
 
@@ -605,17 +684,18 @@ TEST_CASE("MultiplayerRobotBridge drives host and emulator client robots in lock
         clientInboxPtr->push(std::move(hello));
     }
 
-    for (int i = 0; i < 80 && client->sessionState() != ClientSessionState::Joined; ++i) {
+    // Tick during Lobby first (advances tickIndex > 0 before startMatch() resets to 0!)
+    for (int i = 0; i < 80; ++i) {
         clock.advance(std::chrono::milliseconds{5});
-        host->stepOnce(false);
-        client->stepOnce(false);
+        host->stepOnce(true);
+        client->stepOnce(true);
     }
     REQUIRE(client->sessionState() == ClientSessionState::Joined);
     client->setReady(true);
     for (int i = 0; i < 40 && !host->allPlayersReady(); ++i) {
         clock.advance(std::chrono::milliseconds{5});
-        host->stepOnce(false);
-        client->stepOnce(false);
+        host->stepOnce(true);
+        client->stepOnce(true);
     }
     REQUIRE(host->startMatch());
 
@@ -630,10 +710,32 @@ TEST_CASE("MultiplayerRobotBridge drives host and emulator client robots in lock
 
     CHECK(hostRobot->helloAccepted);
     CHECK(clientRobot->helloAccepted);
+    CHECK(hostRobot->protocolErrors == 0);   // ZERO ProtocolError disconnect after startMatch() reset!
+    CHECK(clientRobot->protocolErrors == 0);
+    CHECK(hostRobot->resetCount >= 1);
+    CHECK(clientRobot->resetCount >= 1);
     CHECK(hostRobot->sensorFrames >= 150);
     CHECK(clientRobot->sensorFrames >= 150);
     CHECK(sdk::length(host->world().poseOf(host->hostRobotId()).position - hostStart) > 0.5f);
     CHECK(sdk::length(host->world().poseOf(client->assignedRobotId()).position - clientStart) > 0.5f);
+
+    // Return to lobby and start a SECOND match: both IPC bridges survive cleanly!
+    host->returnToLobby();
+    for (int i = 0; i < 30; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        client->stepOnce(true);
+    }
+    REQUIRE(host->startMatch());
+    for (int i = 0; i < 80; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        client->stepOnce(true);
+    }
+    CHECK(hostRobot->protocolErrors == 0);
+    CHECK(clientRobot->protocolErrors == 0);
+    CHECK(hostRobot->resetCount >= 3);
+    CHECK(clientRobot->resetCount >= 3);
 
     host->setLocalRobotHook({});
     client->setLocalRobotHook({});
@@ -654,7 +756,6 @@ TEST_CASE("2026 multiplayer publishes per-robot zone activations and isolates ea
         pickup.label = "Intake";
         pickup.sizeM = {0.4f, 0.6f, 0.2f};
         pickup.local = sdk::Pose3{{0.5f, 0.f, 0.1f}, sdk::Quat{}};
-        // Empty condition list is always active so we deterministically verify snapshot zone publication!
         cfg.zones.push_back(std::move(pickup));
         return cfg;
     };
@@ -725,18 +826,15 @@ TEST_CASE("2026 multiplayer publishes per-robot zone activations and isolates ea
     REQUIRE(hostSnap != nullptr);
     REQUIRE(clientSnap != nullptr);
 
-    // 1. Both host and client snapshots reflect active zone states!
     CHECK(findZone(*hostSnap, "intake_zone").value_or(false));
     CHECK(findZone(*clientSnap, "intake_zone").value_or(false));
 
-    // 2. Host and client have independent per-robot fuel storage & capacity HUD (client is NOT overwritten by host's 8/30!)
     CHECK(findHud(*hostSnap, "game_2026.fuel.count").value_or(-1.0) == doctest::Approx(8.0));
     CHECK(findHud(*hostSnap, "game_2026.fuel.capacity").value_or(-1.0) == doctest::Approx(30.0));
     CHECK(findHud(*clientSnap, "game_2026.fuel.count").value_or(-1.0) == doctest::Approx(2.0));
     CHECK(findHud(*clientSnap, "game_2026.fuel.capacity").value_or(-1.0) == doctest::Approx(15.0));
 
-    // 3. Authoritative host update to client's fuel storage syncs to client's HUD without affecting host's HUD!
-    host->world().reconcileRobotHeldPieces(client->assignedRobotId(), 5u);
+    host->world().setRobotHeldPieceCount(client->assignedRobotId(), 5u);
     for (int i = 0; i < 40; ++i) {
         clock.advance(std::chrono::milliseconds{5});
         host->stepOnce(true);
@@ -748,7 +846,7 @@ TEST_CASE("2026 multiplayer publishes per-robot zone activations and isolates ea
     CHECK(findHud(*clientSnap2, "game_2026.fuel.count").value_or(-1.0) == doctest::Approx(5.0));
 }
 
-TEST_CASE("2026 multiplayer client never accumulates duplicate/phantom fuel bodies during shooting, despawns, or packet loss") {
+TEST_CASE("2026 multiplayer client never accumulates duplicate or phantom fuel during shooting, despawns, or 8% packet loss") {
     auto makeShooterBot = [](int neutralFuelOverride) {
         sdk::RobotConfig cfg = makeSwerveBot();
         sdk::PluginSection sec;
@@ -766,7 +864,6 @@ TEST_CASE("2026 multiplayer client never accumulates duplicate/phantom fuel bodi
         shooter.properties = sdk::Value::makeObject();
         shooter.properties.object().set("fixedExitSpeedMps", sdk::Value(8.0));
         shooter.properties.object().set("fireRateHz", sdk::Value(12.0));
-        // Empty activation conditions -> fires its 8 preloaded balls during the match
         cfg.zones.push_back(std::move(shooter));
         return cfg;
     };
@@ -774,9 +871,9 @@ TEST_CASE("2026 multiplayer client never accumulates duplicate/phantom fuel bodi
     E2ERegistries reg;
     ManualWallClock clock;
     net::NetworkImpairment imp;
-    imp.oneWayLatency = std::chrono::milliseconds{30};
-    imp.jitter = std::chrono::milliseconds{5};
-    imp.lossRate = 0.08;  // 8% UDP loss so some one-shot despawn chunks drop!
+    imp.oneWayLatency = std::chrono::milliseconds{50};  // 100 ms RTT
+    imp.jitter = std::chrono::milliseconds{12};
+    imp.lossRate = 0.08;
     imp.seed = 1337;
     net::ImpairedPacketHub hub(clock, imp);
 
@@ -798,28 +895,26 @@ TEST_CASE("2026 multiplayer client never accumulates duplicate/phantom fuel bodi
     copts.displayName = "ClientBot";
     copts.role = sdk::net::ClientRole::SimplifiedPlayer;
     copts.preferredAlliance = sdk::Alliance::Blue;
-    // Client robot.json has different neutralFuel (408 vs host's 360) + shooter firing!
     copts.robotConfig = makeShooterBot(408);
     copts.inputMap = core::match::ManualInputMap::defaultFor(copts.robotConfig);
     copts.socket = hub.bind("10.0.6.2", 7701);
     copts.wallClock = &clock;
     auto client = MultiplayerClient::create(reg.view(), std::move(copts)).value();
 
-    for (int i = 0; i < 160 && client->sessionState() != ClientSessionState::Joined; ++i) {
+    for (int i = 0; i < 200 && client->sessionState() != ClientSessionState::Joined; ++i) {
         clock.advance(std::chrono::milliseconds{10});
         host->stepOnce(false);
         client->stepOnce(false);
     }
     REQUIRE(client->sessionState() == ClientSessionState::Joined);
     client->setReady(true);
-    for (int i = 0; i < 80 && !host->allPlayersReady(); ++i) {
+    for (int i = 0; i < 120 && !host->allPlayersReady(); ++i) {
         clock.advance(std::chrono::milliseconds{10});
         host->stepOnce(false);
         client->stepOnce(false);
     }
     REQUIRE(host->startMatch());
 
-    // Despawn 25 fuel on the host while both bots shoot & packets drop at 8% loss!
     for (int i = 0; i < 80; ++i) {
         clock.advance(std::chrono::milliseconds{5});
         host->stepOnce(true);
@@ -829,28 +924,28 @@ TEST_CASE("2026 multiplayer client never accumulates duplicate/phantom fuel bodi
     for (std::uint32_t id = 1; id <= 25; ++id) dropIds.push_back(id);
     host->world().despawnEntities(dropIds);
 
-    // Run 3 more simulated seconds so sweeps converge
     for (int i = 0; i < 600; ++i) {
         clock.advance(std::chrono::milliseconds{5});
         host->stepOnce(true);
         client->stepOnce(true);
     }
 
-    std::vector<sdk::ReplicatedEntity> hostEnts, clientEnts;
-    host->world().exportEntities(hostEnts);
-    client->replicaWorld()->exportEntities(clientEnts);
-    REQUIRE(clientEnts.size() == hostEnts.size());
-
-    auto sortedIds = [](const std::vector<sdk::ReplicatedEntity>& v) {
+    auto sortedSnapIds = [](const std::shared_ptr<const sdk::ISimSnapshot>& s) {
         std::vector<std::uint32_t> ids;
-        ids.reserve(v.size());
-        for (const auto& e : v) ids.push_back(e.id);
+        if (s && !s->entityGroups().empty()) ids = s->entityGroups()[0].entityIds;
         std::sort(ids.begin(), ids.end());
         return ids;
     };
-    CHECK(sortedIds(clientEnts) == sortedIds(hostEnts));
+    std::vector<sdk::ReplicatedEntity> hostEnts;
+    host->world().exportEntities(hostEnts);
+    std::vector<std::uint32_t> hostIds;
+    for (const auto& e : hostEnts) hostIds.push_back(e.id);
+    std::sort(hostIds.begin(), hostIds.end());
 
-    // Return to lobby: client replica resets cleanly and converges back to the exact host set under 8% loss.
+    const auto clientIds1 = sortedSnapIds(client->latestSnapshot());
+    CHECK(clientIds1 == hostIds);
+
+    // Return to lobby: client receives reliable EntityLifecycleMsg(resetAll=true) and converges cleanly under 8% loss!
     host->returnToLobby();
     for (int i = 0; i < 320; ++i) {
         clock.advance(std::chrono::milliseconds{5});
@@ -858,11 +953,12 @@ TEST_CASE("2026 multiplayer client never accumulates duplicate/phantom fuel bodi
         client->stepOnce(true);
     }
     hostEnts.clear();
-    clientEnts.clear();
+    hostIds.clear();
     host->world().exportEntities(hostEnts);
-    client->replicaWorld()->exportEntities(clientEnts);
-    CHECK(clientEnts.size() == hostEnts.size());
-    CHECK(sortedIds(clientEnts) == sortedIds(hostEnts));
+    for (const auto& e : hostEnts) hostIds.push_back(e.id);
+    std::sort(hostIds.begin(), hostIds.end());
+    const auto clientIds2 = sortedSnapIds(client->latestSnapshot());
+    CHECK(clientIds2 == hostIds);
 }
 
 TEST_CASE("2026 REBUILT legal starting positions: players select alliance & legal start pose and host rejects illegal ones") {
@@ -1252,7 +1348,7 @@ TEST_CASE("Remote EmulatorClient intakes and shoots fuel on host with TorqueCurr
     const sdk::Pose3 hostBotPose = host->world().poseOf(botId);
     const sdk::Vec3 intakeWorldPos = hostBotPose.transformPoint({0.45f, 0.f, 0.12f});
     const sdk::ReplicatedEntity bait{950u, 0u, intakeWorldPos, {}, true};
-    host->world().reconcileEntities({&bait, 1}, false, 1.0f, 0.01f);
+    host->world().applyEntities({&bait, 1}, false);
     const std::uint16_t heldBeforeIntake = host->world().gameState()->robotHeldPieceCount(botId);
     REQUIRE(heldBeforeIntake == 2);
 
@@ -1331,7 +1427,9 @@ TEST_CASE("Head-on robot-vs-robot collision in multiplayer is damped (no ping-po
         }
     }
 
-    // 2. Networked Host vs EmulatorClient driving head-on at 60 ms RTT!
+    // 2. Networked Host vs EmulatorClient driving head-on at 120 ms RTT!
+    imp.oneWayLatency = std::chrono::milliseconds{60};  // 120 ms RTT
+    hub.setImpairment(imp);
     HostMatchOptions hopts;
     hopts.appVersion = "1.0.0";
     hopts.hostDisplayName = "HostBot";
@@ -1339,7 +1437,7 @@ TEST_CASE("Head-on robot-vs-robot collision in multiplayer is damped (no ping-po
     hopts.hostStartPose = sdk::RobotStartPose{7.2f, 4.0f, 0.0f};
     hopts.hostRobotConfig = bot;
     hopts.gamePluginId = "";
-    hopts.timeline = {0.05, 0.05, 0.0, 10.0};
+    hopts.timeline = {0.1, 0.1, 0.0, 10.0};
     hopts.socket = hub.bind("10.0.12.1", 7970);
     hopts.wallClock = &clock;
     auto host = MultiplayerHost::create(reg.view(), std::move(hopts)).value();
@@ -1357,20 +1455,20 @@ TEST_CASE("Head-on robot-vs-robot collision in multiplayer is damped (no ping-po
     copts.wallClock = &clock;
     auto emu = MultiplayerClient::create(reg.view(), std::move(copts)).value();
 
-    for (int i = 0; i < 160 && emu->sessionState() != ClientSessionState::Joined; ++i) {
+    for (int i = 0; i < 200 && emu->sessionState() != ClientSessionState::Joined; ++i) {
         clock.advance(std::chrono::milliseconds{10});
         host->stepOnce(false);
         emu->stepOnce(false);
     }
     REQUIRE(emu->sessionState() == ClientSessionState::Joined);
     emu->setReady(true);
-    for (int i = 0; i < 60 && !host->allPlayersReady(); ++i) {
+    for (int i = 0; i < 100 && !host->allPlayersReady(); ++i) {
         clock.advance(std::chrono::milliseconds{10});
         host->stepOnce(false);
         emu->stepOnce(false);
     }
     REQUIRE(host->startMatch());
-    for (int i = 0; i < 30; ++i) {
+    for (int i = 0; i < 60; ++i) {
         clock.advance(std::chrono::milliseconds{5});
         host->stepOnce(true);
         emu->stepOnce(true);
@@ -1400,12 +1498,239 @@ TEST_CASE("Head-on robot-vs-robot collision in multiplayer is damped (no ping-po
         netHostMaxRebound = std::max(netHostMaxRebound, -host->world().linearVelocityOf(hostId).x);
         netClientMaxRebound = std::max(netClientMaxRebound, host->world().linearVelocityOf(clientId).x);
         netClientLocalMaxRebound = std::max(netClientLocalMaxRebound, emu->replicaWorld()->linearVelocityOf(clientId).x);
+        // Neither robot ever flips or launches out of field bounds!
+        CHECK(host->world().isPoseWithinFieldBounds(host->world().poseOf(hostId)));
+        CHECK(host->world().isPoseWithinFieldBounds(host->world().poseOf(clientId)));
+        CHECK(emu->replicaWorld()->isPoseWithinFieldBounds(emu->replicaWorld()->poseOf(clientId)));
     }
 
     REQUIRE(collided);
     CHECK(offlineMaxRebound < 0.75f);
-    CHECK(netHostMaxRebound < 1.0f);
-    CHECK(netClientMaxRebound < 1.0f);
-    CHECK(netClientLocalMaxRebound < 1.0f);
-    CHECK(maxBounceSep < 1.05f);
+    CHECK(netHostMaxRebound < 1.2f);
+    CHECK(netClientMaxRebound < 1.2f);
+    CHECK(netClientLocalMaxRebound < 1.2f);
+    CHECK(maxBounceSep < 1.15f);
+
+    // Remote robot wheels stay flagged airborne = true (chassis-local hubs) so wheels never detach visually!
+    const auto hostSnap = host->latestSnapshot();
+    const auto clientSnap = emu->latestSnapshot();
+    REQUIRE(hostSnap != nullptr);
+    REQUIRE(clientSnap != nullptr);
+    for (const auto& r : hostSnap->robots()) {
+        if (!r.isLocal) {
+            for (const auto& w : r.wheels) CHECK(w.airborne);
+        }
+    }
+    for (const auto& r : clientSnap->robots()) {
+        if (!r.isLocal) {
+            for (const auto& w : r.wheels) CHECK(w.airborne);
+        }
+    }
+}
+
+TEST_CASE("Lobby kick cleanly removes remote robot from remaining clients without ghost bodies") {
+    E2ERegistries reg;
+    ManualWallClock clock;
+    net::ImpairedPacketHub hub(clock, {});
+
+    HostMatchOptions hopts;
+    hopts.appVersion = "1.0.0";
+    hopts.hostDisplayName = "Host";
+    hopts.hostRobotConfig = makeSwerveBot();
+    hopts.socket = hub.bind("10.0.13.1", 7980);
+    hopts.wallClock = &clock;
+    auto host = MultiplayerHost::create(reg.view(), std::move(hopts)).value();
+    const auto invite = net::InviteLink::parse(host->inviteLinkString()).value();
+
+    ClientMatchOptions c1Opts;
+    c1Opts.invite = invite;
+    c1Opts.appVersion = "1.0.0";
+    c1Opts.displayName = "Stayer";
+    c1Opts.role = sdk::net::ClientRole::SimplifiedPlayer;
+    c1Opts.robotConfig = makeSwerveBot();
+    c1Opts.inputMap = core::match::ManualInputMap::defaultFor(c1Opts.robotConfig);
+    c1Opts.socket = hub.bind("10.0.13.2", 7981);
+    c1Opts.wallClock = &clock;
+    auto stayer = MultiplayerClient::create(reg.view(), std::move(c1Opts)).value();
+
+    ClientMatchOptions c2Opts;
+    c2Opts.invite = invite;
+    c2Opts.appVersion = "1.0.0";
+    c2Opts.displayName = "KickedBot";
+    c2Opts.role = sdk::net::ClientRole::SimplifiedPlayer;
+    c2Opts.robotConfig = makeSwerveBot();
+    c2Opts.inputMap = core::match::ManualInputMap::defaultFor(c2Opts.robotConfig);
+    c2Opts.socket = hub.bind("10.0.13.3", 7982);
+    c2Opts.wallClock = &clock;
+    auto kicked = MultiplayerClient::create(reg.view(), std::move(c2Opts)).value();
+
+    for (int i = 0; i < 80; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        stayer->stepOnce(true);
+        kicked->stepOnce(true);
+    }
+    REQUIRE(stayer->sessionState() == ClientSessionState::Joined);
+    REQUIRE(kicked->sessionState() == ClientSessionState::Joined);
+    const sdk::RobotId kickedRobotId = kicked->assignedRobotId();
+    REQUIRE(stayer->replicaWorld()->bodyOf(kickedRobotId).valid());
+
+    // Find peer id for KickedBot and kick it
+    sdk::net::PeerId kickPeerId = sdk::net::kInvalidPeerId;
+    for (const auto& m : host->roster()) {
+        if (m.robotId == kickedRobotId) kickPeerId = m.peerId;
+    }
+    REQUIRE(kickPeerId != sdk::net::kInvalidPeerId);
+    REQUIRE(host->kickPeer(kickPeerId));
+
+    for (int i = 0; i < 60; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        stayer->stepOnce(true);
+    }
+    CHECK_FALSE(stayer->replicaWorld()->bodyOf(kickedRobotId).valid());
+    CHECK(stayer->roster().size() == 2);
+}
+
+TEST_CASE("2026 multiplayer server keeps active hub shift HUD and FMS game data in sync for Red client, Host, and Spectator") {
+    E2ERegistries reg;
+    ManualWallClock clock;
+    net::NetworkImpairment imp;
+    imp.oneWayLatency = std::chrono::milliseconds{50};  // 100 ms RTT
+    imp.seed = 42;
+    net::ImpairedPacketHub hub(clock, imp);
+
+    // Host on Blue1, Client on Red1, plus a watch-only Spectator
+    HostMatchOptions hopts;
+    hopts.appVersion = "1.0.0";
+    hopts.hostDisplayName = "BlueHost";
+    hopts.hostStation = sdk::proto::AllianceStation::Blue1;
+    hopts.hostRobotConfig = makeSwerveBot();
+    hopts.gamePluginId = "game_2026";
+    hopts.timeline = {0.05, 1.0, 0.5, 140.0};
+    hopts.socket = hub.bind("10.0.14.1", 7990);
+    hopts.wallClock = &clock;
+    auto host = MultiplayerHost::create(reg.view(), std::move(hopts)).value();
+    const auto invite = net::InviteLink::parse(host->inviteLinkString()).value();
+
+    ClientMatchOptions redOpts;
+    redOpts.invite = invite;
+    redOpts.appVersion = "1.0.0";
+    redOpts.displayName = "RedClient";
+    redOpts.role = sdk::net::ClientRole::EmulatorPlayer;
+    redOpts.preferredAlliance = sdk::Alliance::Red;
+    redOpts.robotConfig = makeSwerveBot();
+    redOpts.socket = hub.bind("10.0.14.2", 7991);
+    redOpts.wallClock = &clock;
+    auto redClient = MultiplayerClient::create(reg.view(), std::move(redOpts)).value();
+
+    ClientMatchOptions specOpts;
+    specOpts.invite = invite;
+    specOpts.appVersion = "1.0.0";
+    specOpts.displayName = "Spec";
+    specOpts.role = sdk::net::ClientRole::Spectator;
+    specOpts.socket = hub.bind("10.0.14.3", 7992);
+    specOpts.wallClock = &clock;
+    auto spec = MultiplayerClient::create(reg.view(), std::move(specOpts)).value();
+
+    auto stepAll = [&](int ticks, bool advanceSim = true) {
+        for (int i = 0; i < ticks; ++i) {
+            clock.advance(std::chrono::milliseconds{5});
+            host->stepOnce(advanceSim);
+            redClient->stepOnce(advanceSim);
+            spec->stepOnce(advanceSim);
+        }
+    };
+
+    for (int i = 0; i < 200 && (redClient->sessionState() != ClientSessionState::Joined ||
+                                spec->sessionState() != ClientSessionState::Joined);
+         ++i) {
+        stepAll(1, false);
+    }
+    REQUIRE(redClient->sessionState() == ClientSessionState::Joined);
+    REQUIRE(spec->sessionState() == ClientSessionState::Joined);
+    REQUIRE(sdk::proto::allianceOf(redClient->assignedStation()) == sdk::Alliance::Red);
+
+    redClient->setReady(true);
+    for (int i = 0; i < 120 && !host->allPlayersReady(); ++i) stepAll(1, false);
+    REQUIRE(host->allPlayersReady());
+    REQUIRE(host->startMatch());
+
+    // Enter Auto (past 0.05 s countdown)
+    stepAll(30);
+    REQUIRE(host->matchPhase() == core::match::MatchPhase::Auto);
+
+    // Blue scores 3 fuel in Blue Hub (x = 4.6256 m, y = 4.035 m) -> Red LOSES Auto!
+    std::vector<sdk::ReplicatedEntity> blueAutoDrop = {
+        {901, 0, {4.6256f, 4.035f, 2.15f}, {0.f, 0.f, -2.5f}, false},
+        {902, 0, {4.5600f, 4.035f, 2.30f}, {0.f, 0.f, -2.5f}, false},
+        {903, 0, {4.6900f, 4.035f, 2.45f}, {0.f, 0.f, -2.5f}, false},
+    };
+    host->world().applyEntities(blueAutoDrop, false);
+
+    // Advance through the rest of Auto (1.0 s), Gap (0.5 s), Transition (10.0 s), and 1.5 s into Shift 1!
+    stepAll(2600);
+    REQUIRE(host->matchPhase() == core::match::MatchPhase::Teleop);
+
+    auto hudStr = [](const sdk::ISimSnapshot& s, std::string_view key) -> std::string {
+        const sdk::Value* v = s.hudValue(key);
+        return (v != nullptr && v->isString()) ? v->asString() : std::string();
+    };
+    auto hudBool = [](const sdk::ISimSnapshot& s, std::string_view key) -> std::optional<bool> {
+        const sdk::Value* v = s.hudValue(key);
+        return (v != nullptr && v->isBool()) ? std::optional(v->asBool()) : std::nullopt;
+    };
+
+    const auto hostSnap = host->latestSnapshot();
+    const auto redSnap = redClient->latestSnapshot();
+    const auto specSnap = spec->latestSnapshot();
+    REQUIRE(hostSnap != nullptr);
+    REQUIRE(redSnap != nullptr);
+    REQUIRE(specSnap != nullptr);
+
+    // Blue won Auto -> FMS game data is "B" (Blue goes inactive in Shift 1, Red is ACTIVE in Shift 1!)
+    CHECK(redClient->effectiveDriverStation().gameSpecificMessage == "B");
+
+    for (const auto* snap : {hostSnap.get(), redSnap.get(), specSnap.get()}) {
+        CHECK(hudStr(*snap, "game_2026.match.phase") == "SHIFT 1");
+        CHECK(hudStr(*snap, "game_2026.hub.first_inactive") == "blue");
+        CHECK(hudBool(*snap, "game_2026.hub.red.active") == std::optional(true));
+        CHECK(hudBool(*snap, "game_2026.hub.blue.active") == std::optional(false));
+        CHECK(hudStr(*snap, "game_2026.hub.red.status").rfind("Active ", 0) == 0);
+        CHECK(hudStr(*snap, "game_2026.hub.blue.status") == "Inactive");
+    }
+    // Robot-local own-hub active flag must stay per-alliance (Host is Blue -> false, Client is Red -> true)!
+    CHECK(hudBool(*hostSnap, "game_2026.hub.own.active") == std::optional(false));
+    CHECK(hudBool(*redSnap, "game_2026.hub.own.active") == std::optional(true));
+
+    // Match 2: Return to lobby, start again, now Red WINS Auto -> "R", Red Inactive, Blue Active in Shift 1!
+    host->returnToLobby();
+    stepAll(60);
+    REQUIRE(host->startMatch());
+    stepAll(30);
+    REQUIRE(host->matchPhase() == core::match::MatchPhase::Auto);
+
+    std::vector<sdk::ReplicatedEntity> redAutoDrop = {
+        {911, 0, {11.915f, 4.035f, 2.15f}, {0.f, 0.f, -2.5f}, false},
+        {912, 0, {11.850f, 4.035f, 2.30f}, {0.f, 0.f, -2.5f}, false},
+        {913, 0, {11.980f, 4.035f, 2.45f}, {0.f, 0.f, -2.5f}, false},
+    };
+    host->world().applyEntities(redAutoDrop, false);
+    stepAll(2600);
+    REQUIRE(host->matchPhase() == core::match::MatchPhase::Teleop);
+
+    const auto hostSnap2 = host->latestSnapshot();
+    const auto redSnap2 = redClient->latestSnapshot();
+    const auto specSnap2 = spec->latestSnapshot();
+    CHECK(redClient->effectiveDriverStation().gameSpecificMessage == "R");
+    for (const auto* snap : {hostSnap2.get(), redSnap2.get(), specSnap2.get()}) {
+        CHECK(hudStr(*snap, "game_2026.match.phase") == "SHIFT 1");
+        CHECK(hudStr(*snap, "game_2026.hub.first_inactive") == "red");
+        CHECK(hudBool(*snap, "game_2026.hub.red.active") == std::optional(false));
+        CHECK(hudBool(*snap, "game_2026.hub.blue.active") == std::optional(true));
+        CHECK(hudStr(*snap, "game_2026.hub.red.status") == "Inactive");
+        CHECK(hudStr(*snap, "game_2026.hub.blue.status").rfind("Active ", 0) == 0);
+    }
+    CHECK(hudBool(*hostSnap2, "game_2026.hub.own.active") == std::optional(true));
+    CHECK(hudBool(*redSnap2, "game_2026.hub.own.active") == std::optional(false));
 }

@@ -28,7 +28,7 @@ These records explain adopted design constraints, not implementation inventories
 | [0017](0017-multi-season-wpilib.md) | One isolated HALSim extension per WPILib season |
 | [0018](0018-season-packs.md) | Season packs describe WPILib support as data |
 | [0019](0019-isolated-page-fakes-and-contract-tests.md) | Isolated page demo adapters and host contract tests |
-| [0020](0020-multiplayer-match-architecture.md) | Host-authoritative 3v3 matches and predictive client replicas |
+| [0020](0020-multiplayer-match-architecture.md) | Owner-authoritative robots with host-authoritative 3v3 match world |
 | [0021](0021-relay-network-and-security.md) | UDP relay, end-to-end encryption, and Azure ACI hosting |
 
 ## Maintaining the set

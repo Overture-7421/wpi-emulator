@@ -9,6 +9,8 @@
 
 #include "wpiemu/sdk/core/ids.h"
 #include "wpiemu/sdk/core/interface.h"
+#include "wpiemu/sdk/core/math.h"
+#include "wpiemu/sdk/core/units.h"
 #include "wpiemu/sdk/ipc/driver_station.h"
 
 namespace wpiemu::sdk {
@@ -26,6 +28,13 @@ struct RobotView {
     const proto::DsState* driverStation = nullptr;
     bool connected = true;
     bool isLocal = false;
+    // Validated owner-reported kinematics & synchronized host network timestamp for remote robots
+    // on an authoritative match host. Game plugins can use these for accurate shoot-on-the-move
+    // spawning and lag-compensated pickup arbitration without knowing anything about networking.
+    bool hasOwnerKinematics = false;
+    Pose3 ownerPose;
+    Vec3 ownerLinearVelocity;
+    SimTimeUs actionNetTimeUs = 0;
 
     Alliance alliance() const { return proto::allianceOf(station); }
 };

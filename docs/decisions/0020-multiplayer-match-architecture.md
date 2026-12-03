@@ -1,18 +1,18 @@
-# 0020: Host-authoritative 3v3 matches and predictive client replicas
+# 0020: Owner-authoritative robots with host-authoritative 3v3 match world
 
-Read this when changing multi-robot ownership, client prediction, or match replication.
+Read this when changing multi-robot ownership, client simulation, or match replication.
 Prerequisite: [Architecture](../ARCHITECTURE.md), [0004](0004-ipc-lockstep.md), and [0006](0006-single-robot-instance.md).
 
 ## Status
-Accepted.
+Accepted (updated for Protocol v2).
 
 ## Rationale
-WPILib robot code runs in 5 ms lock-step with its local emulator and cannot wait on internet round trips or be rewound. Yet a 3v3 match (up to six robots on stations Red1–Blue3 plus hundreds of game pieces) requires one authoritative world for collisions and scoring while still feeling smooth and immediate to every player.
+WPILib robot code runs in 5 ms lock-step with its local emulator and cannot wait on internet round trips or be rewound. Server-side re-simulation or continuous client pose pullback introduces latency jitter, velocity fighting, and Box3D depenetration spikes — especially under 100+ ms internet relay RTT.
 
 ## Decision
-Compose a shared `MatchWorld` in `core` holding one physics world, field, game state, and up to six `RobotInstance`s; single-robot simulation is the `N = 1` case. The hosting player's emulator is authoritative for all robots, game pieces, scoring, and the Practice match clock. Each robot draws actuator commands from a local robot process, a network actuator stream, or a generic manual brain (`robot.json` + input map).
+Compose a shared `MatchWorld` in `core` holding one physics world, field, game state, and up to six robots. Each playing machine (`wpiemu_app` host, `wpiemu_app` client, or standalone `wpiemu_client`) simulates **its own robot** locally with exact solo physics parity (`buildChassisBody`, `PhysicsCouplingDriver`, full drivetrain and mechanisms, event-driven 1:1 lock-step for WPILib code) and streams validated `OwnerRobotStateMsg` frames to the host at 50 Hz.
 
-Every playing client—whether another `wpi-emulator` or the standalone `wpiemu_client` executable—runs a local predictive replica of the full world (empirical 6-robot + full-field step cost is under 0.3 ms per 5 ms tick) and reconciles against host snapshots using smooth blending for small errors and hard snaps for significant divergence; spectators interpolate without local simulation. Snapshots broadcast at 50 Hz as one MTU-safe core datagram (clock, scores, HUD, sound cues, all robots) plus priority/round-robin entity-chunk datagrams for game pieces.
+The host owns the authoritative match lifecycle (scheduled synchronized enable transitions over a strictly monotonic `hostNetTimeUs` room clock), game pieces, scoring, and sound cues, using validated owner kinematics (`sdk::RobotView`) for fair lag-compensated pickups and accurate remote shoot-on-the-move trajectories. Remote robots on peers and on the host run as drivetrain-free equal-mass dynamic proxies (no local 0 V wheel braking), paired with jitter-adaptive cubic Hermite visual interpolation and reliable game-agnostic `EntityLifecycle` + ballistic entity interpolation.
 
 ## Trade-offs
-`wpiemu_client` links `wpiemu_core` for local prediction (still without robot processes, JVM, or WPILib), and state correction cannot rewind unmodified robot code. In return, input feels local under ~60 ms RTT while scores, contact outcomes, and all game pieces stay consistent with the host.
+Clients never run a duplicate multi-hundred-body Box3D game-piece simulation and never suffer continuous pose pullback during normal play; discrete `RobotTeleport` events handle lobby placement, match resets, and out-of-bounds safety recovery. In return, both full robot code and lightweight manual clients feel identical to local solo runs even at 100–150 ms RTT, while game rules and scoring remain completely game-agnostic and host-authoritative.

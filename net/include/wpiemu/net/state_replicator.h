@@ -1,14 +1,17 @@
 #pragma once
 
-// Full-world state replication (state-replication):
-//  - SnapshotBroadcaster (host): packages robots + dynamic game pieces into 1 MTU-safe WorldCoreSnapshotMsg
-//    plus priority/round-robin WorldEntityChunkMsg datagrams (moving pieces first + sleeping sweep + despawns).
-//  - SnapshotInterpolator (clients & spectators): jitter-buffered smooth interpolation of remote robots and
-//    game pieces across snapshots, plus authoritative entity table tracking for replica reconciliation.
+// Game-agnostic full-world state replication v2 (state-replication):
+//  - SnapshotBroadcaster (host): emits reliable EntityLifecycleMsg deltas for all spawns/despawns/resets
+//    PLUS MTU-safe 50 Hz WorldEntityChunkMsg motion updates with a GUARANTEED sleeping-sweep reservation
+//    so resting pieces never starve under heavy activity.
+//  - SnapshotInterpolator (clients & spectators): cubic Hermite interpolation of remote robots and
+//    ballistic/Hermite interpolation of dynamic game pieces across monotonic `hostNetTimeUs`, driven
+//    generically by game-provided ReplicatedEntityGroupDesc metadata.
 
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -18,12 +21,18 @@
 namespace wpiemu::net {
 
 struct SnapshotBroadcasterOptions {
-    std::size_t maxChunksPerTick = 3;        // up to 3 * 52 = 156 pieces per 50 Hz tick (full field in <= 60 ms, <= 200 pkt/s)
-    std::size_t sleepSweepPerTick = 20;      // sleeping pieces refreshed per 50 Hz tick (full 408-piece sweep ~0.4 s)
-    float dirtyMoveThresholdM = 0.01f;       // > 1 cm since last broadcast = high priority
+    std::size_t maxChunksPerTick = 3;         // up to 3 * 60 = 180 moving/swept pieces per 50 Hz tick
+    std::size_t reservedSleepSweep = 20;      // guaranteed idle-sweep slots per tick (never starved by moving pieces)
+    float dirtyMoveThresholdM = 0.01f;        // > 1 cm since last broadcast = high priority
 };
 
-// Host-side broadcaster: produces broadcast-friendly MTU-safe entity chunks from full world state.
+struct EntityBroadcastBatch {
+    std::optional<sdk::net::EntityLifecycleMsg> lifecycle;
+    std::vector<sdk::net::WorldEntityChunkMsg> chunks;
+};
+
+// Host-side broadcaster: tracks authoritative live game pieces, emits reliable lifecycle deltas
+// (spawns/despawns) and MTU-bounded unreliable motion chunks.
 class SnapshotBroadcaster {
 public:
     using Options = SnapshotBroadcasterOptions;
@@ -31,16 +40,24 @@ public:
     SnapshotBroadcaster();
     explicit SnapshotBroadcaster(Options options);
 
-    // Given the full live list of dynamic game pieces at `hostSimTimeUs`, emits 0..maxChunksPerTick
-    // MTU-bounded WorldEntityChunkMsg messages (moving pieces first, plus sleeping sweep & despawns).
-    std::vector<sdk::net::WorldEntityChunkMsg> buildEntityChunks(
-        std::uint32_t snapshotSeq, sdk::SimTimeUs hostSimTimeUs,
+    // Diffs `liveEntities` against previously tracked state and produces:
+    //  - optional reliable EntityLifecycleMsg if any entities spawned or despawned,
+    //  - 0..maxChunksPerTick unreliable WorldEntityChunkMsg motion updates (with guaranteed sweep slots).
+    EntityBroadcastBatch buildEntityUpdates(
+        std::uint32_t snapshotSeq, sdk::SimTimeUs hostNetTimeUs,
         std::span<const sdk::ReplicatedEntity> liveEntities);
+
+    // Builds a full reliable reset snapshot of all currently live entities (for newly joined peers
+    // and match resets). Updates internal tracking when `syncTracking` is true.
+    sdk::net::EntityLifecycleMsg buildFullLifecycle(
+        sdk::SimTimeUs hostNetTimeUs, std::span<const sdk::ReplicatedEntity> liveEntities,
+        bool syncTracking = false);
 
     void reset();
 
 private:
     struct Tracked {
+        std::uint8_t group = 0;
         sdk::Vec3 lastSentPos;
         bool lastSleeping = false;
         std::uint32_t lastSentSeq = 0;
@@ -48,41 +65,42 @@ private:
 
     Options options_;
     std::map<std::uint32_t, Tracked> tracked_;
-    std::map<std::uint32_t, int> recentDespawns_;  // id -> remaining redundant broadcast ticks
     std::size_t sweepCursor_ = 0;
 };
 
-// Client/spectator-side interpolation buffer & entity mirror.
+// Client & spectator-side smooth interpolation buffer for robots (cubic Hermite + slerp) and
+// dynamic game pieces (Hermite on floor + parabolic gravity arc when airborne).
 class SnapshotInterpolator {
 public:
-    explicit SnapshotInterpolator(sdk::SimTimeUs interpolationDelayUs = 40'000);
+    explicit SnapshotInterpolator(sdk::SimTimeUs interpolationDelayUs = 45'000);
 
     void setInterpolationDelayUs(sdk::SimTimeUs delayUs) { delayUs_ = delayUs; }
     sdk::SimTimeUs interpolationDelayUs() const { return delayUs_; }
 
+    // Configures per-group resting floor heights (from JoinAcceptMsg::entityGroups).
+    void setEntityGroupDescs(std::span<const sdk::ReplicatedEntityGroupDesc> groups);
+
     void pushCoreSnapshot(const sdk::net::WorldCoreSnapshotMsg& snap);
+    void applyLifecycle(const sdk::net::EntityLifecycleMsg& msg);
     void pushEntityChunk(const sdk::net::WorldEntityChunkMsg& chunk);
 
     bool hasSnapshot() const { return !coreHistory_.empty(); }
     const sdk::net::WorldCoreSnapshotMsg* latestCore() const {
         return coreHistory_.empty() ? nullptr : &coreHistory_.back();
     }
+    std::size_t entityCount() const { return entities_.size(); }
 
-    // Samples smoothly interpolated robot poses & match info at `renderHostTimeUs` (typically
-    // estimatedHostSimTimeUs - interpolationDelayUs).
-    bool sampleCore(sdk::SimTimeUs renderHostTimeUs, sdk::net::WorldCoreSnapshotMsg& out) const;
+    // Samples smoothly interpolated (cubic Hermite + slerp) robot poses & match info at `renderHostNetTimeUs`.
+    bool sampleCore(sdk::SimTimeUs renderHostNetTimeUs, sdk::net::WorldCoreSnapshotMsg& out) const;
 
-    // Samples smoothly interpolated positions & velocities of all known live game pieces.
-    void sampleEntities(sdk::SimTimeUs renderHostTimeUs, std::vector<sdk::ReplicatedEntity>& out) const;
+    // Samples smoothly interpolated (Hermite / parabolic ballistic) positions & velocities of all live game pieces.
+    void sampleEntities(sdk::SimTimeUs renderHostNetTimeUs, std::vector<sdk::ReplicatedEntity>& out) const;
 
-    // Returns the latest authoritative entities received from the host (for physics replica reconciliation).
+    // Returns the latest authoritative entities received from the host.
     void latestEntities(std::vector<sdk::ReplicatedEntity>& out) const;
 
-    // Removes and returns entity ids not reported by the host within `staleThresholdUs` (recovers from
-    // dropped despawn packets or brief blackouts so clients never accumulate phantom game pieces).
-    std::vector<std::uint32_t> pruneStaleEntities(sdk::SimTimeUs staleThresholdUs = 2'500'000);
-
     void reset();
+    void clearEntities();
 
 private:
     struct EntityTrack {
@@ -98,10 +116,13 @@ private:
         bool hasPrev = false;
     };
 
+    float floorMinZFor(std::uint8_t group) const;
+
     sdk::SimTimeUs delayUs_;
-    sdk::SimTimeUs latestEntityHostTimeUs_ = 0;
+    sdk::SimTimeUs lastLifecycleResetNetTimeUs_ = 0;
     std::deque<sdk::net::WorldCoreSnapshotMsg> coreHistory_;
     std::map<std::uint32_t, EntityTrack> entities_;
+    std::map<std::uint8_t, float> groupFloorMinZ_;
 };
 
 }  // namespace wpiemu::net

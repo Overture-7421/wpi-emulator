@@ -210,6 +210,11 @@ sdk::Result<std::unique_ptr<IPacketSocket>> openUdpSocket(std::string_view bindI
     if (flags >= 0) fcntl(s, F_SETFL, flags | O_NONBLOCK);
 #endif
 
+    // Raise OS UDP send/receive buffers (best effort) to prevent burst drops on Windows defaults.
+    constexpr int kSockBufBytes = 1024 * 1024;
+    (void)::setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&kSockBufBytes), sizeof(kSockBufBytes));
+    (void)::setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&kSockBufBytes), sizeof(kSockBufBytes));
+
     NetAddress req;
     req.ip = std::string(bindIp);
     req.port = port;

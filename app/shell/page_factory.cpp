@@ -234,12 +234,17 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
             const bool active = mp.active();
             mpBar->setVisible(active);
             if (!active) {
-                runPage->setMultiplayerPresentation(runview::DriverStationPresentation::Solo);
+                if (runPage->multiplayerPresentation() != runview::DriverStationPresentation::Solo) {
+                    runPage->setMultiplayerPresentation(runview::DriverStationPresentation::Solo);
+                }
                 return;
             }
             const bool isHost = mp.hosting();
-            runPage->setMultiplayerPresentation(isHost ? runview::DriverStationPresentation::MultiplayerHost
-                                                       : runview::DriverStationPresentation::MultiplayerEmulator);
+            const auto targetPres = isHost ? runview::DriverStationPresentation::MultiplayerHost
+                                           : runview::DriverStationPresentation::MultiplayerEmulator;
+            if (runPage->multiplayerPresentation() != targetPres) {
+                runPage->setMultiplayerPresentation(targetPres);
+            }
 
             const auto phase = mp.matchPhase();
             const bool matchActive =
@@ -270,18 +275,21 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
             setup.validatePose = [&mp](sdk::Alliance a, const sdk::RobotStartPose& p) {
                 return mp.validateActiveStartPose(a, p);
             };
-            for (const sdk::StartPosition& sp : mp.activeLegalStartPresets()) {
-                setup.options.push_back({QString::fromStdString(sp.id),
-                                         QString::fromStdString(sp.label.empty() ? sp.id : sp.label), sp.alliance,
-                                         sp.pose, true, true, {}});
-            }
-            const sdk::RobotConfig cfg = mp.activeRobotConfig();
-            for (const sdk::StartPosition& sp : cfg.startPositions) {
-                const auto check = mp.validateActiveStartPose(sp.alliance, sp.pose);
-                setup.options.push_back({QString::fromStdString(sp.id),
-                                         QString::fromStdString(sp.label.empty() ? sp.id : sp.label), sp.alliance,
-                                         sp.pose, false, check.ok(),
-                                         check.ok() ? QString() : QString::fromStdString(check.error().message)});
+            // Only query presets & validate poses while in the editable Lobby so live matches never touch sim locks.
+            if (setup.editable) {
+                for (const sdk::StartPosition& sp : mp.activeLegalStartPresets()) {
+                    setup.options.push_back({QString::fromStdString(sp.id),
+                                             QString::fromStdString(sp.label.empty() ? sp.id : sp.label), sp.alliance,
+                                             sp.pose, true, true, {}});
+                }
+                const sdk::RobotConfig cfg = mp.activeRobotConfig();
+                for (const sdk::StartPosition& sp : cfg.startPositions) {
+                    const auto check = mp.validateActiveStartPose(sp.alliance, sp.pose);
+                    setup.options.push_back({QString::fromStdString(sp.id),
+                                             QString::fromStdString(sp.label.empty() ? sp.id : sp.label), sp.alliance,
+                                             sp.pose, false, check.ok(),
+                                             check.ok() ? QString() : QString::fromStdString(check.error().message)});
+                }
             }
             runPage->setMultiplayerLobbySetup(setup);
 

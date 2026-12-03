@@ -150,11 +150,23 @@ void Game2026State::syncPrimaryMeters(sdk::SimContext& ctx) {
     }
 }
 
-void Game2026State::reconcileRobotHeldPieces(sdk::RobotId robot, std::uint16_t authoritativeCount) {
+void Game2026State::setRobotHeldPieceCount(sdk::RobotId robot, std::uint16_t authoritativeCount) {
     if (RobotFuelState* rf = findRobotFuel(robot)) {
         rf->meter = std::clamp(static_cast<int>(authoritativeCount), 0, std::max(0, rf->capacity));
         if (robot == primaryRobotId_) meter_ = rf->meter;
     }
+}
+
+std::vector<sdk::ReplicatedEntityGroupDesc> Game2026State::replicatedEntityGroups() const {
+    sdk::ReplicatedEntityGroupDesc g;
+    g.group = 0;
+    g.name = "fuel";
+    g.shape = "sphere";
+    g.radiusM = dim::kFuelRadiusM;
+    g.halfExtentsM = {dim::kFuelRadiusM, dim::kFuelRadiusM, dim::kFuelRadiusM};
+    g.color = "#ffd000";
+    g.floorMinZM = dim::kFuelRadiusM;
+    return {std::move(g)};
 }
 
 int Game2026State::fuelInRobot(sdk::RobotId robot) const {
@@ -190,6 +202,7 @@ void Game2026State::reset(sdk::SimContext& ctx) {
         for (const sdk::RobotView& r : ctx.robots()->robots()) onRobotAdded(ctx, r);
     }
     pool_.clear();
+    fuelHistory_.clear();
     pending_.clear();
     hits_.clear();
     clock_.reset();
@@ -242,7 +255,7 @@ void Game2026State::step(sdk::SimContext& ctx, double dt) {
         freePlay.mode = sdk::proto::RobotMode::Test;
         status_ = clock_.update(freePlay, dt);
     }
-    hub_.update(status_, ds, dt, ctx.rng());
+    hub_.update(status_, ds, dt, ctx.rng(), replicaMode_);
     requestSoundCues(ctx, previous, matchResult_ && !resultBefore, ds.eStop);
     pool_.updateGhosts(ctx.clock().simTimeUs());
 
@@ -268,8 +281,19 @@ void Game2026State::step(sdk::SimContext& ctx, double dt) {
 
     handleSensorEvents(ctx);
     despawnOutOfPlay(ctx);
+    recordFuelHistory();
     if (ctx.robots() != nullptr) {
-        for (const sdk::RobotView& view : ctx.robots()->robots()) {
+        const auto views = ctx.robots()->robots();
+        // Determine authoritative host clock reference (highest actionNetTimeUs across robots).
+        sdk::SimTimeUs hostNowNetTimeUs = 0;
+        for (const sdk::RobotView& view : views) {
+            if (view.actionNetTimeUs > hostNowNetTimeUs) hostNowNetTimeUs = view.actionNetTimeUs;
+        }
+        // Step zones & shooters for every robot first; then arbitrate intakes in earliest-timestamp
+        // order so contested pickups are fair across host and remote clients regardless of RTT.
+        std::vector<const sdk::RobotView*> ordered;
+        ordered.reserve(views.size());
+        for (const sdk::RobotView& view : views) {
             RobotFuelState* rf = findRobotFuel(view.id);
             if (!rf) {
                 onRobotAdded(ctx, view);
@@ -277,8 +301,17 @@ void Game2026State::step(sdk::SimContext& ctx, double dt) {
             }
             if (!rf) continue;
             stepRobotZones(ctx, *rf, view, dt);
-            stepRobotShooters(ctx, *rf, view);
-            stepRobotIntakes(ctx, *rf, view);
+            stepRobotShooters(ctx, *rf, view, hostNowNetTimeUs);
+            ordered.push_back(&view);
+        }
+        std::sort(ordered.begin(), ordered.end(), [](const sdk::RobotView* a, const sdk::RobotView* b) {
+            if (a->actionNetTimeUs != b->actionNetTimeUs) return a->actionNetTimeUs < b->actionNetTimeUs;
+            return a->id.value < b->id.value;
+        });
+        for (const sdk::RobotView* vp : ordered) {
+            if (RobotFuelState* rf = findRobotFuel(vp->id)) {
+                stepRobotIntakes(ctx, *rf, *vp, hostNowNetTimeUs, dt);
+            }
         }
         syncPrimaryMeters(ctx);
     } else {
@@ -493,12 +526,29 @@ void Game2026State::stepRobotZones(sdk::SimContext& ctx, RobotFuelState& rf, con
     }
 }
 
-void Game2026State::stepRobotShooters(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view) {
+void Game2026State::recordFuelHistory() {
+    FuelHistoryFrame frame;
+    frame.entries.reserve(pool_.count());
+    pool_.forEach([&](std::uint32_t id, const sdk::Vec3& p) { frame.entries.emplace_back(id, p); });
+    fuelHistory_.push_back(std::move(frame));
+    constexpr std::size_t kMaxHistoryFrames = 32;  // ~160 ms at 200 Hz
+    while (fuelHistory_.size() > kMaxHistoryFrames) fuelHistory_.pop_front();
+}
+
+void Game2026State::stepRobotShooters(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view,
+                                      sdk::SimTimeUs hostNowNetTimeUs) {
     if (rf.shooters.empty() || !view.chassisBody.valid()) return;
-    const sdk::Pose3 chassis = ctx.physics().pose(view.chassisBody);
+    // Use validated owner-reported firing pose/velocity for remote robots so shoot-on-the-move
+    // accuracy on remote clients matches local/host runs exactly.
+    const sdk::Pose3 chassis = view.hasOwnerKinematics ? view.ownerPose : ctx.physics().pose(view.chassisBody);
     const sdk::SimTimeUs now = ctx.clock().simTimeUs();
     const sdk::SimTimeUs ghostUntil = config_.shotGhostS > 0.f ? now + sdk::secondsToUs(config_.shotGhostS) : 0;
     const float spacing = 2.f * dim::kFuelRadiusM + 0.01f;
+    const float leadS =
+        (view.hasOwnerKinematics && hostNowNetTimeUs > view.actionNetTimeUs)
+            ? static_cast<float>(std::clamp<sdk::SimTimeUs>(hostNowNetTimeUs - view.actionNetTimeUs, 0, 80'000)) *
+                  1e-6f
+            : 0.f;
 
     for (IFuelShooterPort* shooter : rf.shooters) {
         if (rf.meter <= 0) break;
@@ -517,10 +567,13 @@ void Game2026State::stepRobotShooters(sdk::SimContext& ctx, RobotFuelState& rf, 
             const int lane = k % lanes;
             const int rowSize = std::min(lanes, shots - row * lanes);
             const float offset = (static_cast<float>(lane) - 0.5f * static_cast<float>(rowSize - 1)) * spacing;
-            const sdk::Vec3 spawnPos = muzzle - baseDir * (spacing * static_cast<float>(row)) + lateral * offset;
+            sdk::Vec3 spawnPos = muzzle - baseDir * (spacing * static_cast<float>(row)) + lateral * offset;
 
             sdk::Vec3 robotVelocity;
-            if (sol.inheritRobotVelocity) robotVelocity = ctx.physics().pointVelocity(view.chassisBody, spawnPos);
+            if (sol.inheritRobotVelocity) {
+                robotVelocity = view.hasOwnerKinematics ? view.ownerLinearVelocity
+                                                        : ctx.physics().pointVelocity(view.chassisBody, spawnPos);
+            }
 
             sdk::Vec3 dir = baseDir;
             if (sol.aimJitterRad > 0.0) {
@@ -531,8 +584,17 @@ void Game2026State::stepRobotShooters(sdk::SimContext& ctx, RobotFuelState& rf, 
             double speed = sol.exitSpeedMps;
             if (sol.speedJitter > 0.0) speed *= 1.0 + ctx.rng().uniform(-sol.speedJitter, sol.speedJitter);
 
+            sdk::Vec3 exitVel = dir * static_cast<float>(speed) + robotVelocity;
+            if (leadS > 0.f) {
+                // Forward-step client-stamped shot along its ballistic arc by one-way latency.
+                constexpr float kG = static_cast<float>(sdk::kDefaultGravityMps2);
+                spawnPos = spawnPos + exitVel * leadS;
+                spawnPos.z = std::max(dim::kFuelRadiusM, spawnPos.z - 0.5f * kG * leadS * leadS);
+                exitVel.z -= kG * leadS;
+            }
+
             FuelPool::SpawnOptions options;
-            options.velocity = dir * static_cast<float>(speed) + robotVelocity;
+            options.velocity = exitVel;
             options.fast = true;
             options.ghostUntilUs = ghostUntil;
             if (pool_.spawn(spawnPos, options) == 0) break;
@@ -544,9 +606,22 @@ void Game2026State::stepRobotShooters(sdk::SimContext& ctx, RobotFuelState& rf, 
     }
 }
 
-void Game2026State::stepRobotIntakes(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view) {
+void Game2026State::stepRobotIntakes(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view,
+                                     sdk::SimTimeUs hostNowNetTimeUs, double dt) {
     if (rf.intakes.empty() || !view.chassisBody.valid()) return;
-    const sdk::Pose3 chassis = ctx.physics().pose(view.chassisBody);
+    const sdk::Pose3 chassis = view.hasOwnerKinematics ? view.ownerPose : ctx.physics().pose(view.chassisBody);
+
+    // For remote clients, check historical fuel positions at their synchronized actionNetTimeUs
+    // (clamped to <= 120 ms lag) so moving pickups are fair even at 100-150 ms RTT.
+    const FuelHistoryFrame* historyFrame = nullptr;
+    if (view.hasOwnerKinematics && hostNowNetTimeUs > view.actionNetTimeUs && !fuelHistory_.empty() && dt > 0.0) {
+        const sdk::SimTimeUs lagUs = std::clamp<sdk::SimTimeUs>(hostNowNetTimeUs - view.actionNetTimeUs, 0, 120'000);
+        const std::size_t lagTicks =
+            static_cast<std::size_t>(std::llround(static_cast<double>(lagUs) / (dt * 1e6)));
+        const std::size_t back = std::min(lagTicks, fuelHistory_.size() - 1);
+        historyFrame = &fuelHistory_[fuelHistory_.size() - 1 - back];
+    }
+
     struct Candidate {
         float distSq;
         std::uint32_t id;
@@ -564,11 +639,20 @@ void Game2026State::stepRobotIntakes(sdk::SimContext& ctx, RobotFuelState& rf, c
         const sdk::Pose3 inv = (chassis * zone.pose).inverse();
         const sdk::Vec3 half = zone.sizeM * 0.5f;
         candidates.clear();
-        pool_.forEach([&](std::uint32_t id, const sdk::Vec3& p) {
-            const sdk::Vec3 local = inv.transformPoint(p);
-            if (std::fabs(local.x) <= half.x && std::fabs(local.y) <= half.y && std::fabs(local.z) <= half.z)
-                candidates.push_back({sdk::dot(local, local), id});
-        });
+        if (historyFrame != nullptr) {
+            for (const auto& [id, p] : historyFrame->entries) {
+                if (!pool_.alive(id)) continue;
+                const sdk::Vec3 local = inv.transformPoint(p);
+                if (std::fabs(local.x) <= half.x && std::fabs(local.y) <= half.y && std::fabs(local.z) <= half.z)
+                    candidates.push_back({sdk::dot(local, local), id});
+            }
+        } else {
+            pool_.forEach([&](std::uint32_t id, const sdk::Vec3& p) {
+                const sdk::Vec3 local = inv.transformPoint(p);
+                if (std::fabs(local.x) <= half.x && std::fabs(local.y) <= half.y && std::fabs(local.z) <= half.z)
+                    candidates.push_back({sdk::dot(local, local), id});
+            });
+        }
         if (candidates.empty()) continue;
         std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
             return a.distSq != b.distSq ? a.distSq < b.distSq : a.id < b.id;
@@ -601,52 +685,21 @@ void Game2026State::exportEntities(std::vector<sdk::ReplicatedEntity>& out) cons
     });
 }
 
-void Game2026State::reconcileEntities(sdk::SimContext&, std::span<const sdk::ReplicatedEntity> authoritative,
-                                      bool completeSet, float blendAlpha, float snapThresholdM) {
-    constexpr float kSleepDeadbandM = 0.05f;
-    constexpr float kMoveDeadbandM = 0.06f;
-    constexpr float kVelocitySpringGain = 6.0f;
-    for (const sdk::ReplicatedEntity& e : authoritative) {
+void Game2026State::applyEntities(sdk::SimContext&, std::span<const sdk::ReplicatedEntity> entities, bool replaceAll) {
+    for (const sdk::ReplicatedEntity& e : entities) {
         if (e.group != 0 || e.id == 0) continue;
         if (!pool_.alive(e.id)) {
             FuelPool::SpawnOptions opt;
             opt.velocity = e.velocity;
             (void)pool_.spawnWithId(e.id, e.position, opt);
-            continue;
-        }
-        const sdk::Vec3 curPos = pool_.position(e.id);
-        const sdk::Vec3 curVel = pool_.velocity(e.id);
-        const sdk::Vec3 delta = e.position - curPos;
-        const float dist = sdk::length(delta);
-
-        if (e.sleeping) {
-            if (dist <= kSleepDeadbandM && sdk::dot(curVel, curVel) < 0.01f) continue;
-            if (dist > snapThresholdM) {
-                pool_.setState(e.id, e.position, sdk::Vec3{}, /*resetSpin=*/true);
-            } else {
-                pool_.setState(e.id, curPos + delta * blendAlpha, curVel * (1.f - blendAlpha), /*resetSpin=*/true);
-            }
-            continue;
-        }
-
-        if (dist > snapThresholdM) {
-            pool_.setState(e.id, e.position, e.velocity, /*resetSpin=*/true);
-        } else if (dist > kMoveDeadbandM) {
-            const sdk::Vec3 desiredVel = e.velocity + delta * kVelocitySpringGain;
-            const float velAlpha = std::clamp(blendAlpha * 1.5f, 0.f, 0.85f);
-            const sdk::Vec3 nextVel = curVel + (desiredVel - curVel) * velAlpha;
-            // Avoid teleporting a ball partway into a ramp/bump when vertical error is steep; steer velocity instead.
-            if (std::abs(delta.z) > 0.08f) {
-                pool_.setVelocity(e.id, nextVel);
-            } else {
-                pool_.setState(e.id, curPos + delta * (blendAlpha * 0.4f), nextVel, /*resetSpin=*/false);
-            }
+        } else {
+            pool_.setState(e.id, e.position, e.velocity, /*resetSpin=*/e.sleeping);
         }
     }
-    if (completeSet) {
+    if (replaceAll) {
         scratchIds_.clear();
         pool_.forEach([&](std::uint32_t id, const sdk::Vec3&) {
-            const bool found = std::any_of(authoritative.begin(), authoritative.end(),
+            const bool found = std::any_of(entities.begin(), entities.end(),
                                            [id](const sdk::ReplicatedEntity& e) { return e.group == 0 && e.id == id; });
             if (!found) scratchIds_.push_back(id);
         });
@@ -691,14 +744,16 @@ std::optional<double> Game2026State::gameValue(std::string_view id) const {
 }
 
 void Game2026State::publish(sdk::SnapshotBuilder& out) const {
-    sdk::EntityGroupSample fuel;
-    fuel.group = "fuel";
-    fuel.shape = "sphere";
-    fuel.radiusM = dim::kFuelRadiusM;
-    fuel.color = "#ffd000";
-    fuel.positions = fuelPositions_;
-    fuel.entityIds = fuelIds_;
-    out.addEntityGroup(std::move(fuel));
+    if (!replicaMode_) {
+        sdk::EntityGroupSample fuel;
+        fuel.group = "fuel";
+        fuel.shape = "sphere";
+        fuel.radiusM = dim::kFuelRadiusM;
+        fuel.color = "#ffd000";
+        fuel.positions = fuelPositions_;
+        fuel.entityIds = fuelIds_;
+        out.addEntityGroup(std::move(fuel));
+    }
 
     const RobotFuelState* primary = primaryRobotId_.valid() ? findRobotFuel(primaryRobotId_) : nullptr;
     if (primary != nullptr) {

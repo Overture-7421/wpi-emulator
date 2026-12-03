@@ -29,7 +29,12 @@ inline constexpr std::size_t kRudpHeaderBytes = 12;
 inline constexpr std::size_t kMaxFragmentBodyBytes = 1024;
 inline constexpr std::size_t kMaxReliableMessageBytes = 64 * 1024;
 inline constexpr std::size_t kMaxReliableFragments = 64;
-inline constexpr std::size_t kMaxInFlightReliable = 128;
+// Active wire sliding window <= 32 so every in-flight packet fits inside the 32-bit SACK bitmask
+// (zero SACK blindness / zero retransmit storms), while queuedReliable_ buffers up to 512 fragments
+// so 6-robot join bursts never drop RobotSpecSync or EntityLifecycle messages.
+inline constexpr std::size_t kMaxWireWindow = 32;
+inline constexpr std::size_t kMaxQueuedReliable = 512;
+inline constexpr std::size_t kMaxReliableBurstPerFlush = 16;
 
 struct LinkStats {
     double rttMs = 0.0;
@@ -66,7 +71,7 @@ public:
 
     const LinkStats& stats() const { return stats_; }
     TimePoint lastReceiveTime() const { return lastRecvTime_; }
-    std::size_t pendingReliableCount() const { return sentReliable_.size(); }
+    std::size_t pendingReliableCount() const { return sentReliable_.size() + queuedReliable_.size(); }
 
 private:
     struct PendingReliable {
@@ -86,6 +91,9 @@ private:
 
     static bool seqGreater(std::uint16_t a, std::uint16_t b) {
         return static_cast<std::int16_t>(a - b) > 0;
+    }
+    static std::uint16_t seqDistance(std::uint16_t older, std::uint16_t newer) {
+        return static_cast<std::uint16_t>(newer - older);
     }
 
     std::vector<std::byte> buildPacket(std::uint8_t kind, std::uint16_t seq, std::uint8_t fragIdx,
@@ -110,7 +118,8 @@ private:
     bool hasRecvUnreliable_ = false;
     std::uint16_t highestRecvUnreliable_ = 0;
 
-    // Outbound queues
+    // Outbound queues: queuedReliable_ feeds sentReliable_ within the 32-seq sliding wire window.
+    std::deque<PendingReliable> queuedReliable_;
     std::map<std::uint16_t, PendingReliable> sentReliable_;
     std::deque<std::vector<std::byte>> pendingUnreliable_;
     bool ackDirty_ = false;

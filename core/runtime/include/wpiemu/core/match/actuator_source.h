@@ -1,13 +1,12 @@
 #pragma once
 
-// Actuator source abstraction for a RobotInstance inside MatchWorld.
+// Actuator / state source abstraction for a RobotInstance inside MatchWorld.
 // A robot may be driven by:
 //  - a local WPILib robot process (DeviceHub fed by IPC lock-step),
-//  - a remote emulator client's streamed motor slot voltages (NetworkSlotActuatorSource), or
-//  - a simplified client's generic ManualBrain driven by joystick/keyboard inputs.
+//  - a local ManualBrain driven by keyboard/gamepad inputs (host manual or wpiemu_client), or
+//  - OwnerStateSource (validated owner-authoritative state streamed from a remote playing peer).
 
 #include <cstdint>
-#include <deque>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -31,6 +30,7 @@ struct RobotActuationContext {
     const sdk::IMechanismDirectory* mechanisms = nullptr;
     double dtSeconds = 0.005;
     sdk::SimTimeUs simTimeUs = 0;
+    sdk::SimTimeUs netTimeUs = 0;
     bool connected = true;
 };
 
@@ -42,18 +42,17 @@ struct ReplicatedMechanismAxis {
 };
 
 struct RobotActuatorOutput {
-    // When non-empty (size == drivetrain wheel count), drives the drivetrain directly;
-    // otherwise the drivetrain reads its slots from DeviceHub as usual.
+    // When non-empty (size == drivetrain wheel count), drives the drivetrain directly (ManualBrain).
     std::vector<sdk::WheelCommand> wheelCommands;
-    // Direct slot voltage overrides applied into DeviceHub before mechanism/drivetrain ticks.
+    // Direct slot voltage overrides applied into DeviceHub before mechanism/drivetrain ticks (ManualBrain).
     std::vector<std::pair<sdk::SlotAddress, double>> slotVoltages;
-    // Client-authoritative kinematics & mechanism states (EmulatorPlayer).
-    // The host tracks these through its dynamic Box3D chassis body so walls, bumps, fuel, and
-    // robot-vs-robot contact remain host-authoritative while client controls have zero RTT lag.
-    bool hasKinematicTarget = false;
-    sdk::Pose3 targetPose;
-    sdk::Vec3 targetLinearVelocity;
-    sdk::Vec3 targetAngularVelocity;
+    // Owner-authoritative state streamed from a remote player (both EmulatorPlayer and SimplifiedPlayer).
+    // The host tracks the proxy hull cleanly in Box3D and mirrors mechanisms/zones for authoritative rules.
+    bool hasOwnerState = false;
+    sdk::Pose3 ownerPose;
+    sdk::Vec3 ownerLinearVelocity;
+    sdk::Vec3 ownerAngularVelocity;
+    sdk::SimTimeUs ownerActionNetTimeUs = 0;
     std::vector<float> wheelSteerRad;
     std::vector<float> wheelSpinRad;
     std::vector<ReplicatedMechanismAxis> mechanismStates;
@@ -67,34 +66,49 @@ public:
     virtual void reset() {}
 };
 
-// Buffers timestamped motor-slot voltage & local state frames arriving over the network from a remote
-// emulator client, with out-of-order rejection and neutral fallback after hold timeout or disconnect.
-class NetworkSlotActuatorSource final : public IActuatorSource {
+// Buffers validated owner-authoritative state frames arriving over UDP from a remote player
+// (both wpiemu_app and wpiemu_client), rejecting stale pose epochs / out-of-order sequences
+// and falling back to neutral after hold timeout, disconnect, or FMS disable.
+class OwnerStateSource final : public IActuatorSource {
 public:
     struct Frame {
         std::uint32_t sequence = 0;
-        sdk::SimTimeUs clientTimeUs = 0;
-        std::vector<std::pair<sdk::SlotAddress, double>> slotVoltages;
-        bool hasLocalState = false;
-        sdk::Pose3 localPose;
-        sdk::Vec3 localLinearVelocity;
-        sdk::Vec3 localAngularVelocity;
+        std::uint32_t poseEpoch = 1;
+        sdk::SimTimeUs clientNetTimeUs = 0;
+        sdk::Pose3 pose;
+        sdk::Vec3 linearVelocity;
+        sdk::Vec3 angularVelocity;
         std::vector<float> wheelSteerRad;
         std::vector<float> wheelSpinRad;
         std::vector<ReplicatedMechanismAxis> mechanismStates;
     };
 
-    explicit NetworkSlotActuatorSource(sdk::SimTimeUs holdTimeoutUs = 250'000)
-        : holdTimeoutUs_(holdTimeoutUs) {}
+    explicit OwnerStateSource(sdk::SimTimeUs holdTimeoutUs = 300'000) : holdTimeoutUs_(holdTimeoutUs) {}
 
-    // Thread-safe: called by the network pump when a client actuator frame arrives.
-    void pushFrame(Frame frame, sdk::SimTimeUs receiveSimTimeUs) {
+    // Advances the active pose epoch (e.g. match start, lobby teleport) and discards older frames.
+    void setPoseEpoch(std::uint32_t epoch) {
         std::lock_guard lock(mutex_);
-        if (hasAccepted_ && static_cast<std::int32_t>(frame.sequence - lastSequence_) <= 0) return;
+        if (epoch > activePoseEpoch_) {
+            activePoseEpoch_ = epoch;
+            hasAccepted_ = false;
+            lastSequence_ = 0;
+            latest_ = Frame{};
+        }
+    }
+
+    // Thread-safe: called when an OwnerRobotStateMsg arrives from the owning client.
+    bool pushFrame(Frame frame, sdk::SimTimeUs receiveNetTimeUs) {
+        std::lock_guard lock(mutex_);
+        if (frame.poseEpoch < activePoseEpoch_) return false;
+        if (hasAccepted_ && frame.poseEpoch == latest_.poseEpoch &&
+            static_cast<std::int32_t>(frame.sequence - lastSequence_) <= 0) {
+            return false;
+        }
         hasAccepted_ = true;
         lastSequence_ = frame.sequence;
-        lastReceiveUs_ = receiveSimTimeUs;
+        lastReceiveNetUs_ = receiveNetTimeUs;
         latest_ = std::move(frame);
+        return true;
     }
 
     std::uint32_t lastProcessedSequence() const {
@@ -105,7 +119,7 @@ public:
     void produce(const RobotActuationContext& ctx, RobotActuatorOutput& out) override {
         out.wheelCommands.clear();
         out.slotVoltages.clear();
-        out.hasKinematicTarget = false;
+        out.hasOwnerState = false;
         out.wheelSteerRad.clear();
         out.wheelSpinRad.clear();
         out.mechanismStates.clear();
@@ -114,37 +128,36 @@ public:
             return;
         }
         std::lock_guard lock(mutex_);
-        if (!hasAccepted_ || (ctx.simTimeUs - lastReceiveUs_) > holdTimeoutUs_) {
+        if (!hasAccepted_ || (ctx.netTimeUs - lastReceiveNetUs_) > holdTimeoutUs_) {
             out.neutral = true;
             return;
         }
         out.neutral = false;
-        out.slotVoltages = latest_.slotVoltages;
-        if (latest_.hasLocalState) {
-            out.hasKinematicTarget = true;
-            out.targetPose = latest_.localPose;
-            out.targetLinearVelocity = latest_.localLinearVelocity;
-            out.targetAngularVelocity = latest_.localAngularVelocity;
-            out.wheelSteerRad = latest_.wheelSteerRad;
-            out.wheelSpinRad = latest_.wheelSpinRad;
-            out.mechanismStates = latest_.mechanismStates;
-        }
+        out.hasOwnerState = true;
+        out.ownerPose = latest_.pose;
+        out.ownerLinearVelocity = latest_.linearVelocity;
+        out.ownerAngularVelocity = latest_.angularVelocity;
+        out.ownerActionNetTimeUs = latest_.clientNetTimeUs > 0 ? latest_.clientNetTimeUs : lastReceiveNetUs_;
+        out.wheelSteerRad = latest_.wheelSteerRad;
+        out.wheelSpinRad = latest_.wheelSpinRad;
+        out.mechanismStates = latest_.mechanismStates;
     }
 
     void reset() override {
         std::lock_guard lock(mutex_);
         hasAccepted_ = false;
         lastSequence_ = 0;
-        lastReceiveUs_ = 0;
+        lastReceiveNetUs_ = 0;
         latest_ = Frame{};
     }
 
 private:
     sdk::SimTimeUs holdTimeoutUs_;
     mutable std::mutex mutex_;
+    std::uint32_t activePoseEpoch_ = 1;
     bool hasAccepted_ = false;
     std::uint32_t lastSequence_ = 0;
-    sdk::SimTimeUs lastReceiveUs_ = 0;
+    sdk::SimTimeUs lastReceiveNetUs_ = 0;
     Frame latest_;
 };
 

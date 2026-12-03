@@ -16,31 +16,6 @@ using namespace wpiemu::sdk;
 constexpr float kDefaultFieldLengthM = 16.541f;
 constexpr float kDefaultFieldWidthM = 8.069f;
 
-Quat slerpQuat(const Quat& a, const Quat& b, float t) {
-    float dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
-    Quat target = b;
-    if (dot < 0.f) {
-        dot = -dot;
-        target = {-b.x, -b.y, -b.z, -b.w};
-    }
-    Quat out{
-        a.x + (target.x - a.x) * t,
-        a.y + (target.y - a.y) * t,
-        a.z + (target.z - a.z) * t,
-        a.w + (target.w - a.w) * t,
-    };
-    const float len = std::sqrt(out.x * out.x + out.y * out.y + out.z * out.z + out.w * out.w);
-    if (len > 1e-6f) {
-        out.x /= len;
-        out.y /= len;
-        out.z /= len;
-        out.w /= len;
-    } else {
-        out = Quat{};
-    }
-    return out;
-}
-
 }  // namespace
 
 RobotStartPose defaultStationStartPose(proto::AllianceStation station, const FieldFrame& frame) {
@@ -103,6 +78,7 @@ struct MatchWorld::RobotSlot {
     std::string displayName;
     proto::AllianceStation station = proto::AllianceStation::Red1;
     bool isLocal = false;
+    bool isProxy = false;
     bool connected = true;
     std::shared_ptr<RobotConfig> config;
     std::optional<RobotStartPose> startOverride;
@@ -126,6 +102,10 @@ struct MatchWorld::RobotSlot {
     RobotActuatorOutput actuatorOut;
     std::vector<float> replicatedWheelSteer;
     std::vector<float> replicatedWheelSpin;
+    bool hasOwnerKinematics = false;
+    Pose3 ownerPose;
+    Vec3 ownerLinearVelocity;
+    SimTimeUs ownerActionNetTimeUs = 0;
     Vec3 lastVelocity;
     double lastDrivetrainCurrentA = 0.0;
     double lastMechanismCurrentA = 0.0;
@@ -318,6 +298,7 @@ Result<RobotId> MatchWorld::addRobot(RobotSpawnSpec spec) {
     slot->displayName = spec.displayName.empty() ? ("Robot " + std::to_string(id.value)) : std::move(spec.displayName);
     slot->station = spec.station;
     slot->isLocal = spec.isLocal;
+    slot->isProxy = spec.isProxy;
     slot->connected = spec.connected;
     slot->config = std::make_shared<RobotConfig>(std::move(spec.config));
     slot->startOverride = spec.startPose;
@@ -330,7 +311,7 @@ Result<RobotId> MatchWorld::addRobot(RobotSpawnSpec spec) {
     if (!ch) return makeError(ch.error().code, "robot chassis: " + ch.error().message);
     slot->chassis = ch.value();
 
-    if (couplingFactory_) {
+    if (!slot->isProxy && couplingFactory_) {
         slot->coupling = couplingFactory_();
         if (slot->coupling) slot->coupling->bind(*world_, slot->chassis.body, slot->chassis.baseMass);
     }
@@ -340,8 +321,8 @@ Result<RobotId> MatchWorld::addRobot(RobotSpawnSpec spec) {
         slot->coupling ? &slot->coupling->service() : nullptr, sounds_, this});
     if (gameState_) slot->ctx->bindGameState(gameState_.get());
 
-    // 2. Drivetrain
-    if (!slot->config->drivetrain.spec.wheels.empty()) {
+    // 2. Drivetrain (owned local robots ONLY — remote proxies never run local 0 V braking tires!)
+    if (!slot->isProxy && !slot->config->drivetrain.spec.wheels.empty()) {
         if (drivetrains_ == nullptr || tireModels_ == nullptr) {
             world_->destroyBody(slot->chassis.body);
             return makeError(ErrorCode::InvalidArgument, "drivetrain and tire model registries are required");
@@ -361,6 +342,10 @@ Result<RobotId> MatchWorld::addRobot(RobotSpawnSpec spec) {
         }
         slot->drivetrain = std::move(dt).value();
         slot->wheelCommands.assign(slot->config->drivetrain.spec.wheels.size(), WheelCommand{});
+    } else if (slot->isProxy) {
+        const std::size_t nw = slot->config->drivetrain.spec.wheels.size();
+        slot->replicatedWheelSteer.assign(nw, 0.f);
+        slot->replicatedWheelSpin.assign(nw, 0.f);
     }
     if (slot->coupling) slot->coupling->attachDrivetrain(slot->drivetrain.get());
 
@@ -374,20 +359,24 @@ Result<RobotId> MatchWorld::addRobot(RobotSpawnSpec spec) {
             applyDefaults(info->properties, m.properties);
             slot->hub.declareSlots(m.id, mechanismFactory_->slotSpecsFor(m.type, m.properties));
         }
-    (void)slot->hub.loadMappings(slot->config->allMappings());
+    if (!slot->isProxy) (void)slot->hub.loadMappings(slot->config->allMappings());
 
-    // 4. Mechanisms & motion links
+    // 4. Mechanisms & motion links (for proxies, gracefully skip unknown/malformed templates so robots never fail to spawn)
     slot->mechDir = std::make_unique<MechanismDirectory>(*slot->config, *mechanismFactory_, slot->mechanisms);
     slot->ctx->bindMechanisms(slot->mechDir.get());
     for (const MechanismConfig& m : slot->config->mechanisms) {
         Result<std::unique_ptr<IMechanism>> mech = mechanismFactory_->create(m.type, MechanismBuildContext{m, *slot->ctx});
         if (!mech) {
+            if (slot->isProxy) {
+                logger_->warn("match_world", "skipping remote proxy mechanism '" + m.id + "': " + mech.error().message);
+                continue;
+            }
             world_->destroyBody(slot->chassis.body);
             return makeError(mech.error().code, "mechanism '" + m.id + "': " + mech.error().message);
         }
         slot->mechanisms.push_back(std::move(mech).value());
     }
-    if (!slot->config->motionLinks.empty()) {
+    if (!slot->isProxy && !slot->config->motionLinks.empty()) {
         Result<runtime::MotionLinkGraph> graph =
             runtime::MotionLinkGraph::build(*slot->config, slot->drivetrain.get(), slot->mechanisms);
         if (!graph) {
@@ -403,9 +392,11 @@ Result<RobotId> MatchWorld::addRobot(RobotSpawnSpec spec) {
         slot->motionDrivetrain = graph.value().drivetrainHasAxes;
     }
 
-    slot->vision = std::make_unique<runtime::VisionSystem>(
-        *slot->config, module_ != nullptr ? module_->aprilTagLayout() : AprilTagLayout{});
-    slot->sensors = std::make_unique<runtime::SensorSystem>(*slot->config);
+    if (!slot->isProxy) {
+        slot->vision = std::make_unique<runtime::VisionSystem>(
+            *slot->config, module_ != nullptr ? module_->aprilTagLayout() : AprilTagLayout{});
+        slot->sensors = std::make_unique<runtime::SensorSystem>(*slot->config);
+    }
 
     // 5. Place at resolved start pose
     slot->resolvedStartPose =
@@ -510,6 +501,10 @@ void MatchWorld::rebuildViews() {
         v.driverStation = &s->ds;
         v.connected = s->connected;
         v.isLocal = s->isLocal;
+        v.hasOwnerKinematics = s->hasOwnerKinematics;
+        v.ownerPose = s->ownerPose;
+        v.ownerLinearVelocity = s->ownerLinearVelocity;
+        v.actionNetTimeUs = s->hasOwnerKinematics ? s->ownerActionNetTimeUs : currentNetTimeUs_;
         views_.push_back(std::move(v));
     }
     if (const RobotView* p = primary()) {
@@ -518,6 +513,19 @@ void MatchWorld::rebuildViews() {
     } else {
         worldCtx_->bindChassisBody(BodyId{});
         worldCtx_->bindMechanisms(nullptr);
+    }
+}
+
+void MatchWorld::syncViewsKinematics() {
+    const std::size_t n = std::min(slots_.size(), views_.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        const RobotSlot& s = *slots_[i];
+        RobotView& v = views_[i];
+        v.connected = s.connected;
+        v.hasOwnerKinematics = s.hasOwnerKinematics;
+        v.ownerPose = s.ownerPose;
+        v.ownerLinearVelocity = s.ownerLinearVelocity;
+        v.actionNetTimeUs = s.hasOwnerKinematics ? s.ownerActionNetTimeUs : currentNetTimeUs_;
     }
 }
 
@@ -578,17 +586,32 @@ std::vector<MechanismState> MatchWorld::mechanismsOf(RobotId id) const {
 std::vector<WheelSample> MatchWorld::wheelsOf(RobotId id) const {
     std::vector<WheelSample> out;
     const auto* s = findSlot(id);
-    if (!s || !s->drivetrain) return out;
-    const auto& wheels = s->drivetrain->spec().wheels;
+    if (!s || !s->config) return out;
+    const auto& wheels = s->config->drivetrain.spec.wheels;
+    if (s->isProxy || !s->drivetrain) {
+        // Remote proxies never simulate local wheel contact; mark airborne = true so RobotRig
+        // always renders wheels at their chassis-local hubs rotated by replicated steer/spin angles.
+        out.reserve(wheels.size());
+        for (std::size_t i = 0; i < wheels.size(); ++i) {
+            WheelSample w;
+            w.name = wheels[i].name;
+            w.airborne = true;
+            w.steerAngleRad =
+                i < s->replicatedWheelSteer.size() ? static_cast<double>(s->replicatedWheelSteer[i]) : 0.0;
+            w.spinAngleRad =
+                i < s->replicatedWheelSpin.size() ? static_cast<double>(s->replicatedWheelSpin[i]) : 0.0;
+            out.push_back(std::move(w));
+        }
+        return out;
+    }
     const auto states = s->drivetrain->wheelStates();
+    out.reserve(std::min(wheels.size(), states.size()));
     for (std::size_t i = 0; i < wheels.size() && i < states.size(); ++i) {
         WheelSample w;
         w.name = wheels[i].name;
         w.contactPoint = states[i].contactPoint;
-        w.steerAngleRad = i < s->replicatedWheelSteer.size() ? static_cast<double>(s->replicatedWheelSteer[i])
-                                                             : states[i].steerAngleRad;
-        w.spinAngleRad = i < s->replicatedWheelSpin.size() ? static_cast<double>(s->replicatedWheelSpin[i])
-                                                           : states[i].driveWheelAngleRad;
+        w.steerAngleRad = states[i].steerAngleRad;
+        w.spinAngleRad = states[i].driveWheelAngleRad;
         w.normalLoadN = states[i].normalLoadN;
         w.slipRatio = states[i].slipRatio;
         w.slipAngleTan = states[i].slipAngleTan;
@@ -613,17 +636,64 @@ bool MatchWorld::batteryBrownedOut(RobotId id) const {
 }
 
 void MatchWorld::stepRobotPrePhysics(RobotSlot& r, double dt) {
-    // 1. Pull external actuator source (manual brain / network stream) if attached
+    // 1. Proxy robot path (drivetrain-free dynamic body tracked smoothly from remote owner state)
+    if (r.isProxy) {
+        r.hasOwnerKinematics = false;
+        if (r.actuatorSource) {
+            const RobotActuationContext actCtx{*r.config,          r.ds,           world_->pose(r.chassis.body),
+                                               nullptr,            r.mechDir.get(), dt,
+                                               clock_.simTimeUs(), currentNetTimeUs_, r.connected};
+            r.actuatorOut.wheelCommands.clear();
+            r.actuatorOut.slotVoltages.clear();
+            r.actuatorOut.hasOwnerState = false;
+            r.actuatorOut.wheelSteerRad.clear();
+            r.actuatorOut.wheelSpinRad.clear();
+            r.actuatorOut.mechanismStates.clear();
+            r.actuatorOut.neutral = false;
+            r.actuatorSource->produce(actCtx, r.actuatorOut);
+
+            if (!r.actuatorOut.neutral && r.actuatorOut.hasOwnerState && r.connected && r.ds.enabled && !r.ds.eStop) {
+                Pose3 clampedPose = r.actuatorOut.ownerPose;
+                Vec3 clampedLinVel = r.actuatorOut.ownerLinearVelocity;
+                Vec3 clampedAngVel = r.actuatorOut.ownerAngularVelocity;
+                clampOwnerKinematics(clampedPose, clampedLinVel, clampedAngVel);
+
+                r.hasOwnerKinematics = true;
+                r.ownerPose = clampedPose;
+                r.ownerLinearVelocity = clampedLinVel;
+                r.ownerActionNetTimeUs = r.actuatorOut.ownerActionNetTimeUs;
+                if (!r.actuatorOut.wheelSteerRad.empty()) r.replicatedWheelSteer = r.actuatorOut.wheelSteerRad;
+                if (!r.actuatorOut.wheelSpinRad.empty()) r.replicatedWheelSpin = r.actuatorOut.wheelSpinRad;
+
+                for (const ReplicatedMechanismAxis& rm : r.actuatorOut.mechanismStates) {
+                    for (auto& m : r.mechanisms) {
+                        if (m->id() == rm.id) {
+                            (void)m->applyReplicatedAxisState(rm.position, rm.velocity, rm.voltageV);
+                            break;
+                        }
+                    }
+                }
+                driveProxyTowardTarget(r.id, clampedPose, clampedLinVel, clampedAngVel, /*allowFarSnap=*/false);
+            } else {
+                // Disabled / disconnected / timed-out remote proxy: gently damp horizontal velocity & keep upright.
+                const Pose3 cur = world_->pose(r.chassis.body);
+                driveProxyTowardTarget(r.id, cur, Vec3{}, Vec3{}, /*allowFarSnap=*/false);
+            }
+        }
+        r.lastMechanismCurrentA = 0.0;
+        r.lastDrivetrainCurrentA = 0.0;
+        return;
+    }
+
+    // 2. Owned local robot path (identical to solo SimulationSession: full drivetrain, mechanisms, coupling)
     bool useDirectWheels = false;
-    bool useKinematicDrive = false;
-    bool hasReplicatedMechs = false;
     if (r.actuatorSource) {
-        const RobotActuationContext actCtx{*r.config,      r.ds,           world_->pose(r.chassis.body),
+        const RobotActuationContext actCtx{*r.config,          r.ds,           world_->pose(r.chassis.body),
                                            r.drivetrain.get(), r.mechDir.get(), dt,
-                                           clock_.simTimeUs(), r.connected};
+                                           clock_.simTimeUs(), currentNetTimeUs_, r.connected};
         r.actuatorOut.wheelCommands.clear();
         r.actuatorOut.slotVoltages.clear();
-        r.actuatorOut.hasKinematicTarget = false;
+        r.actuatorOut.hasOwnerState = false;
         r.actuatorOut.wheelSteerRad.clear();
         r.actuatorOut.wheelSpinRad.clear();
         r.actuatorOut.mechanismStates.clear();
@@ -634,67 +704,34 @@ void MatchWorld::stepRobotPrePhysics(RobotSlot& r, double dt) {
             for (const auto& [slotAddr, volts] : r.actuatorOut.slotVoltages)
                 r.hub.setDirectSlotVoltage(slotAddr, volts);
             if (!r.actuatorOut.wheelCommands.empty()) useDirectWheels = true;
-            if (r.actuatorOut.hasKinematicTarget && r.connected && r.ds.enabled && !r.ds.eStop) {
-                useKinematicDrive = true;
-                r.replicatedWheelSteer = r.actuatorOut.wheelSteerRad;
-                r.replicatedWheelSpin = r.actuatorOut.wheelSpinRad;
-            }
-            if (!r.actuatorOut.mechanismStates.empty()) hasReplicatedMechs = true;
         } else if (r.drivetrain) {
             r.wheelCommands.assign(r.drivetrain->spec().wheels.size(), WheelCommand{});
             useDirectWheels = true;
         }
     }
 
-    // 2. Mechanisms + motion links
     double mechanismCurrentA = 0.0;
-    if (hasReplicatedMechs) {
-        // Apply client-authoritative mechanism positions & velocities (clamped inside physical stops)
-        // so closed-loop mechanisms, TorqueCurrentFOC motors, intakes, shooters, hoods & turrets match the client.
-        std::vector<bool> applied(r.mechanisms.size(), false);
-        for (const ReplicatedMechanismAxis& rm : r.actuatorOut.mechanismStates) {
-            for (std::size_t i = 0; i < r.mechanisms.size(); ++i) {
-                if (r.mechanisms[i]->id() == rm.id) {
-                    if (r.mechanisms[i]->applyReplicatedAxisState(rm.position, rm.velocity, rm.voltageV)) {
-                        applied[i] = true;
-                    }
-                    break;
-                }
+    if (!r.motionOrder.empty()) {
+        if (r.motionDrivetrain && r.drivetrain) r.drivetrain->prepareMotionStep(static_cast<float>(dt));
+        for (const auto i : r.motionOrder) {
+            std::optional<PlantState> motion;
+            if (const auto source = r.motionSources[i]) {
+                motion = linkedMotion(r.motionAxes[*source].state(), r.motionStarts[*source], r.motionStarts[i],
+                                      r.motionRatios[i]);
+                if (!std::isfinite(motion->position) || !std::isfinite(motion->velocity))
+                    motion = PlantState{r.motionAxes[i].state().position, 0.0};
             }
-        }
-        for (std::size_t i = 0; i < r.mechanisms.size(); ++i) {
-            if (!applied[i]) r.mechanisms[i]->tick(*r.ctx, dt);
-            mechanismCurrentA += std::max(0.0, r.mechanisms[i]->batteryCurrentA());
-        }
-    } else {
-        if (!r.motionOrder.empty()) {
-            if (r.motionDrivetrain && r.drivetrain) r.drivetrain->prepareMotionStep(static_cast<float>(dt));
-            for (const auto i : r.motionOrder) {
-                std::optional<PlantState> motion;
-                if (const auto source = r.motionSources[i]) {
-                    motion = linkedMotion(r.motionAxes[*source].state(), r.motionStarts[*source], r.motionStarts[i],
-                                          r.motionRatios[i]);
-                    if (!std::isfinite(motion->position) || !std::isfinite(motion->velocity))
-                        motion = PlantState{r.motionAxes[i].state().position, 0.0};
-                }
-                r.motionAxes[i].advance(*r.ctx, dt, motion);
-            }
-        }
-        for (std::size_t i = 0; i < r.mechanisms.size(); ++i) {
-            if (!r.motionMechanisms.empty() && r.motionMechanisms[i]) r.mechanisms[i]->finishMotionTick(*r.ctx, dt);
-            else r.mechanisms[i]->tick(*r.ctx, dt);
-            mechanismCurrentA += std::max(0.0, r.mechanisms[i]->batteryCurrentA());
+            r.motionAxes[i].advance(*r.ctx, dt, motion);
         }
     }
+    for (std::size_t i = 0; i < r.mechanisms.size(); ++i) {
+        if (!r.motionMechanisms.empty() && r.motionMechanisms[i]) r.mechanisms[i]->finishMotionTick(*r.ctx, dt);
+        else r.mechanisms[i]->tick(*r.ctx, dt);
+        mechanismCurrentA += std::max(0.0, r.mechanisms[i]->batteryCurrentA());
+    }
 
-    // 3. Drivetrain (or host-physics-safe traction-limited force tracking for remote EmulatorPlayer)
     double drivetrainCurrentA = 0.0;
-    if (useKinematicDrive) {
-        driveRobotTowardTarget(r.id, r.actuatorOut.targetPose, r.actuatorOut.targetLinearVelocity,
-                               r.actuatorOut.targetAngularVelocity, /*allowFarSnap=*/false);
-    } else if (r.drivetrain) {
-        r.replicatedWheelSteer.clear();
-        r.replicatedWheelSpin.clear();
+    if (r.drivetrain) {
         const auto& wheels = r.drivetrain->spec().wheels;
         if (useDirectWheels && r.actuatorOut.wheelCommands.size() == wheels.size()) {
             r.wheelCommands = r.actuatorOut.wheelCommands;
@@ -737,7 +774,9 @@ void MatchWorld::stepRobotPrePhysics(RobotSlot& r, double dt) {
 }
 
 void MatchWorld::stepRobotPostPhysics(RobotSlot& r, double dt) {
-    r.sensors->stepForRobot(r.id, gameState_.get(), r.hub);
+    if (r.isProxy) return;
+
+    if (r.sensors) r.sensors->stepForRobot(r.id, gameState_.get(), r.hub);
 
     // IMU feedback
     const Pose3 pose = world_->pose(r.chassis.body);
@@ -755,7 +794,79 @@ void MatchWorld::stepRobotPostPhysics(RobotSlot& r, double dt) {
     r.hub.writeImu({slot_owner::kRobot, slot_owner::kRobotImuSlot}, imu);
 
     r.hub.setBatteryVoltage(r.battery.update(baselineCurrentA_ + r.lastMechanismCurrentA + r.lastDrivetrainCurrentA));
-    r.vision->step(clock_.simTimeUs(), pose, r.mechDir.get(), rng_);
+    if (r.vision) r.vision->step(clock_.simTimeUs(), pose, r.mechDir.get(), rng_);
+}
+
+bool MatchWorld::isPoseWithinFieldBounds(const Pose3& pose) const {
+    if (!finite(pose)) return false;
+    const float length = fieldFrame_.lengthM > 1.f ? fieldFrame_.lengthM : kDefaultFieldLengthM;
+    const float width = fieldFrame_.widthM > 1.f ? fieldFrame_.widthM : kDefaultFieldWidthM;
+    return pose.position.x >= -0.5f && pose.position.x <= length + 0.5f &&
+           pose.position.y >= -0.5f && pose.position.y <= width + 0.5f &&
+           pose.position.z >= -0.15f && pose.position.z <= 2.5f;
+}
+
+void MatchWorld::clampOwnerKinematics(Pose3& pose, Vec3& linearVel, Vec3& angularVel) const {
+    const float fieldLen = fieldFrame_.lengthM > 1.f ? fieldFrame_.lengthM : kDefaultFieldLengthM;
+    const float fieldWid = fieldFrame_.widthM > 1.f ? fieldFrame_.widthM : kDefaultFieldWidthM;
+    if (!finite(pose)) pose = Pose3{{fieldLen * 0.5f, fieldWid * 0.5f, 0.2f}, Quat::identity()};
+    pose.position.x = std::clamp(pose.position.x, 0.25f, fieldLen - 0.25f);
+    pose.position.y = std::clamp(pose.position.y, 0.25f, fieldWid - 0.25f);
+    pose.position.z = std::clamp(pose.position.z, 0.04f, 1.8f);
+    pose.rotation = pose.rotation.normalized();
+
+    if (!finite(linearVel)) linearVel = Vec3{};
+    constexpr float kMaxOwnerSpeedMps = 7.5f;
+    const float linMag = sdk::length(linearVel);
+    if (linMag > kMaxOwnerSpeedMps && linMag > 1e-4f) linearVel = linearVel * (kMaxOwnerSpeedMps / linMag);
+
+    if (!finite(angularVel)) angularVel = Vec3{};
+    constexpr float kMaxOwnerAngVelRadS = 16.0f;
+    const float angMag = sdk::length(angularVel);
+    if (angMag > kMaxOwnerAngVelRadS && angMag > 1e-4f) angularVel = angularVel * (kMaxOwnerAngVelRadS / angMag);
+}
+
+void MatchWorld::enforceBodySafety() {
+    const float fieldLen = fieldFrame_.lengthM > 1.f ? fieldFrame_.lengthM : kDefaultFieldLengthM;
+    const float fieldWid = fieldFrame_.widthM > 1.f ? fieldFrame_.widthM : kDefaultFieldWidthM;
+    constexpr float kMaxBodySpeedMps = 10.0f;
+    constexpr float kMaxBodyAngVelRadS = 20.0f;
+
+    for (auto& r : slots_) {
+        if (!r || !r->chassis.body.valid()) continue;
+        const Pose3 p = world_->pose(r->chassis.body);
+        const Vec3 lv = world_->linearVelocity(r->chassis.body);
+        const Vec3 av = world_->angularVelocity(r->chassis.body);
+
+        if (!finite(p) || !finite(lv) || !finite(av) || !isPoseWithinFieldBounds(p)) {
+            const float safeX = finite(p.position) ? std::clamp(p.position.x, 0.6f, fieldLen - 0.6f)
+                                                   : r->resolvedStartPose.xM;
+            const float safeY = finite(p.position) ? std::clamp(p.position.y, 0.6f, fieldWid - 0.6f)
+                                                   : r->resolvedStartPose.yM;
+            const float safeYaw = finite(p.rotation) ? p.rotation.yaw() : r->resolvedStartPose.headingRad;
+            const Pose3 recovered{{safeX, safeY, r->chassis.spawnPose.position.z}, Quat::fromYaw(safeYaw)};
+            world_->setPose(r->chassis.body, recovered);
+            world_->setLinearVelocity(r->chassis.body, Vec3{});
+            world_->setAngularVelocity(r->chassis.body, Vec3{});
+            safetyRecovered_.push_back(r->id);
+            continue;
+        }
+
+        const float linMag = sdk::length(lv);
+        if (linMag > kMaxBodySpeedMps) {
+            world_->setLinearVelocity(r->chassis.body, lv * (kMaxBodySpeedMps / linMag));
+        }
+        const float angMag = sdk::length(av);
+        if (angMag > kMaxBodyAngVelRadS) {
+            world_->setAngularVelocity(r->chassis.body, av * (kMaxBodyAngVelRadS / angMag));
+        }
+    }
+}
+
+std::vector<RobotId> MatchWorld::takeSafetyRecoveredRobots() {
+    std::vector<RobotId> out;
+    out.swap(safetyRecovered_);
+    return out;
 }
 
 void MatchWorld::tick() {
@@ -769,10 +880,12 @@ void MatchWorld::tick() {
     for (auto& r : slots_) stepRobotPrePhysics(*r, dt);
 
     world_->step(static_cast<float>(dt));
+    enforceBodySafety();
 
     for (auto& r : slots_)
         if (r->coupling) r->coupling->afterStep();
 
+    syncViewsKinematics();
     if (gameState_) gameState_->step(*worldCtx_, dt);
     if (module_ != nullptr) module_->onTick(*worldCtx_, dt);
 
@@ -788,13 +901,14 @@ bool MatchWorld::buildSensorFrameFor(RobotId id, proto::SensorFrame& out, bool f
     out.stepUs = static_cast<std::uint32_t>(clock_.fixedStepUs());
     out.batteryCurrentA = r->battery.currentA();
     r->hub.buildSensorFrame(out, fullFrame);
-    out.vision = r->vision->collectDue(clock_.simTimeUs());
+    if (r->vision) out.vision = r->vision->collectDue(clock_.simTimeUs());
     return true;
 }
 
 void MatchWorld::reset() {
     clock_.reset();
     rng_.seed(seed_);
+    safetyRecovered_.clear();
     for (auto& r : slots_) {
         r->hub.resetSignalHistory();
         const Pose3 spawn = spawnPoseFor(*r);
@@ -811,10 +925,18 @@ void MatchWorld::reset() {
         r->lastVelocity = Vec3{};
         r->lastDrivetrainCurrentA = 0.0;
         r->lastMechanismCurrentA = 0.0;
-        r->vision->reset();
+        r->hasOwnerKinematics = false;
+        std::fill(r->replicatedWheelSteer.begin(), r->replicatedWheelSteer.end(), 0.f);
+        std::fill(r->replicatedWheelSpin.begin(), r->replicatedWheelSpin.end(), 0.f);
+        if (r->vision) r->vision->reset();
         if (r->actuatorSource) r->actuatorSource->reset();
     }
+    syncViewsKinematics();
     if (gameState_) gameState_->reset(*worldCtx_);
+}
+
+std::vector<ReplicatedEntityGroupDesc> MatchWorld::replicatedEntityGroups() const {
+    return gameState_ ? gameState_->replicatedEntityGroups() : std::vector<ReplicatedEntityGroupDesc>{};
 }
 
 void MatchWorld::exportEntities(std::vector<ReplicatedEntity>& out) const {
@@ -822,17 +944,16 @@ void MatchWorld::exportEntities(std::vector<ReplicatedEntity>& out) const {
     if (gameState_) gameState_->exportEntities(out);
 }
 
-void MatchWorld::reconcileEntities(std::span<const ReplicatedEntity> authoritative, bool completeSet,
-                                   float blendAlpha, float snapThresholdM) {
-    if (gameState_) gameState_->reconcileEntities(*worldCtx_, authoritative, completeSet, blendAlpha, snapThresholdM);
+void MatchWorld::applyEntities(std::span<const ReplicatedEntity> entities, bool replaceAll) {
+    if (gameState_) gameState_->applyEntities(*worldCtx_, entities, replaceAll);
 }
 
 void MatchWorld::despawnEntities(std::span<const std::uint32_t> ids) {
     if (gameState_ && !ids.empty()) gameState_->despawnEntities(*worldCtx_, ids);
 }
 
-void MatchWorld::reconcileRobotHeldPieces(RobotId id, std::uint16_t authoritativeCount) {
-    if (gameState_ && id.valid()) gameState_->reconcileRobotHeldPieces(id, authoritativeCount);
+void MatchWorld::setRobotHeldPieceCount(RobotId id, std::uint16_t authoritativeCount) {
+    if (gameState_ && id.valid()) gameState_->setRobotHeldPieceCount(id, authoritativeCount);
 }
 
 void MatchWorld::applyReplicatedMechanismPositions(RobotId id, std::span<const float> positions) {
@@ -844,18 +965,34 @@ void MatchWorld::applyReplicatedMechanismPositions(RobotId id, std::span<const f
     }
 }
 
-void MatchWorld::setRobotPoseAndVelocity(RobotId id, const Pose3& pose, const Vec3& linearVel, const Vec3& angularVel) {
+void MatchWorld::applyReplicatedWheelAngles(RobotId id, std::span<const float> steerRad,
+                                            std::span<const float> spinRad) {
     RobotSlot* r = findSlot(id);
-    if (!r || !r->chassis.body.valid()) return;
-    world_->setPose(r->chassis.body, pose);
-    world_->setLinearVelocity(r->chassis.body, linearVel);
-    world_->setAngularVelocity(r->chassis.body, angularVel);
+    if (!r) return;
+    r->replicatedWheelSteer.assign(steerRad.begin(), steerRad.end());
+    r->replicatedWheelSpin.assign(spinRad.begin(), spinRad.end());
 }
 
-void MatchWorld::driveRobotTowardTarget(RobotId id, const Pose3& targetPose, const Vec3& targetLinearVel,
+void MatchWorld::teleportRobot(RobotId id, const Pose3& pose) {
+    RobotSlot* r = findSlot(id);
+    if (!r || !r->chassis.body.valid() || !finite(pose)) return;
+    Pose3 safe = pose;
+    safe.position.z = std::max(safe.position.z, r->chassis.spawnPose.position.z);
+    safe.rotation = Quat::fromYaw(safe.rotation.yaw());
+    world_->setPose(r->chassis.body, safe);
+    world_->setLinearVelocity(r->chassis.body, Vec3{});
+    world_->setAngularVelocity(r->chassis.body, Vec3{});
+    r->lastVelocity = Vec3{};
+    if (r->drivetrain) r->drivetrain->reset();
+}
+
+void MatchWorld::driveProxyTowardTarget(RobotId id, const Pose3& targetPose, const Vec3& targetLinearVel,
                                         const Vec3& targetAngularVel, bool allowFarSnap) {
     RobotSlot* r = findSlot(id);
-    if (!r || !r->chassis.body.valid()) return;
+    if (!r || !r->chassis.body.valid() || !finite(targetPose) || !finite(targetLinearVel) ||
+        !finite(targetAngularVel)) {
+        return;
+    }
 
     const Pose3 curPose = world_->pose(r->chassis.body);
     const Vec3 curVel = world_->linearVelocity(r->chassis.body);
@@ -864,23 +1001,27 @@ void MatchWorld::driveRobotTowardTarget(RobotId id, const Pose3& targetPose, con
     Vec3 posErr{targetPose.position.x - curPose.position.x, targetPose.position.y - curPose.position.y, 0.f};
     const float errDist = std::hypot(posErr.x, posErr.y);
 
-    // Optional snap when very far away (e.g. lobby teleport) ONLY if target is clear of every other robot.
-    if (allowFarSnap && errDist > 1.0f) {
+    // Optional snap when very far away (e.g. lobby teleport) ONLY if target is inside field bounds
+    // AND clear of every other robot so we never trigger Baumgarte depenetration explosions.
+    if (allowFarSnap && errDist > 1.5f && isPoseWithinFieldBounds(targetPose)) {
         bool targetClear = true;
         for (const auto& other : slots_) {
             if (!other || other->id == id || !other->chassis.body.valid()) continue;
             const Vec3 op = world_->pose(other->chassis.body).position;
-            if (std::hypot(targetPose.position.x - op.x, targetPose.position.y - op.y) < 1.15f) {
+            if (std::hypot(targetPose.position.x - op.x, targetPose.position.y - op.y) < 1.35f) {
                 targetClear = false;
                 break;
             }
         }
         if (targetClear) {
-            Pose3 snapped = targetPose;
-            snapped.position.z = curPose.position.z;
+            Pose3 snapped{{targetPose.position.x, targetPose.position.y,
+                           std::max(curPose.position.z, r->chassis.spawnPose.position.z)},
+                          Quat::fromYaw(targetPose.rotation.yaw())};
             world_->setPose(r->chassis.body, snapped);
-            world_->setLinearVelocity(r->chassis.body, {targetLinearVel.x, targetLinearVel.y, curVel.z});
-            world_->setAngularVelocity(r->chassis.body, {curAngVel.x, curAngVel.y, targetAngularVel.z});
+            world_->setLinearVelocity(r->chassis.body,
+                                      {std::clamp(targetLinearVel.x, -6.5f, 6.5f),
+                                       std::clamp(targetLinearVel.y, -6.5f, 6.5f), 0.f});
+            world_->setAngularVelocity(r->chassis.body, {0.f, 0.f, std::clamp(targetAngularVel.z, -12.f, 12.f)});
             return;
         }
     }
@@ -903,14 +1044,14 @@ void MatchWorld::driveRobotTowardTarget(RobotId id, const Pose3& targetPose, con
         }
     }
 
-    const float desVx = std::clamp(targetLinearVel.x + posErr.x * 4.0f, -6.5f, 6.5f);
-    const float desVy = std::clamp(targetLinearVel.y + posErr.y * 4.0f, -6.5f, 6.5f);
+    const float desVx = std::clamp(targetLinearVel.x + posErr.x * 4.5f, -6.5f, 6.5f);
+    const float desVy = std::clamp(targetLinearVel.y + posErr.y * 4.5f, -6.5f, 6.5f);
     const float yawErr = static_cast<float>(wrapAngleRad(
         static_cast<double>(targetPose.rotation.yaw()) - static_cast<double>(curPose.rotation.yaw())));
-    const float desWz = std::clamp(targetAngularVel.z + yawErr * 6.0f, -12.0f, 12.0f);
+    const float desWz = std::clamp(targetAngularVel.z + yawErr * 6.5f, -12.0f, 12.0f);
 
     const float mass = std::max(10.f, r->chassis.baseMass.massKg);
-    constexpr float kTauS = 0.035f;
+    constexpr float kTauS = 0.030f;
     float fx = mass * (desVx - curVel.x) / kTauS;
     float fy = mass * (desVy - curVel.y) / kTauS;
     // Cap horizontal tracking force to realistic FRC carpet tire traction (~1.15 g).
@@ -928,41 +1069,15 @@ void MatchWorld::driveRobotTowardTarget(RobotId id, const Pose3& targetPose, con
     const float iz = std::max(1.5f, mass * (sx * sx + sy * sy) / 12.0f);
     const float tMax = fMax * 0.45f;
     const float tz = std::clamp(iz * (desWz - curAngVel.z) / kTauS, -tMax, tMax);
-    world_->applyTorque(r->chassis.body, {0.f, 0.f, tz});
-}
 
-ReconcileResult MatchWorld::reconcileRobot(RobotId id, const Pose3& targetPose, const Vec3& targetLinearVel,
-                                           const Vec3& targetAngularVel, const ReconcileParams& params) {
-    ReconcileResult res;
-    RobotSlot* r = findSlot(id);
-    if (!r || !r->chassis.body.valid()) return res;
-
-    const Pose3 localPose = world_->pose(r->chassis.body);
-    const Vec3 deltaPos = targetPose.position - localPose.position;
-    res.positionErrorM = length(deltaPos);
-    res.yawErrorRad = static_cast<float>(std::abs(wrapAngleRad(
-        static_cast<double>(targetPose.rotation.yaw()) - static_cast<double>(localPose.rotation.yaw()))));
-
-    if (res.positionErrorM > params.positionSnapThresholdM || res.yawErrorRad > params.yawSnapThresholdRad) {
-        world_->setPose(r->chassis.body, targetPose);
-        world_->setLinearVelocity(r->chassis.body, targetLinearVel);
-        world_->setAngularVelocity(r->chassis.body, targetAngularVel);
-        res.snapped = true;
-        return res;
-    }
-
-    if (res.positionErrorM > params.positionDeadbandM || res.yawErrorRad > params.yawDeadbandRad) {
-        Pose3 blended;
-        blended.position = localPose.position + deltaPos * params.positionBlendAlpha;
-        blended.rotation = slerpQuat(localPose.rotation, targetPose.rotation, params.positionBlendAlpha);
-        world_->setPose(r->chassis.body, blended);
-        const Vec3 lv = world_->linearVelocity(r->chassis.body);
-        const Vec3 av = world_->angularVelocity(r->chassis.body);
-        world_->setLinearVelocity(r->chassis.body, lv + (targetLinearVel - lv) * params.velocityBlendAlpha);
-        world_->setAngularVelocity(r->chassis.body, av + (targetAngularVel - av) * params.velocityBlendAlpha);
-        res.blended = true;
-    }
-    return res;
+    // Upright roll/pitch spring-damper stabilization so a drivetrain-free proxy body never tips over.
+    const Vec3 bodyUp = curPose.rotation.rotate({0.f, 0.f, 1.f});
+    const Vec3 tiltErr = cross(bodyUp, Vec3{0.f, 0.f, 1.f});
+    const float kRollPitchP = mass * 14.0f;
+    const float kRollPitchD = mass * 2.5f;
+    const float tx = std::clamp(tiltErr.x * kRollPitchP - curAngVel.x * kRollPitchD, -tMax, tMax);
+    const float ty = std::clamp(tiltErr.y * kRollPitchP - curAngVel.y * kRollPitchD, -tMax, tMax);
+    world_->applyTorque(r->chassis.body, {tx, ty, tz});
 }
 
 std::shared_ptr<const ISimSnapshot> MatchWorld::buildSnapshot(bool paused, const MatchSnapshotInfo& matchInfo,
@@ -1016,8 +1131,10 @@ std::shared_ptr<const ISimSnapshot> MatchWorld::buildSnapshot(bool paused, const
         d.devices.assign(devices.begin(), devices.end());
         const auto hubWarnings = focus->hub.warnings();
         d.warnings.assign(hubWarnings.begin(), hubWarnings.end());
-        const auto sensorWarnings = focus->sensors->warnings();
-        d.warnings.insert(d.warnings.end(), sensorWarnings.begin(), sensorWarnings.end());
+        if (focus->sensors) {
+            const auto sensorWarnings = focus->sensors->warnings();
+            d.warnings.insert(d.warnings.end(), sensorWarnings.begin(), sensorWarnings.end());
+        }
         d.batteryVoltageV = focus->battery.voltageV();
         d.batteryCurrentA = focus->battery.currentA();
         d.drivetrainCurrentA = focus->lastDrivetrainCurrentA;
@@ -1025,8 +1142,8 @@ std::shared_ptr<const ISimSnapshot> MatchWorld::buildSnapshot(bool paused, const
         d.brownedOut = focus->battery.brownedOut();
         d.brownoutCount = focus->battery.brownoutCount();
         d.driverStation = focus->ds;
-        focus->vision->publish(builder);
-        focus->sensors->publish(builder);
+        if (focus->vision) focus->vision->publish(builder);
+        if (focus->sensors) focus->sensors->publish(builder);
     }
 
     if (gameState_) gameState_->publish(builder);

@@ -473,7 +473,7 @@ void ClientWindow::refreshMatchUi() {
         setup.validatePose = [this](sdk::Alliance a, const sdk::RobotStartPose& p) {
             return host_.validateStartPose(a, p);
         };
-        if (setup.visible) {
+        if (setup.visible && setup.editable) {
             for (const sdk::StartPosition& sp : host_.legalStartPresets()) {
                 setup.options.push_back({QString::fromStdString(sp.id),
                                          QString::fromStdString(sp.label.empty() ? sp.id : sp.label), sp.alliance,

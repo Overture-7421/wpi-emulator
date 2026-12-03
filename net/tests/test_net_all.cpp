@@ -235,13 +235,15 @@ TEST_CASE("BroadcastCipher prevents a malicious room member from impersonating t
     CHECK(client.droppedBadRecords() >= 1);
 }
 
-TEST_CASE("MatchCodec round-trips all 15 messages, fits MTU snapshots, and resists hostile mutations") {
-    // 6-robot core snapshot fits well under 1000 B (MTU-safe after relay + broadcast E2E overhead)
+TEST_CASE("MatchCodec round-trips v2 messages, fits MTU snapshots, and resists hostile mutations") {
+    // 6-robot core snapshot (with 8 wheels + 12 mechanisms worst case!) fits comfortably under MTU
     WorldCoreSnapshotMsg core;
     core.snapshotSeq = 42;
-    core.hostSimTimeUs = 12'345'000;
+    core.hostNetTimeUs = 12'345'000;
+    core.matchSimTimeUs = 5'000'000;
     core.matchPhase = 4;
     core.phaseRemainingMs = 95'000;
+    core.poseEpoch = 3;
     core.redScore = 27;
     core.blueScore = 31;
     core.gameSpecificMessage = "R";
@@ -261,23 +263,52 @@ TEST_CASE("MatchCodec round-trips all 15 messages, fits MTU snapshots, and resis
         r.mechanismPositions = {0.5f, 1.2f};
         core.robots.push_back(std::move(r));
     }
-    core.hudNumbers = {{"game_2026.fuel.on_field", 408.0}};
 
     std::vector<std::byte> coreBytes;
     REQUIRE(encodeMatchMessage(core, coreBytes).ok());
-    CHECK(coreBytes.size() < 600);  // plenty of room under 1080 B after 88 B broadcast overhead + 28 B relay hdr
+    CHECK(coreBytes.size() + BroadcastCipher::kOverheadBytes + kRelayHeaderBytes + 1 <= kMaxUdpDatagramBytes);
+    CHECK(coreBytes.size() < 550);
     auto coreDec = decodeMatchMessage(coreBytes);
     REQUIRE(coreDec.ok());
     const auto& c2 = std::get<WorldCoreSnapshotMsg>(coreDec.value());
     CHECK(c2.snapshotSeq == 42);
+    CHECK(c2.hostNetTimeUs == 12'345'000);
+    CHECK(c2.poseEpoch == 3);
     REQUIRE(c2.robots.size() == 6);
     CHECK(c2.robots[2].pose.position.x == doctest::Approx(core.robots[2].pose.position.x).epsilon(0.002));
     CHECK(c2.robots[2].pose.rotation.yaw() == doctest::Approx(core.robots[2].pose.rotation.yaw()).epsilon(0.002));
 
-    // Max-entity chunk fits inside MTU even with full despawns
+    // Separate WorldHudUpdateMsg round-trips numbers, bools, and strings cleanly within MTU
+    WorldHudUpdateMsg hud;
+    hud.hostNetTimeUs = 12'345'000;
+    hud.liveEntityCount = 408;
+    hud.entries = {
+        HudEntryWire::number("game_2026.fuel.on_field", 408.0),
+        HudEntryWire::number("game_2026.score.red", 27.0),
+        HudEntryWire::boolean("game_2026.hub.red.active", true),
+        HudEntryWire::boolean("game_2026.hub.blue.active", false),
+        HudEntryWire::string("game_2026.hub.red.status", "Active 0:25"),
+        HudEntryWire::string("game_2026.hub.blue.status", "Inactive"),
+        HudEntryWire::string("game_2026.match.phase", "SHIFT 1"),
+    };
+    std::vector<std::byte> hudBytes;
+    REQUIRE(encodeMatchMessage(hud, hudBytes).ok());
+    CHECK(hudBytes.size() + BroadcastCipher::kOverheadBytes + kRelayHeaderBytes + 1 <= kMaxUdpDatagramBytes);
+    auto hudDec = decodeMatchMessage(hudBytes);
+    REQUIRE(hudDec.ok());
+    const auto& h2 = std::get<WorldHudUpdateMsg>(hudDec.value());
+    CHECK(h2.liveEntityCount == 408);
+    REQUIRE(h2.entries.size() == 7);
+    CHECK(h2.entries[2].kind == HudWireKind::Bool);
+    CHECK(h2.entries[2].boolValue == true);
+    CHECK(h2.entries[4].kind == HudWireKind::String);
+    CHECK(h2.entries[4].stringValue == "Active 0:25");
+    CHECK(h2.entries[5].stringValue == "Inactive");
+
+    // Max-entity chunk (60 entities) fits cleanly inside MTU
     WorldEntityChunkMsg chunk;
     chunk.snapshotSeq = 42;
-    chunk.hostSimTimeUs = 12'345'000;
+    chunk.hostNetTimeUs = 12'345'000;
     chunk.chunkIndex = 0;
     chunk.totalChunks = 2;
     for (std::size_t i = 0; i < kMaxEntitiesPerChunk; ++i) {
@@ -290,7 +321,58 @@ TEST_CASE("MatchCodec round-trips all 15 messages, fits MTU snapshots, and resis
     CHECK(chunkBytes.size() + BroadcastCipher::kOverheadBytes + kRelayHeaderBytes + 1 <= kMaxUdpDatagramBytes);
     REQUIRE(decodeMatchMessage(chunkBytes).ok());
 
-    // Hostile truncation at EVERY offset of JoinRequestMsg and WorldCoreSnapshotMsg
+    // Reliable EntityLifecycleMsg, RobotTeleportMsg, RobotRemovedMsg, and JoinAcceptMsg entityGroups round-trip
+    {
+        EntityLifecycleMsg lc;
+        lc.hostNetTimeUs = 500'000;
+        lc.resetAll = true;
+        lc.spawns.push_back({10u, 1u, {5.f, 3.f, 0.2f}, {1.f, 0.f, 2.f}});
+        lc.despawnedIds = {2u, 3u};
+        std::vector<std::byte> bytes;
+        REQUIRE(encodeMatchMessage(lc, bytes).ok());
+        auto dec = decodeMatchMessage(bytes);
+        REQUIRE(dec.ok());
+        const auto& got = std::get<EntityLifecycleMsg>(dec.value());
+        CHECK(got.resetAll);
+        REQUIRE(got.spawns.size() == 1);
+        CHECK(got.spawns[0].group == 1u);
+        CHECK(got.despawnedIds == std::vector<std::uint32_t>{2u, 3u});
+    }
+    {
+        RobotTeleportMsg tp{sdk::RobotId{4}, 9u, {{3.5f, 2.2f, 0.2f}, sdk::Quat::fromYaw(1.1f)}};
+        std::vector<std::byte> bytes;
+        REQUIRE(encodeMatchMessage(tp, bytes).ok());
+        auto dec = decodeMatchMessage(bytes);
+        REQUIRE(dec.ok());
+        CHECK(std::get<RobotTeleportMsg>(dec.value()).poseEpoch == 9u);
+    }
+    {
+        RobotRemovedMsg rem{sdk::RobotId{5}};
+        std::vector<std::byte> bytes;
+        REQUIRE(encodeMatchMessage(rem, bytes).ok());
+        auto dec = decodeMatchMessage(bytes);
+        REQUIRE(dec.ok());
+        CHECK(std::get<RobotRemovedMsg>(dec.value()).robotId == sdk::RobotId{5});
+    }
+    {
+        JoinAcceptMsg acc;
+        acc.assignedPeerId = 3;
+        acc.assignedRobotId = sdk::RobotId{2};
+        acc.hostNetTimeUs = 9'000'000;
+        acc.poseEpoch = 4;
+        acc.entityGroups.push_back({0u, "coral", "box", 0.1f, {0.15f, 0.05f, 0.05f}, "#ffffff", 0.05f});
+        std::vector<std::byte> bytes;
+        REQUIRE(encodeMatchMessage(acc, bytes).ok());
+        auto dec = decodeMatchMessage(bytes);
+        REQUIRE(dec.ok());
+        const auto& got = std::get<JoinAcceptMsg>(dec.value());
+        CHECK(got.hostNetTimeUs == 9'000'000);
+        REQUIRE(got.entityGroups.size() == 1);
+        CHECK(got.entityGroups[0].name == "coral");
+        CHECK(got.entityGroups[0].shape == "box");
+    }
+
+    // Hostile truncation at EVERY offset of JoinRequestMsg
     JoinRequestMsg jr;
     jr.appVersion = "1.0.0";
     jr.displayName = "Driver1";
@@ -315,11 +397,11 @@ TEST_CASE("MatchCodec round-trips all 15 messages, fits MTU snapshots, and resis
     }
 }
 
-TEST_CASE("RudpPeer delivers 40 KiB fragmented reliable payload cleanly over 10% packet loss and jitter") {
+TEST_CASE("RudpPeer delivers 6 concurrent 25 KiB payloads (150+ fragments) cleanly over 10% packet loss and jitter") {
     ManualClock clock;
     NetworkImpairment imp;
-    imp.oneWayLatency = std::chrono::milliseconds{30};
-    imp.jitter = std::chrono::milliseconds{12};
+    imp.oneWayLatency = std::chrono::milliseconds{55};  // 110 ms RTT
+    imp.jitter = std::chrono::milliseconds{15};
     imp.lossRate = 0.10;
     imp.duplicateRate = 0.05;
     imp.seed = 77;
@@ -328,15 +410,18 @@ TEST_CASE("RudpPeer delivers 40 KiB fragmented reliable payload cleanly over 10%
     auto sockB = hub.bind("10.0.0.2", 5002);
 
     RudpPeer a(clock.now()), b(clock.now());
-    std::vector<std::byte> bigPayload(40'000);
-    for (std::size_t i = 0; i < bigPayload.size(); ++i)
-        bigPayload[i] = static_cast<std::byte>((i * 31u + 7u) & 0xFFu);
+    std::vector<std::vector<std::byte>> sentPayloads;
+    for (int m = 0; m < 6; ++m) {
+        std::vector<std::byte> payload(25'000);
+        for (std::size_t i = 0; i < payload.size(); ++i)
+            payload[i] = static_cast<std::byte>(((i * 31u + static_cast<std::size_t>(m) * 17u) + 7u) & 0xFFu);
+        // Queuing 150 fragments in one tick must NEVER fail with window-full error!
+        REQUIRE(a.sendReliable(payload, clock.now()).ok());
+        sentPayloads.push_back(std::move(payload));
+    }
 
-    REQUIRE(a.sendReliable(bigPayload, clock.now()).ok());
-
-    std::vector<std::byte> received;
-    bool gotBig = false;
-    for (int step = 0; step < 400 && !gotBig; ++step) {
+    std::vector<std::vector<std::byte>> received;
+    for (int step = 0; step < 800 && received.size() < sentPayloads.size(); ++step) {
         std::vector<std::vector<std::byte>> outA, outB;
         a.collectOutgoing(clock.now(), outA);
         for (const auto& p : outA) (void)sockA->sendTo(sockB->localAddress(), p);
@@ -357,54 +442,92 @@ TEST_CASE("RudpPeer delivers 40 KiB fragmented reliable payload cleanly over 10%
             (void)a.onIncoming(rx, clock.now());
         }
 
+        std::vector<std::byte> msg;
         bool rel = false;
-        while (b.popReceived(received, rel)) {
-            if (rel && received.size() == bigPayload.size()) gotBig = true;
+        while (b.popReceived(msg, rel)) {
+            if (rel) received.push_back(std::move(msg));
         }
     }
-    REQUIRE(gotBig);
-    CHECK(received == bigPayload);
+    REQUIRE(received.size() == sentPayloads.size());
+    for (std::size_t i = 0; i < sentPayloads.size(); ++i) CHECK(received[i] == sentPayloads[i]);
 }
 
-TEST_CASE("ClockSync filters jitter spikes and estimates host simulation time") {
+TEST_CASE("ClockSync filters jitter spikes, tracks monotonic net time, and adapts interpolation delay") {
     ClockSync sync;
-    // True offset: hostSim = clientWall - 1'000'000, true RTT = 60 ms (60'000 us)
-    const std::int64_t rtts[] = {60'000, 62'000, 58'000, 250'000 /*spike*/, 61'000, 59'000, 60'000};
+    // True offset: hostNet = clientWall - 1'000'000, true RTT = 110 ms (110'000 us)
+    const std::int64_t rtts[] = {110'000, 114'000, 106'000, 320'000 /*spike*/, 112'000, 108'000, 110'000};
     for (int i = 0; i < 7; ++i) {
         const std::int64_t sendW = 2'000'000 + i * 200'000;
         const std::int64_t recvW = sendW + rtts[i];
-        const std::int64_t hostSim = (sendW + 30'000) - 1'000'000;
-        sync.recordSample(sendW, recvW, 0, hostSim);
+        const std::int64_t hostNet = (sendW + 55'000) - 1'000'000;
+        sync.recordSample(sendW, recvW, 0, hostNet);
     }
     CHECK(sync.synced());
-    CHECK(sync.rttUs() == doctest::Approx(60'000).epsilon(3'000));
-    CHECK(sync.estimatedHostSimTimeUs(5'000'000) == doctest::Approx(4'000'000).epsilon(5'000));
+    CHECK(sync.rttUs() == doctest::Approx(110'000).epsilon(5'000));
+    CHECK(sync.estimatedHostNetTimeUs(5'000'000) == doctest::Approx(4'000'000).epsilon(5'000));
+    // Interpolation delay adapts to jitter, NOT bloated by base 110 ms RTT!
+    CHECK(sync.recommendedInterpDelayUs() >= 40'000);
+    CHECK(sync.recommendedInterpDelayUs() <= 65'000);
 }
 
-TEST_CASE("SnapshotBroadcaster and SnapshotInterpolator replicate 456 entities and despawns within MTU") {
+TEST_CASE("SnapshotBroadcaster and SnapshotInterpolator deliver reliable lifecycles, guaranteed sweeps, and parabolic arcs") {
     SnapshotBroadcaster broadcaster;
-    SnapshotInterpolator interp(50'000);
+    SnapshotInterpolator interp(45'000);
 
     std::vector<sdk::ReplicatedEntity> live;
     for (std::uint32_t i = 1; i <= 456; ++i) {
         live.push_back({i, 0, {5.f + (i % 24) * 0.25f, 1.f + (i / 24) * 0.25f, 0.1f}, {}, true});
     }
 
-    // Multiple ticks sweep the entire 456-entity field onto the interpolator
-    for (std::uint32_t seq = 1; seq <= 20; ++seq) {
-        const auto chunks = broadcaster.buildEntityChunks(seq, seq * 50'000, live);
-        for (const auto& ch : chunks) interp.pushEntityChunk(ch);
-    }
-    std::vector<sdk::ReplicatedEntity> out;
-    interp.latestEntities(out);
-    CHECK(out.size() == 456);
+    // Initial full lifecycle delivers all 456 entities reliably in one message.
+    const auto initLc = broadcaster.buildFullLifecycle(1'000'000, live, /*syncTracking=*/true);
+    interp.applyLifecycle(initLc);
+    CHECK(interp.entityCount() == 456);
 
-    // Despawn 10 pieces -> broadcaster emits despawn ids -> interpolator removes them
+    // Even when 220 entities are actively moving (> 180 chunk budget), reserved sleep sweep still refreshes idle pieces!
+    for (std::uint32_t i = 0; i < 220; ++i) {
+        live[i].sleeping = false;
+        live[i].position.x += 0.05f;
+        live[i].velocity = {2.f, 0.f, 0.f};
+    }
+    const auto batch = broadcaster.buildEntityUpdates(1, 1'020'000, live);
+    CHECK_FALSE(batch.lifecycle.has_value());
+    std::size_t sweptIdleCount = 0;
+    for (const auto& ch : batch.chunks) {
+        for (const auto& e : ch.entities) {
+            if (e.sleeping) ++sweptIdleCount;
+        }
+        interp.pushEntityChunk(ch);
+    }
+    CHECK(sweptIdleCount >= 20);  // guaranteed sleeping-sweep reservation never starved!
+
+    // Despawn 10 pieces -> reliable lifecycle delta removes them cleanly on the first update.
     live.resize(446);
-    const auto chunks = broadcaster.buildEntityChunks(21, 21 * 50'000, live);
-    for (const auto& ch : chunks) interp.pushEntityChunk(ch);
-    interp.latestEntities(out);
-    CHECK(out.size() == 446);
+    const auto batch2 = broadcaster.buildEntityUpdates(2, 1'040'000, live);
+    REQUIRE(batch2.lifecycle.has_value());
+    CHECK(batch2.lifecycle->despawnedIds.size() == 10);
+    interp.applyLifecycle(*batch2.lifecycle);
+    CHECK(interp.entityCount() == 446);
+
+    // Cubic Hermite interpolation of an airborne projectile matches exact gravity parabola mid-flight!
+    EntityLifecycleMsg shotLc;
+    shotLc.hostNetTimeUs = 2'000'000;
+    shotLc.resetAll = true;
+    // Launched at t=0 from z=0.5 m with vz=+4.0 m/s; at t=0.1s: z = 0.5 + 0.4 - 0.5*9.81*0.01 = 0.85095, vz = 3.019
+    shotLc.spawns.push_back({1u, 0u, {2.0f, 3.0f, 0.5f}, {5.0f, 0.f, 4.0f}});
+    interp.applyLifecycle(shotLc);
+    WorldEntityChunkMsg nextCh;
+    nextCh.snapshotSeq = 10;
+    nextCh.hostNetTimeUs = 2'100'000;
+    nextCh.entities.push_back({1u, 0u, false, {2.5f, 3.0f, 0.85095f}, {5.0f, 0.f, 3.019f}});
+    interp.pushEntityChunk(nextCh);
+
+    std::vector<sdk::ReplicatedEntity> sampled;
+    interp.sampleEntities(2'050'000, sampled);
+    REQUIRE(sampled.size() == 1);
+    const float exactMidZ = 0.5f + 4.0f * 0.05f - 0.5f * 9.81f * 0.05f * 0.05f;
+    CHECK(sampled[0].position.x == doctest::Approx(2.25f).epsilon(0.005));
+    CHECK(sampled[0].position.z == doctest::Approx(exactMidZ).epsilon(0.005));
 }
 
 TEST_CASE("HostNetLink and ClientNetLink complete real UDP loopback handshake, 32 KiB spec sync, and signed broadcast") {
@@ -547,46 +670,15 @@ TEST_CASE("InviteLink::parseCodeOrUri resolves plain room codes, direct shorthan
     CHECK_FALSE(InviteLink::parseCodeOrUri("not-a-valid-code", "relay.example.test", 7777).ok());
 }
 
-TEST_CASE("SnapshotBroadcaster never marks budget-truncated entities as sent and delivers all 408 pieces in 3 ticks (60 ms at 50 Hz)") {
-    SnapshotBroadcaster broadcaster;
-    SnapshotInterpolator interp;
-
-    std::vector<sdk::ReplicatedEntity> live;
-    live.reserve(408);
-    for (std::uint32_t i = 1; i <= 408; ++i) {
-        live.push_back({i, 0, {1.f + 0.02f * static_cast<float>(i), 2.f, 0.075f}, {0.f, 0.f, 0.f}, true});
-    }
-
-    // 50 Hz ticks (20 ms each): 156 -> 312 -> 408 (full field delivered in 60 ms without dropping truncated entities!)
-    const auto c1 = broadcaster.buildEntityChunks(1, 20'000, live);
-    for (const auto& ch : c1) interp.pushEntityChunk(ch);
-    std::vector<sdk::ReplicatedEntity> seen1;
-    interp.latestEntities(seen1);
-    CHECK(seen1.size() == 156);
-
-    const auto c2 = broadcaster.buildEntityChunks(2, 40'000, live);
-    for (const auto& ch : c2) interp.pushEntityChunk(ch);
-    std::vector<sdk::ReplicatedEntity> seen2;
-    interp.latestEntities(seen2);
-    CHECK(seen2.size() == 312);
-
-    const auto c3 = broadcaster.buildEntityChunks(3, 60'000, live);
-    for (const auto& ch : c3) interp.pushEntityChunk(ch);
-    std::vector<sdk::ReplicatedEntity> seen3;
-    interp.latestEntities(seen3);
-    CHECK(seen3.size() == 408);
-}
-
-TEST_CASE("Worst-case WorldEntityChunkMsg with full entities and despawns fits inside kMaxRelayPayloadBytes after sealing") {
+TEST_CASE("Worst-case WorldEntityChunkMsg with 60 entities fits inside kMaxRelayPayloadBytes after sealing") {
     BroadcastCipher bc;
     const auto sec = InviteSecret::generate().value();
     REQUIRE(bc.initHost(sec.roomId()).ok());
 
     WorldEntityChunkMsg ch;
     ch.snapshotSeq = 42;
-    ch.hostSimTimeUs = 840'000;
+    ch.hostNetTimeUs = 840'000;
     ch.entities.resize(kMaxEntitiesPerChunk);
-    ch.despawnedIds.resize(kMaxDespawnsPerChunk, 1u);
 
     std::vector<std::byte> encoded, sealed;
     REQUIRE(encodeMatchMessage(ch, encoded).ok());
@@ -685,82 +777,7 @@ TEST_CASE("HostNetLink automatically re-registers its relay room after a relay r
     CHECK(createRoomCount == 3);
 }
 
-TEST_CASE("SnapshotBroadcaster repeats despawns across 6 ticks and cancels if re-spawned") {
-    SnapshotBroadcaster bc;
-    std::vector<sdk::ReplicatedEntity> live = {
-        {1, 0, {1.f, 0.f, 0.f}, {}, true},
-        {2, 0, {2.f, 0.f, 0.f}, {}, true},
-    };
-    (void)bc.buildEntityChunks(1, 20'000, live);
-
-    // Despawn entity 2 -> emitted across 6 consecutive broadcast ticks so single-packet UDP loss recovers.
-    live.pop_back();
-    int seenDespawns = 0;
-    for (std::uint32_t seq = 2; seq <= 8; ++seq) {
-        const auto chunks = bc.buildEntityChunks(seq, static_cast<sdk::SimTimeUs>(seq) * 20'000, live);
-        for (const auto& c : chunks) {
-            for (std::uint32_t id : c.despawnedIds)
-                if (id == 2) ++seenDespawns;
-        }
-    }
-    CHECK(seenDespawns == 6);
-
-    // If an entity despawns and is immediately re-spawned on the next tick, pending despawns are cancelled.
-    live.clear();
-    const auto c1 = bc.buildEntityChunks(9, 180'000, live);
-    REQUIRE(!c1.empty());
-    CHECK(c1[0].despawnedIds == std::vector<std::uint32_t>{1});
-
-    live.push_back({1, 0, {3.f, 0.f, 0.f}, {}, false});
-    const auto c2 = bc.buildEntityChunks(10, 200'000, live);
-    for (const auto& c : c2) CHECK(c.despawnedIds.empty());
-}
-
-TEST_CASE("SnapshotInterpolator prunes stale entities and clears on backwards host clock reset") {
-    SnapshotInterpolator interp;
-    auto makeWire = [](std::uint32_t id, float x) {
-        EntityStateWire w;
-        w.id = id;
-        w.group = 0;
-        w.sleeping = true;
-        w.position = {x, 0.f, 0.f};
-        return w;
-    };
-    WorldEntityChunkMsg c1;
-    c1.snapshotSeq = 1;
-    c1.hostSimTimeUs = 100'000;
-    c1.entities.push_back(makeWire(10, 1.f));
-    c1.entities.push_back(makeWire(20, 2.f));
-    interp.pushEntityChunk(c1);
-
-    // 3 seconds later only entity 10 is still reported -> entity 20 is pruned as stale.
-    WorldEntityChunkMsg c2;
-    c2.snapshotSeq = 150;
-    c2.hostSimTimeUs = 3'100'000;
-    c2.entities.push_back(makeWire(10, 1.f));
-    interp.pushEntityChunk(c2);
-
-    const auto stale = interp.pruneStaleEntities(2'500'000);
-    CHECK(stale == std::vector<std::uint32_t>{20});
-
-    std::vector<sdk::ReplicatedEntity> out;
-    interp.latestEntities(out);
-    REQUIRE(out.size() == 1);
-    CHECK(out[0].id == 10);
-
-    // Backwards jump in hostSimTimeUs (match reset) clears prior entity tracks cleanly.
-    WorldEntityChunkMsg c3;
-    c3.snapshotSeq = 151;
-    c3.hostSimTimeUs = 50'000;
-    c3.entities.push_back(makeWire(99, 5.f));
-    interp.pushEntityChunk(c3);
-
-    interp.latestEntities(out);
-    REQUIRE(out.size() == 1);
-    CHECK(out[0].id == 99);
-}
-
-TEST_CASE("Match codec round-trips ClientLobbySetupMsg, LobbySetupResultMsg, and startPose fields") {
+TEST_CASE("Match codec round-trips ClientLobbySetupMsg, LobbySetupResultMsg, OwnerRobotStateMsg, and startPose fields") {
     {
         JoinRequestMsg jr;
         jr.protocolVersion = kMatchProtocolVersion;
@@ -817,27 +834,26 @@ TEST_CASE("Match codec round-trips ClientLobbySetupMsg, LobbySetupResultMsg, and
         CHECK(got->detail == res.detail);
     }
     {
-        ClientActuatorFrameMsg act;
-        act.sequence = 42;
-        act.clientSimTimeUs = 125'000;
-        act.lastReceivedSnapSeq = 17;
-        act.voltages.push_back({"drivetrain", "fl.drive", 6000});
-        act.hasLocalState = true;
-        act.localPose = {{4.2f, 3.1f, 0.18f}, sdk::Quat::fromYaw(0.75f)};
-        act.localLinearVelocity = {2.5f, -0.4f, 0.0f};
-        act.localAngularVelocity = {0.f, 0.f, 1.25f};
-        act.wheelSteerRad = {0.2f, 0.2f};
-        act.wheelSpinRad = {1.5f, 1.5f};
-        act.mechanisms.push_back({"flywheel", 12.5f, 340.0f, 11.2f});
+        OwnerRobotStateMsg owner;
+        owner.sequence = 42;
+        owner.poseEpoch = 3;
+        owner.clientNetTimeUs = 1'125'000;
+        owner.pose = {{4.2f, 3.1f, 0.18f}, sdk::Quat::fromYaw(0.75f)};
+        owner.linearVelocity = {2.5f, -0.4f, 0.0f};
+        owner.angularVelocity = {0.f, 0.f, 1.25f};
+        owner.wheelSteerRad = {0.2f, 0.2f};
+        owner.wheelSpinRad = {1.5f, 1.5f};
+        owner.mechanisms.push_back({"flywheel", 12.5f, 340.0f, 11.2f});
         std::vector<std::byte> wire;
-        REQUIRE(encodeMatchMessage(act, wire).ok());
+        REQUIRE(encodeMatchMessage(owner, wire).ok());
         auto dec = decodeMatchMessage(wire);
         REQUIRE(dec.ok());
-        const auto* got = std::get_if<ClientActuatorFrameMsg>(&dec.value());
+        const auto* got = std::get_if<OwnerRobotStateMsg>(&dec.value());
         REQUIRE(got != nullptr);
-        CHECK(got->hasLocalState);
-        CHECK(got->localPose.position.x == doctest::Approx(4.2f).epsilon(0.002));
-        CHECK(got->localLinearVelocity.x == doctest::Approx(2.5f).epsilon(0.005));
+        CHECK(got->poseEpoch == 3);
+        CHECK(got->clientNetTimeUs == 1'125'000);
+        CHECK(got->pose.position.x == doctest::Approx(4.2f).epsilon(0.002));
+        CHECK(got->linearVelocity.x == doctest::Approx(2.5f).epsilon(0.005));
         REQUIRE(got->mechanisms.size() == 1);
         CHECK(got->mechanisms[0].mechanismId == "flywheel");
         CHECK(got->mechanisms[0].velocity == doctest::Approx(340.0f));

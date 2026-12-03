@@ -29,7 +29,10 @@ public:
 
     void reset();
     // One call per sim tick. Latches the first-inactive alliance when TELEOP starts.
-    void update(const MatchStatus& status, const sdk::proto::DsState& ds, double dtSeconds, sdk::Rng& rng);
+    // When acceptLateGameData is true (client replica), waits for and honors authoritative FMS game data
+    // rather than permanently latching a local 0-0 RNG tie-break before the host message arrives.
+    void update(const MatchStatus& status, const sdk::proto::DsState& ds, double dtSeconds, sdk::Rng& rng,
+                bool acceptLateGameData = false);
 
     // Hub is in its active state (drives the lights / HUD badge).
     bool active(Alliance a) const { return active_[index(a)]; }

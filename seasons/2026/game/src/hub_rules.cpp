@@ -33,19 +33,33 @@ void HubRules::reset() {
     scores_ = {};
 }
 
-void HubRules::update(const MatchStatus& status, const sdk::proto::DsState& ds, double dtSeconds, sdk::Rng& rng) {
-    if (status.teleopStarted && !firstInactiveKnown_) {
-        // Priority: explicit config, then the FMS game-data character, then the AUTO result (tie: random).
-        if (mode_ == FirstInactiveMode::Red) firstInactive_ = Alliance::Red;
-        else if (mode_ == FirstInactiveMode::Blue) firstInactive_ = Alliance::Blue;
-        else if (!ds.gameSpecificMessage.empty() && (ds.gameSpecificMessage[0] == 'R' || ds.gameSpecificMessage[0] == 'B'))
+void HubRules::update(const MatchStatus& status, const sdk::proto::DsState& ds, double dtSeconds, sdk::Rng& rng,
+                      bool acceptLateGameData) {
+    const bool hasValidGameData =
+        !ds.gameSpecificMessage.empty() && (ds.gameSpecificMessage[0] == 'R' || ds.gameSpecificMessage[0] == 'B');
+    if (status.teleopStarted) {
+        if (acceptLateGameData && mode_ == FirstInactiveMode::FromAutoResult && hasValidGameData) {
             firstInactive_ = ds.gameSpecificMessage[0] == 'R' ? Alliance::Red : Alliance::Blue;
-        else {
-            const int red = scores_[index(Alliance::Red)].autoFuel, blue = scores_[index(Alliance::Blue)].autoFuel;
-            if (red != blue) firstInactive_ = red > blue ? Alliance::Red : Alliance::Blue;
-            else firstInactive_ = (rng.nextU64() & 1u) != 0 ? Alliance::Red : Alliance::Blue;
+            firstInactiveKnown_ = true;
+        } else if (!firstInactiveKnown_) {
+            // Priority: explicit config, then the FMS game-data character, then the AUTO result (tie: random).
+            if (mode_ == FirstInactiveMode::Red) {
+                firstInactive_ = Alliance::Red;
+                firstInactiveKnown_ = true;
+            } else if (mode_ == FirstInactiveMode::Blue) {
+                firstInactive_ = Alliance::Blue;
+                firstInactiveKnown_ = true;
+            } else if (hasValidGameData) {
+                firstInactive_ = ds.gameSpecificMessage[0] == 'R' ? Alliance::Red : Alliance::Blue;
+                firstInactiveKnown_ = true;
+            } else if (!acceptLateGameData) {
+                const int red = scores_[index(Alliance::Red)].autoFuel,
+                          blue = scores_[index(Alliance::Blue)].autoFuel;
+                if (red != blue) firstInactive_ = red > blue ? Alliance::Red : Alliance::Blue;
+                else firstInactive_ = (rng.nextU64() & 1u) != 0 ? Alliance::Red : Alliance::Blue;
+                firstInactiveKnown_ = true;
+            }
         }
-        firstInactiveKnown_ = true;
     }
 
     for (const Alliance a : kAlliances) {

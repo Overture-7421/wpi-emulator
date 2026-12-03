@@ -158,7 +158,14 @@ bool RobotRig::updateState(const sdk::Pose3& chassisPose, std::span<const sdk::W
                 if (hasState) {
                     for (const auto& w : wheels) {
                         if (w.name != b.owner) continue;
-                        if (!w.airborne) hub = chassisInv.transformPoint(w.contactPoint + sdk::Vec3{0.f, 0.f, b.wheelRadius});
+                        if (!w.airborne && sdk::finite(w.contactPoint) &&
+                            sdk::dot(w.contactPoint, w.contactPoint) > 1e-6f) {
+                            const sdk::Vec3 candidate =
+                                chassisInv.transformPoint(w.contactPoint + sdk::Vec3{0.f, 0.f, b.wheelRadius});
+                            if (sdk::finite(candidate) && sdk::length(candidate - b.local.position) <= 0.25f) {
+                                hub = candidate;
+                            }
+                        }
                         steer = static_cast<float>(w.steerAngleRad);
                         spin = static_cast<float>(w.spinAngleRad);
                         break;

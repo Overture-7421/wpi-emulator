@@ -295,9 +295,14 @@ TEST_CASE("MainWindow reuses the single RunPage for multiplayer, starts matches 
     hostRun->driverStationPanel()->enableButton()->click();
     CHECK(hostEnv.services->multiplayer().matchPhase() == core::match::MatchPhase::Lobby);
 
-    // Switch back to Practice: client clicks Ready, then host clicks Start Match!
+    // Switch back to Practice: wait for client to return to Lobby before clicking Ready, then host clicks Start Match!
     hostRun->driverStationPanel()->modeButton(runview::DsMode::Practice)->click();
     QCoreApplication::processEvents();
+    const bool clientBackInLobby = waitFor([&]() {
+        return clientEnv.services->multiplayer().matchPhase() == core::match::MatchPhase::Lobby &&
+               clientRun->driverStationPanel()->readyButton()->isEnabled();
+    }, 2000);
+    REQUIRE(clientBackInLobby);
     clientRun->driverStationPanel()->readyButton()->click();
     const bool ready = waitFor([&]() {
         return hostEnv.services->multiplayer().allPlayersReady() &&

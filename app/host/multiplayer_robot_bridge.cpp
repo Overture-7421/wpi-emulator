@@ -247,6 +247,8 @@ std::unique_ptr<MultiplayerRobotBridge> MultiplayerRobotBridge::createForInbox(
     self->inbox_ = std::move(inbox);
     self->preferredWatchdogMs_ = watchdogMs;
     self->awaitProgramStart_ = awaitProgramStart;
+    // In deterministic tests (custom manual clock), never block waiting on wall-clock timeouts.
+    self->useEventWait_ = (clock == nullptr);
     std::lock_guard lock(self->statusMutex_);
     self->status_.process = ProcessState::Running;
     self->status_.link = LinkState::Connecting;
@@ -255,8 +257,9 @@ std::unique_ptr<MultiplayerRobotBridge> MultiplayerRobotBridge::createForInbox(
 }
 
 MultiplayerHost::LocalRobotHook MultiplayerRobotBridge::makeHook() {
-    return [this](core::match::MatchWorld& world, RobotId localRobotId, const proto::DsState& ds, bool preTick) {
-        onTick(world, localRobotId, ds, preTick);
+    return [this](core::match::MatchWorld& world, RobotId localRobotId, const proto::DsState& ds,
+                  RobotHookPhase phase) {
+        onTick(world, localRobotId, ds, phase);
     };
 }
 
@@ -368,6 +371,7 @@ void MultiplayerRobotBridge::handleHello(const proto::Hello& hello, core::match:
     if (auto* hub = world.hubOf(localRobotId)) hub->clearDevices();
     watchdogMs_ = proto::negotiateWatchdogTimeoutMs(hello.proposedWatchdogMs, preferredWatchdogMs_);
     window_.begin(++sessionCounter_, ++epochCounter_);
+    pendingStepUs_ = 0;
     needFull_ = true;
     firstActuator_ = true;
     sentLoopbackRevision_ = ~std::uint64_t{0};
@@ -510,18 +514,59 @@ void MultiplayerRobotBridge::refreshStatusLocked() {
     }
 }
 
+void MultiplayerRobotBridge::onWorldReset(core::match::MatchWorld& world, RobotId localRobotId,
+                                          const proto::DsState& ds) {
+    if (stopped_.load() || !link_ || !helloDone_) return;
+    // Bump runEpoch and notify the HALSim extension via SimCommand::Reset so resetting MatchWorld's
+    // tick counter to 0 never trips LockstepFollower's monotonic tick ProtocolError!
+    ++epochCounter_;
+    window_.begin(window_.sessionId(), epochCounter_);
+    pendingStepUs_ = 0;
+    needFull_ = true;
+
+    proto::SimControl resetMsg;
+    resetMsg.command = proto::SimCommand::Reset;
+    resetMsg.commandId = ++commandCounter_;
+    resetMsg.sessionId = window_.sessionId();
+    resetMsg.runEpoch = window_.runEpoch();
+    sendToRobot(resetMsg, world, localRobotId);
+    sendDriverStation(ds, world, localRobotId);
+    std::lock_guard lock(statusMutex_);
+    refreshStatusLocked();
+}
+
 void MultiplayerRobotBridge::onTick(core::match::MatchWorld& world, RobotId localRobotId, const proto::DsState& ds,
-                                    bool preTick) {
+                                    RobotHookPhase phase) {
     if (stopped_.load() || !inbox_) return;
 
-    if (preTick) {
+    if (phase == RobotHookPhase::WorldReset) {
+        onWorldReset(world, localRobotId, ds);
+        return;
+    }
+
+    if (phase == RobotHookPhase::PreTick) {
         runtime::InboundEvent ev;
+        // Event-driven 1:1 lock-step wait: if an ActuatorFrame is in flight, wait briefly on inbox_
+        // so normal 1-4 ms WPILib loops complete in exact lock-step without waking on coarse sleeps.
+        if (useEventWait_ && link_ && helloDone_ && window_.outstanding()) {
+            const auto waitBudget = std::chrono::milliseconds{4};
+            if (inbox_->waitPop(ev, waitBudget)) {
+                handleEvent(ev, world, localRobotId, ds);
+            }
+        }
         for (int n = 0; n < 64 && inbox_->tryPop(ev); ++n) {
             handleEvent(ev, world, localRobotId, ds);
         }
         std::lock_guard lock(statusMutex_);
         refreshStatusLocked();
         return;
+    }
+
+    // PostTick: advance accumulated step budget for the robot's HAL clock so brief JVM/GC pauses
+    // never leave WPILib's FPGA clock running permanently behind match time.
+    const std::uint64_t fixedStepUs = static_cast<std::uint64_t>(std::max<sdk::SimTimeUs>(1000, world.clock().fixedStepUs()));
+    if (link_ && helloDone_ && programStarted_) {
+        pendingStepUs_ = std::min<std::uint64_t>(pendingStepUs_ + fixedStepUs, 20'000u);
     }
 
     const auto now = clock_.now();
@@ -537,14 +582,16 @@ void MultiplayerRobotBridge::onTick(core::match::MatchWorld& world, RobotId loca
             sendDriverStation(ds, world, localRobotId);
         }
 
-        if (programStarted_ && window_.canSend()) {
+        if (programStarted_ && window_.canSend() && pendingStepUs_ > 0) {
             proto::SensorFrame frame;
             frame.sessionId = window_.sessionId();
             frame.runEpoch = window_.runEpoch();
             const bool firstOfEpoch = needFull_;
             if (world.buildSensorFrameFor(localRobotId, frame, needFull_)) {
+                frame.stepUs = static_cast<std::uint32_t>(pendingStepUs_);
                 needFull_ = false;
                 if (window_.onSent(frame).ok()) {
+                    pendingStepUs_ = 0;
                     if (firstOfEpoch) sendVisionSetup(world, localRobotId);
                     sendToRobot(frame, world, localRobotId);
                     tickDeadline_ = now + std::chrono::milliseconds{watchdogMs_};

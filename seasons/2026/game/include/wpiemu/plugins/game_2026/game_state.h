@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -62,9 +63,10 @@ public:
     void onRobotAdded(sdk::SimContext& ctx, const sdk::RobotView& robot) override;
     void onRobotRemoved(sdk::SimContext& ctx, sdk::RobotId robot) override;
     void setReplicaMode(bool replica) override { replicaMode_ = replica; }
+    std::vector<sdk::ReplicatedEntityGroupDesc> replicatedEntityGroups() const override;
     void exportEntities(std::vector<sdk::ReplicatedEntity>& out) const override;
-    void reconcileEntities(sdk::SimContext& ctx, std::span<const sdk::ReplicatedEntity> authoritative,
-                           bool completeSet, float blendAlpha, float snapThresholdM) override;
+    void applyEntities(sdk::SimContext& ctx, std::span<const sdk::ReplicatedEntity> entities,
+                       bool replaceAll) override;
     void despawnEntities(sdk::SimContext& ctx, std::span<const std::uint32_t> ids) override;
     std::pair<int, int> allianceScores() const override {
         return {hub_.score(Alliance::Red).points(), hub_.score(Alliance::Blue).points()};
@@ -73,9 +75,9 @@ public:
         const int c = fuelInRobot(robot);
         return static_cast<std::uint16_t>(c > 0 ? c : 0);
     }
-    void reconcileRobotHeldPieces(sdk::RobotId robot, std::uint16_t authoritativeCount) override;
+    void setRobotHeldPieceCount(sdk::RobotId robot, std::uint16_t authoritativeCount) override;
     bool isRobotLocalHudKey(std::string_view key) const override {
-        return key == hud::kFuelCount || key == hud::kFuelCapacity || key == hud::kShots;
+        return key == hud::kFuelCount || key == hud::kFuelCapacity || key == hud::kShots || key == hud::kHubOwnActive;
     }
     // ---- read-only view for HUD, tests and tools ----------------------------------------------
     const GameConfig& config() const { return config_; }
@@ -130,8 +132,11 @@ private:
     void stepShooters(sdk::SimContext& ctx);
     void stepIntakes(sdk::SimContext& ctx);
     void stepRobotZones(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view, double dt);
-    void stepRobotShooters(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view);
-    void stepRobotIntakes(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view);
+    void stepRobotShooters(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view,
+                           sdk::SimTimeUs hostNowNetTimeUs);
+    void stepRobotIntakes(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view,
+                          sdk::SimTimeUs hostNowNetTimeUs, double dt);
+    void recordFuelHistory();
     void syncPrimaryMeters(sdk::SimContext& ctx);
     void stepRecycling(sdk::SimContext& ctx, double dt);
     void stepHumanPlayers(sdk::SimContext& ctx, double dt);
@@ -167,6 +172,10 @@ private:
     std::vector<std::uint32_t> scratchIds_;
     std::vector<sdk::Vec3> fuelPositions_;
     std::vector<std::uint32_t> fuelIds_;
+    struct FuelHistoryFrame {
+        std::vector<std::pair<std::uint32_t, sdk::Vec3>> entries;
+    };
+    std::deque<FuelHistoryFrame> fuelHistory_;
 };
 
 }  // namespace wpiemu::plugins::game_2026

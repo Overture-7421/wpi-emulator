@@ -70,6 +70,13 @@ private:
 
 SdlGamepadProvider::SdlGamepadProvider(QObject* parent) : IJoystickProvider(parent) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+#ifdef SDL_HINT_JOYSTICK_RAWINPUT
+    // Disable SDL2's Windows RAWINPUT joystick backend (disabled by default in SDL3): it registers
+    // RIDEV_INPUTSINK on a main-thread message window, so high-polling controllers (e.g. 1-8 kHz) flood
+    // the queue with HRAWINPUT USER handles during startup/UI stalls and exhaust Windows' 10,000 USER
+    // handle quota. HIDAPI, XInput, DirectInput, and WGI still cover gamepads without WM_INPUT handles.
+    SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
+#endif
     initialized_ = SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) == 0;
 }
 

@@ -70,24 +70,9 @@ struct RobotSpawnSpec {
     sdk::RobotConfig config;
     std::optional<sdk::RobotStartPose> startPose;                 // nullopt => station default inside field
     bool isLocal = false;
+    bool isProxy = false;                                         // true => remote robot proxy (no local drivetrain braking)
     bool connected = true;
     std::unique_ptr<IActuatorSource> actuatorSource;              // null => DeviceHub driven directly
-};
-
-struct ReconcileParams {
-    float positionDeadbandM = 0.015f;
-    float positionBlendAlpha = 0.35f;
-    float positionSnapThresholdM = 0.45f;
-    float velocityBlendAlpha = 0.18f;
-    float yawDeadbandRad = 0.017f;      // ~1 deg
-    float yawSnapThresholdRad = 0.436f; // ~25 deg
-};
-
-struct ReconcileResult {
-    float positionErrorM = 0.f;
-    float yawErrorRad = 0.f;
-    bool snapped = false;
-    bool blended = false;
 };
 
 // Default non-overlapping starting pose for Red1..Red3 / Blue1..Blue3 in NWU field coordinates.
@@ -133,6 +118,9 @@ public:
     bool batteryBrownedOut(sdk::RobotId id) const;
 
     // ---- simulation stepping -------------------------------------------------------------
+    // Sets the current monotonic room network clock (for fair timestamped action arbitration).
+    void setCurrentNetTimeUs(sdk::SimTimeUs netTimeUs) { currentNetTimeUs_ = netTimeUs; }
+    sdk::SimTimeUs currentNetTimeUs() const { return currentNetTimeUs_; }
     // Advances all robots, the shared physics world, game state, sensors, IMU, battery, vision, and clock.
     void tick();
     // Builds the SensorFrame for a specific robot (for local IPC lock-step on host or emulator client).
@@ -140,23 +128,27 @@ public:
     // Resets all robots to their station start poses, resets game state, clock, and RNG.
     void reset();
 
-    // ---- replication & client-side reconciliation ----------------------------------------
+    // ---- replication & proxy control -----------------------------------------------------
+    std::vector<sdk::ReplicatedEntityGroupDesc> replicatedEntityGroups() const;
     void exportEntities(std::vector<sdk::ReplicatedEntity>& out) const;
-    void reconcileEntities(std::span<const sdk::ReplicatedEntity> authoritative, bool completeSet,
-                           float blendAlpha = 0.35f, float snapThresholdM = 0.40f);
+    void applyEntities(std::span<const sdk::ReplicatedEntity> entities, bool replaceAll);
     void despawnEntities(std::span<const std::uint32_t> ids);
-    void reconcileRobotHeldPieces(sdk::RobotId id, std::uint16_t authoritativeCount);
+    void setRobotHeldPieceCount(sdk::RobotId id, std::uint16_t authoritativeCount);
     void applyReplicatedMechanismPositions(sdk::RobotId id, std::span<const float> positions);
-    void setRobotPoseAndVelocity(sdk::RobotId id, const sdk::Pose3& pose, const sdk::Vec3& linearVel,
-                                 const sdk::Vec3& angularVel);
-    // Drives a robot's dynamic Box3D body toward a target pose/velocity using FRC traction-limited forces
-    // and torques (never infinite-mass velocity overwrites or close-range teleports), preserving inelastic
-    // bumper-to-bumper robot collisions.
-    void driveRobotTowardTarget(sdk::RobotId id, const sdk::Pose3& targetPose, const sdk::Vec3& targetLinearVel,
+    void applyReplicatedWheelAngles(sdk::RobotId id, std::span<const float> steerRad,
+                                    std::span<const float> spinRad);
+    // Discrete authoritative teleport (lobby placement, match reset, or safety recovery): zeroes velocity.
+    void teleportRobot(sdk::RobotId id, const sdk::Pose3& pose);
+    // Drives a drivetrain-free proxy robot's dynamic Box3D body toward a target pose/velocity using
+    // FRC traction-limited horizontal forces, upright roll/pitch stabilization, and bumper contact projection.
+    void driveProxyTowardTarget(sdk::RobotId id, const sdk::Pose3& targetPose, const sdk::Vec3& targetLinearVel,
                                 const sdk::Vec3& targetAngularVel, bool allowFarSnap = false);
-    ReconcileResult reconcileRobot(sdk::RobotId id, const sdk::Pose3& targetPose,
-                                   const sdk::Vec3& targetLinearVel, const sdk::Vec3& targetAngularVel,
-                                   const ReconcileParams& params = {});
+    // Returns and clears any robot ids that triggered the out-of-bounds / NaN safety recovery guard.
+    std::vector<sdk::RobotId> takeSafetyRecoveredRobots();
+    // Validates whether `pose` is finite and within the legal field perimeter envelope.
+    bool isPoseWithinFieldBounds(const sdk::Pose3& pose) const;
+    // Clamps an incoming owner pose/velocity against plausible FRC speed & field bounds.
+    void clampOwnerKinematics(sdk::Pose3& pose, sdk::Vec3& linearVel, sdk::Vec3& angularVel) const;
 
     // ---- snapshots & introspection -------------------------------------------------------
     std::shared_ptr<const sdk::ISimSnapshot> buildSnapshot(
@@ -185,6 +177,8 @@ private:
     MatchWorld(MatchWorldParts& parts);
     sdk::Status init(MatchWorldParts& parts);
     void rebuildViews();
+    void syncViewsKinematics();
+    void enforceBodySafety();
     RobotSlot* findSlot(sdk::RobotId id);
     const RobotSlot* findSlot(sdk::RobotId id) const;
     void stepRobotPrePhysics(RobotSlot& r, double dt);
@@ -202,6 +196,7 @@ private:
     double baselineCurrentA_ = 2.0;
 
     runtime::SimClock clock_;
+    sdk::SimTimeUs currentNetTimeUs_ = 0;
     sdk::Rng rng_;
     std::uint64_t seed_ = 1;
     std::uint32_t nextRobotId_ = 1;
@@ -220,6 +215,7 @@ private:
 
     std::vector<std::unique_ptr<RobotSlot>> slots_;
     std::vector<sdk::RobotView> views_;
+    std::vector<sdk::RobotId> safetyRecovered_;
     std::unique_ptr<sdk::IGameState> gameState_;
 };
 

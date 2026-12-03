@@ -245,7 +245,7 @@ TEST_CASE("2026 REBUILT preserves Auto score across the Auto-to-Teleop Gap") {
         {902, 0, {11.850f, 4.035f, 2.30f}, {0.f, 0.f, -2.5f}, false},
         {903, 0, {11.980f, 4.035f, 2.45f}, {0.f, 0.f, -2.5f}, false},
     };
-    mw->reconcileEntities(drop, false, 1.0f, 0.01f);
+    mw->applyEntities(drop, false);
 
     // Step until Auto ends and we are inside Gap
     stepTicks(200);
@@ -379,36 +379,85 @@ TEST_CASE("MatchWorld with 2026 plugin tracks per-robot fuel and reconciles enti
     CHECK(*fuelAfter1 < *fuelBefore1);
     CHECK(*fuelAfter2 == *fuelBefore2);
 
-    // Export dynamic entities from host and reconcile onto replica
+    // Export dynamic entities from host and apply onto another world
     std::vector<sdk::ReplicatedEntity> hostEntities;
     host->exportEntities(hostEntities);
     CHECK(hostEntities.size() > 300);
 
-    replica->reconcileEntities(hostEntities, true, 0.35f, 0.40f);
+    replica->applyEntities(hostEntities, true);
     std::vector<sdk::ReplicatedEntity> replicaEntities;
     replica->exportEntities(replicaEntities);
     CHECK(replicaEntities.size() == hostEntities.size());
 }
 
-TEST_CASE("NetworkSlotActuatorSource rejects stale sequences and zeroes on hold timeout") {
-    core::match::NetworkSlotActuatorSource src(100'000);  // 100 ms timeout
+TEST_CASE("OwnerStateSource rejects stale sequences and stale poseEpochs and zeroes on hold timeout") {
+    core::match::OwnerStateSource src(100'000);  // 100 ms timeout
     sdk::RobotConfig cfg = makeSwerveRobot();
     sdk::proto::DsState ds;
     ds.enabled = true;
-    const sdk::SlotAddress slot{sdk::slot_owner::kDrivetrain, "fl.drive"};
 
-    src.pushFrame({5, 10'000, {{slot, 6.0}}}, 10'000);
-    src.pushFrame({4, 15'000, {{slot, -6.0}}}, 15'000);  // stale -> ignored
+    core::match::OwnerStateSource::Frame f5;
+    f5.sequence = 5;
+    f5.poseEpoch = 1;
+    f5.clientNetTimeUs = 10'000;
+    f5.pose = {{4.f, 3.f, 0.2f}, sdk::Quat::identity()};
+    f5.linearVelocity = {2.f, 0.f, 0.f};
+    CHECK(src.pushFrame(f5, 10'000));
+
+    core::match::OwnerStateSource::Frame f4 = f5;
+    f4.sequence = 4;
+    CHECK_FALSE(src.pushFrame(f4, 15'000));  // stale sequence -> ignored
 
     core::match::RobotActuatorOutput out;
-    src.produce({cfg, ds, {}, nullptr, nullptr, 0.005, 50'000, true}, out);
+    src.produce({cfg, ds, {}, nullptr, nullptr, 0.005, 50'000, 50'000, true}, out);
     CHECK_FALSE(out.neutral);
-    REQUIRE(out.slotVoltages.size() == 1);
-    CHECK(out.slotVoltages[0].second == doctest::Approx(6.0));
+    REQUIRE(out.hasOwnerState);
+    CHECK(out.ownerPose.position.x == doctest::Approx(4.f));
 
-    // Past hold timeout -> neutral
-    src.produce({cfg, ds, {}, nullptr, nullptr, 0.005, 200'000, true}, out);
+    // Advance poseEpoch -> older frames rejected until new epoch arrives
+    src.setPoseEpoch(2);
+    CHECK_FALSE(src.pushFrame(f5, 60'000));
+    src.produce({cfg, ds, {}, nullptr, nullptr, 0.005, 60'000, 60'000, true}, out);
     CHECK(out.neutral);
+
+    // Push frame on epoch 2 -> accepted, then times out after 100 ms
+    f5.poseEpoch = 2;
+    f5.sequence = 1;
+    CHECK(src.pushFrame(f5, 70'000));
+    src.produce({cfg, ds, {}, nullptr, nullptr, 0.005, 250'000, 250'000, true}, out);
+    CHECK(out.neutral);
+}
+
+TEST_CASE("MatchWorld proxy robots skip local drivetrain braking and enforce field safety bounds") {
+    TestRegistries reg;
+    core::match::MatchWorldParts parts;
+    parts.world = core::physics::createBox3dWorld();
+    parts.mechanisms = &reg.mechanisms;
+    parts.drivetrains = &reg.drivetrains;
+    parts.tireModels = &reg.tireModels;
+    parts.fallbackField = [](sdk::IPhysicsWorld& w) { return sdk::createDefaultField(w); };
+    auto mw = core::match::MatchWorld::build(std::move(parts)).value();
+
+    core::match::RobotSpawnSpec proxySpec;
+    proxySpec.displayName = "RemoteProxy";
+    proxySpec.station = sdk::proto::AllianceStation::Blue1;
+    proxySpec.config = makeSwerveRobot();
+    proxySpec.startPose = sdk::RobotStartPose{5.0f, 4.0f, 0.0f};
+    proxySpec.isProxy = true;
+    const auto pid = mw->addRobot(std::move(proxySpec)).value();
+
+    // Proxy wheels always report airborne = true so RobotRig keeps them anchored to chassis-local hubs
+    const auto wheels = mw->wheelsOf(pid);
+    REQUIRE(wheels.size() == 4);
+    for (const auto& w : wheels) CHECK(w.airborne);
+
+    // Out-of-bounds body is automatically recovered back inside the field instead of vanishing!
+    mw->world().setPose(mw->bodyOf(pid), {{-5.0f, 4.0f, -3.0f}, sdk::Quat::identity()});
+    mw->tick();
+    const auto recovered = mw->takeSafetyRecoveredRobots();
+    REQUIRE(recovered.size() == 1);
+    CHECK(recovered[0] == pid);
+    CHECK(mw->isPoseWithinFieldBounds(mw->poseOf(pid)));
 }
 
 TEST_CASE("MatchWorld multi-robot physics is deterministic across Box3D worker counts") {

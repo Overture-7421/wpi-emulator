@@ -261,7 +261,7 @@ public:
         const float y = dequantize16(i16(), 32767.f);
         const float z = dequantize16(i16(), 32767.f);
         const float w2 = std::max(0.f, 1.f - (x * x + y * y + z * z));
-        return Quat{x, y, z, std::sqrt(w2)};
+        return Quat{x, y, z, std::sqrt(w2)}.normalized();
     }
 
 private:
@@ -285,6 +285,32 @@ MatchTimelineWire readTimeline(Reader& r) {
     t.gapS = r.f32();
     t.teleopS = r.f32();
     return t;
+}
+
+void writeEntityGroupDesc(Writer& w, const ReplicatedEntityGroupDesc& g) {
+    w.u8(g.group);
+    w.str(g.name, 48, "group.name");
+    w.str(g.shape, 16, "group.shape");
+    w.f32(g.radiusM);
+    w.f32(g.halfExtentsM.x);
+    w.f32(g.halfExtentsM.y);
+    w.f32(g.halfExtentsM.z);
+    w.str(g.color, 24, "group.color");
+    w.f32(g.floorMinZM);
+}
+
+ReplicatedEntityGroupDesc readEntityGroupDesc(Reader& r) {
+    ReplicatedEntityGroupDesc g;
+    g.group = r.u8();
+    g.name = r.str(48, "group.name");
+    g.shape = r.str(16, "group.shape");
+    g.radiusM = r.f32();
+    g.halfExtentsM.x = r.f32();
+    g.halfExtentsM.y = r.f32();
+    g.halfExtentsM.z = r.f32();
+    g.color = r.str(24, "group.color");
+    g.floorMinZM = r.f32();
+    return g;
 }
 
 }  // namespace
@@ -312,7 +338,6 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                     w.f32(m.startPose.headingRad);
                 }
                 w.str(m.robotConfigJson, kMaxRobotSpecJsonBytes, "robotConfigJson");
-                w.str(m.manualInputMapJson, kMaxInputMapJsonBytes, "manualInputMapJson");
             } else if constexpr (std::is_same_v<T, JoinAcceptMsg>) {
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::JoinAccept));
                 w.u16(m.assignedPeerId);
@@ -324,6 +349,14 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 writeTimeline(w, m.timeline);
                 w.bytes(m.broadcastKey);
                 w.bytes(m.hostSignPublicKey);
+                w.i64(m.hostNetTimeUs);
+                w.u32(m.poseEpoch);
+                if (m.entityGroups.size() > kMaxEntityGroups) {
+                    w.fail("entity groups exceed cap");
+                    return;
+                }
+                w.u8(static_cast<std::uint8_t>(m.entityGroups.size()));
+                for (const ReplicatedEntityGroupDesc& g : m.entityGroups) writeEntityGroupDesc(w, g);
             } else if constexpr (std::is_same_v<T, JoinRejectMsg>) {
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::JoinReject));
                 w.u8(static_cast<std::uint8_t>(m.reason));
@@ -359,6 +392,9 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                     w.f32(m.startPose.yM);
                     w.f32(m.startPose.headingRad);
                 }
+            } else if constexpr (std::is_same_v<T, RobotRemovedMsg>) {
+                w.u8(static_cast<std::uint8_t>(MatchMessageType::RobotRemoved));
+                w.u32(m.robotId.value);
             } else if constexpr (std::is_same_v<T, ClientLobbySetupMsg>) {
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::ClientLobbySetup));
                 w.flag(m.changeAlliance);
@@ -389,16 +425,48 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
             } else if constexpr (std::is_same_v<T, MatchControlMsg>) {
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::MatchControl));
                 w.u8(m.matchPhase);
-                w.i64(m.hostSimTimeUs);
-                w.i64(m.scheduledStartHostTimeUs);
+                w.i64(m.hostNetTimeUs);
+                w.i64(m.matchSimTimeUs);
+                w.i64(m.scheduledTransitionNetTimeUs);
+                w.u8(m.scheduledNextPhase);
+                w.u32(m.poseEpoch);
+                w.flag(m.resetWorld);
                 writeTimeline(w, m.timeline);
                 w.str(m.gameSpecificMessage, 64, "gameSpecificMessage");
                 w.i32(m.redScore);
                 w.i32(m.blueScore);
+            } else if constexpr (std::is_same_v<T, RobotTeleportMsg>) {
+                w.u8(static_cast<std::uint8_t>(MatchMessageType::RobotTeleport));
+                w.u32(m.robotId.value);
+                w.u32(m.poseEpoch);
+                w.f32(m.pose.position.x);
+                w.f32(m.pose.position.y);
+                w.f32(m.pose.position.z);
+                w.f32(m.pose.rotation.x);
+                w.f32(m.pose.rotation.y);
+                w.f32(m.pose.rotation.z);
+                w.f32(m.pose.rotation.w);
             } else if constexpr (std::is_same_v<T, SoundCueEventMsg>) {
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::SoundCueEvent));
                 w.str(m.cueId, 64, "cueId");
-                w.i64(m.hostSimTimeUs);
+                w.i64(m.hostNetTimeUs);
+            } else if constexpr (std::is_same_v<T, EntityLifecycleMsg>) {
+                w.u8(static_cast<std::uint8_t>(MatchMessageType::EntityLifecycle));
+                w.i64(m.hostNetTimeUs);
+                w.flag(m.resetAll);
+                if (m.spawns.size() > kMaxLifecycleEntries || m.despawnedIds.size() > kMaxLifecycleEntries) {
+                    w.fail("entity lifecycle exceeds cap");
+                    return;
+                }
+                w.u16(static_cast<std::uint16_t>(m.spawns.size()));
+                for (const EntitySpawnWire& sp : m.spawns) {
+                    w.u16(static_cast<std::uint16_t>(sp.id));
+                    w.u8(sp.group);
+                    w.quantPos(sp.position);
+                    w.quantVel(sp.velocity);
+                }
+                w.u16(static_cast<std::uint16_t>(m.despawnedIds.size()));
+                for (std::uint32_t id : m.despawnedIds) w.u16(static_cast<std::uint16_t>(id));
             } else if constexpr (std::is_same_v<T, ClockPingMsg>) {
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::ClockPing));
                 w.u32(m.seq);
@@ -408,73 +476,41 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 w.u32(m.seq);
                 w.i64(m.clientWallUs);
                 w.i64(m.hostWallUs);
-                w.i64(m.hostSimTimeUs);
-            } else if constexpr (std::is_same_v<T, ClientInputFrameMsg>) {
-                w.u8(static_cast<std::uint8_t>(MatchMessageType::ClientInputFrame));
+                w.i64(m.hostNetTimeUs);
+            } else if constexpr (std::is_same_v<T, OwnerRobotStateMsg>) {
+                w.u8(static_cast<std::uint8_t>(MatchMessageType::OwnerRobotState));
                 w.u32(m.sequence);
-                w.i64(m.clientSimTimeUs);
-                w.u32(m.lastReceivedSnapSeq);
-                std::uint8_t presentMask = 0;
-                for (std::size_t i = 0; i < 6; ++i)
-                    if (m.joysticks[i].present) presentMask |= static_cast<std::uint8_t>(1u << i);
-                w.u8(presentMask);
-                for (std::size_t i = 0; i < 6; ++i) {
-                    if (!m.joysticks[i].present) continue;
-                    const auto& js = m.joysticks[i];
-                    const auto axisCount = static_cast<std::uint8_t>(std::min<std::size_t>(js.axes.size(), 12));
-                    const auto povCount = static_cast<std::uint8_t>(std::min<std::size_t>(js.povs.size(), 4));
-                    w.u8(axisCount);
-                    for (std::size_t a = 0; a < axisCount; ++a) w.i16(quantize16(js.axes[a], 32767.f));
-                    w.u8(povCount);
-                    for (std::size_t p = 0; p < povCount; ++p) w.i16(js.povs[p]);
-                    w.u32(js.buttons);
-                    w.u8(js.buttonCount);
+                w.u32(m.poseEpoch);
+                w.i64(m.clientNetTimeUs);
+                w.quantPos(m.pose.position);
+                w.quantQuat(m.pose.rotation);
+                w.quantVel(m.linearVelocity);
+                w.i16(quantize16(m.angularVelocity.x, kAngVelScale));
+                w.i16(quantize16(m.angularVelocity.y, kAngVelScale));
+                w.i16(quantize16(m.angularVelocity.z, kAngVelScale));
+                const auto nw = static_cast<std::uint8_t>(
+                    std::min({m.wheelSteerRad.size(), m.wheelSpinRad.size(), kMaxWheelsPerRobot}));
+                w.u8(nw);
+                for (std::size_t i = 0; i < nw; ++i) {
+                    w.i16(quantize16(m.wheelSteerRad[i], kAngleScale));
+                    w.i16(quantize16(std::fmod(m.wheelSpinRad[i], 2.f * kPiF), kAngleScale));
                 }
-            } else if constexpr (std::is_same_v<T, ClientActuatorFrameMsg>) {
-                w.u8(static_cast<std::uint8_t>(MatchMessageType::ClientActuatorFrame));
-                w.u32(m.sequence);
-                w.i64(m.clientSimTimeUs);
-                w.u32(m.lastReceivedSnapSeq);
-                if (m.voltages.size() > kMaxActuatorSlots) {
-                    w.fail("actuator frame exceeds slot cap");
-                    return;
-                }
-                w.u8(static_cast<std::uint8_t>(m.voltages.size()));
-                for (const ActuatorSlotVoltageWire& v : m.voltages) {
-                    w.str(v.owner, 48, "slot.owner");
-                    w.str(v.slot, 48, "slot.name");
-                    w.i16(v.milliVolts);
-                }
-                w.flag(m.hasLocalState);
-                if (m.hasLocalState) {
-                    w.quantPos(m.localPose.position);
-                    w.quantQuat(m.localPose.rotation);
-                    w.quantVel(m.localLinearVelocity);
-                    w.i16(quantize16(m.localAngularVelocity.x, kAngVelScale));
-                    w.i16(quantize16(m.localAngularVelocity.y, kAngVelScale));
-                    w.i16(quantize16(m.localAngularVelocity.z, kAngVelScale));
-                    const auto nw = static_cast<std::uint8_t>(
-                        std::min({m.wheelSteerRad.size(), m.wheelSpinRad.size(), kMaxWheelsPerRobot}));
-                    w.u8(nw);
-                    for (std::size_t i = 0; i < nw; ++i) {
-                        w.i16(quantize16(m.wheelSteerRad[i], kAngleScale));
-                        w.i16(quantize16(std::fmod(m.wheelSpinRad[i], 2.f * kPiF), kAngleScale));
-                    }
-                    const auto nm = static_cast<std::uint8_t>(std::min(m.mechanisms.size(), kMaxMechanismsPerRobot));
-                    w.u8(nm);
-                    for (std::size_t i = 0; i < nm; ++i) {
-                        w.str(m.mechanisms[i].mechanismId, 48, "mech.id");
-                        w.f32(m.mechanisms[i].position);
-                        w.f32(m.mechanisms[i].velocity);
-                        w.f32(m.mechanisms[i].voltageV);
-                    }
+                const auto nm = static_cast<std::uint8_t>(std::min(m.mechanisms.size(), kMaxMechanismsPerRobot));
+                w.u8(nm);
+                for (std::size_t i = 0; i < nm; ++i) {
+                    w.str(m.mechanisms[i].mechanismId, 48, "mech.id");
+                    w.f32(m.mechanisms[i].position);
+                    w.f32(m.mechanisms[i].velocity);
+                    w.f32(m.mechanisms[i].voltageV);
                 }
             } else if constexpr (std::is_same_v<T, WorldCoreSnapshotMsg>) {
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::WorldCoreSnapshot));
                 w.u32(m.snapshotSeq);
-                w.i64(m.hostSimTimeUs);
+                w.i64(m.hostNetTimeUs);
+                w.i64(m.matchSimTimeUs);
                 w.u8(m.matchPhase);
                 w.u32(m.phaseRemainingMs);
+                w.u32(m.poseEpoch);
                 w.i32(m.redScore);
                 w.i32(m.blueScore);
                 w.str(m.gameSpecificMessage, 32, "gameSpecificMessage");
@@ -488,7 +524,6 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                     w.u8(static_cast<std::uint8_t>(rb.station));
                     const std::uint8_t flags = (rb.connected ? 1u : 0u) | (rb.enabled ? 2u : 0u);
                     w.u8(flags);
-                    w.u16(rb.lastProcessedClientSeq);
                     w.quantPos(rb.pose.position);
                     w.quantQuat(rb.pose.rotation);
                     w.quantVel(rb.linearVelocity);
@@ -507,28 +542,34 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                     w.u8(nm);
                     for (std::size_t i = 0; i < nm; ++i) w.i16(quantize16(rb.mechanismPositions[i], kAngleScale));
                 }
-                if (m.hudNumbers.size() > kMaxHudEntries) {
-                    w.fail("snapshot exceeds max hud entries");
+            } else if constexpr (std::is_same_v<T, WorldHudUpdateMsg>) {
+                w.u8(static_cast<std::uint8_t>(MatchMessageType::WorldHudUpdate));
+                w.i64(m.hostNetTimeUs);
+                w.u16(m.liveEntityCount);
+                if (m.entries.size() > kMaxHudEntries) {
+                    w.fail("hud update exceeds max hud entries");
                     return;
                 }
-                w.u8(static_cast<std::uint8_t>(m.hudNumbers.size()));
-                for (const HudNumberWire& h : m.hudNumbers) {
+                w.u8(static_cast<std::uint8_t>(m.entries.size()));
+                for (const HudEntryWire& h : m.entries) {
                     w.str(h.key, 64, "hud.key");
-                    w.f64(h.value);
+                    w.u8(static_cast<std::uint8_t>(h.kind));
+                    switch (h.kind) {
+                        case HudWireKind::Number: w.f64(h.numberValue); break;
+                        case HudWireKind::Bool: w.flag(h.boolValue); break;
+                        case HudWireKind::String: w.str(h.stringValue, 64, "hud.str"); break;
+                    }
                 }
             } else if constexpr (std::is_same_v<T, WorldEntityChunkMsg>) {
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::WorldEntityChunk));
                 w.u32(m.snapshotSeq);
-                w.i64(m.hostSimTimeUs);
+                w.i64(m.hostNetTimeUs);
                 w.u8(m.chunkIndex);
                 w.u8(m.totalChunks);
-                w.flag(m.completeSweep);
-                if (m.despawnedIds.size() > kMaxDespawnsPerChunk || m.entities.size() > kMaxEntitiesPerChunk) {
+                if (m.entities.size() > kMaxEntitiesPerChunk) {
                     w.fail("entity chunk exceeds wire cap");
                     return;
                 }
-                w.u8(static_cast<std::uint8_t>(m.despawnedIds.size()));
-                for (std::uint32_t id : m.despawnedIds) w.u16(static_cast<std::uint16_t>(id));
                 w.u8(static_cast<std::uint8_t>(m.entities.size()));
                 for (const EntityStateWire& e : m.entities) {
                     w.u16(static_cast<std::uint16_t>(e.id));
@@ -552,7 +593,7 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
     if (bytes.empty()) return makeError(ErrorCode::ProtocolError, "empty match message");
     Reader r(bytes);
     const std::uint8_t typeVal = r.u8();
-    if (typeVal < 1 || typeVal > 17) return makeError(ErrorCode::ProtocolError, "unknown match message type");
+    if (typeVal < 1 || typeVal > 20) return makeError(ErrorCode::ProtocolError, "unknown match message type");
     const auto type = static_cast<MatchMessageType>(typeVal);
 
     MatchMessage result;
@@ -573,7 +614,6 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
                 m.startPose.headingRad = r.f32();
             }
             m.robotConfigJson = r.str(kMaxRobotSpecJsonBytes, "robotConfigJson");
-            m.manualInputMapJson = r.str(kMaxInputMapJsonBytes, "manualInputMapJson");
             result = std::move(m);
             break;
         }
@@ -588,6 +628,12 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
             m.timeline = readTimeline(r);
             r.bytes(m.broadcastKey);
             r.bytes(m.hostSignPublicKey);
+            m.hostNetTimeUs = r.i64();
+            m.poseEpoch = r.u32();
+            const std::uint8_t ng = r.u8();
+            if (ng > kMaxEntityGroups) r.fail("entity groups out of range");
+            m.entityGroups.reserve(std::min<std::size_t>(ng, kMaxEntityGroups));
+            for (std::uint8_t i = 0; i < ng && r.ok(); ++i) m.entityGroups.push_back(readEntityGroupDesc(r));
             result = std::move(m);
             break;
         }
@@ -635,6 +681,12 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
             result = std::move(m);
             break;
         }
+        case MatchMessageType::RobotRemoved: {
+            RobotRemovedMsg m;
+            m.robotId = RobotId{r.u32()};
+            result = m;
+            break;
+        }
         case MatchMessageType::ClientLobbySetup: {
             ClientLobbySetupMsg m;
             m.changeAlliance = r.flag();
@@ -677,8 +729,12 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
         case MatchMessageType::MatchControl: {
             MatchControlMsg m;
             m.matchPhase = r.u8();
-            m.hostSimTimeUs = r.i64();
-            m.scheduledStartHostTimeUs = r.i64();
+            m.hostNetTimeUs = r.i64();
+            m.matchSimTimeUs = r.i64();
+            m.scheduledTransitionNetTimeUs = r.i64();
+            m.scheduledNextPhase = r.u8();
+            m.poseEpoch = r.u32();
+            m.resetWorld = r.flag();
             m.timeline = readTimeline(r);
             m.gameSpecificMessage = r.str(64, "gameSpecificMessage");
             m.redScore = r.i32();
@@ -686,10 +742,47 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
             result = std::move(m);
             break;
         }
+        case MatchMessageType::RobotTeleport: {
+            RobotTeleportMsg m;
+            m.robotId = RobotId{r.u32()};
+            m.poseEpoch = r.u32();
+            m.pose.position.x = r.f32();
+            m.pose.position.y = r.f32();
+            m.pose.position.z = r.f32();
+            m.pose.rotation.x = r.f32();
+            m.pose.rotation.y = r.f32();
+            m.pose.rotation.z = r.f32();
+            m.pose.rotation.w = r.f32();
+            m.pose.rotation = m.pose.rotation.normalized();
+            result = m;
+            break;
+        }
         case MatchMessageType::SoundCueEvent: {
             SoundCueEventMsg m;
             m.cueId = r.str(64, "cueId");
-            m.hostSimTimeUs = r.i64();
+            m.hostNetTimeUs = r.i64();
+            result = std::move(m);
+            break;
+        }
+        case MatchMessageType::EntityLifecycle: {
+            EntityLifecycleMsg m;
+            m.hostNetTimeUs = r.i64();
+            m.resetAll = r.flag();
+            const std::uint16_t ns = r.u16();
+            if (ns > kMaxLifecycleEntries) r.fail("lifecycle spawn count out of range");
+            m.spawns.reserve(std::min<std::size_t>(ns, kMaxLifecycleEntries));
+            for (std::uint16_t i = 0; i < ns && r.ok(); ++i) {
+                EntitySpawnWire sp;
+                sp.id = r.u16();
+                sp.group = r.u8();
+                sp.position = r.quantPos();
+                sp.velocity = r.quantVel();
+                m.spawns.push_back(sp);
+            }
+            const std::uint16_t nd = r.u16();
+            if (nd > kMaxLifecycleEntries) r.fail("lifecycle despawn count out of range");
+            m.despawnedIds.reserve(std::min<std::size_t>(nd, kMaxLifecycleEntries));
+            for (std::uint16_t i = 0; i < nd && r.ok(); ++i) m.despawnedIds.push_back(r.u16());
             result = std::move(m);
             break;
         }
@@ -705,87 +798,43 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
             m.seq = r.u32();
             m.clientWallUs = r.i64();
             m.hostWallUs = r.i64();
-            m.hostSimTimeUs = r.i64();
+            m.hostNetTimeUs = r.i64();
             result = m;
             break;
         }
-        case MatchMessageType::ClientInputFrame: {
-            ClientInputFrameMsg m;
+        case MatchMessageType::OwnerRobotState: {
+            OwnerRobotStateMsg m;
             m.sequence = r.u32();
-            m.clientSimTimeUs = r.i64();
-            m.lastReceivedSnapSeq = r.u32();
-            const std::uint8_t mask = r.u8();
-            if ((mask & 0xC0u) != 0) r.fail("invalid joystick mask");
-            for (std::size_t i = 0; i < 6 && r.ok(); ++i) {
-                if ((mask & (1u << i)) == 0) continue;
-                auto& js = m.joysticks[i];
-                js.present = true;
-                const std::uint8_t na = r.u8();
-                if (na > 12) {
-                    r.fail("too many joystick axes");
-                    break;
+            m.poseEpoch = r.u32();
+            m.clientNetTimeUs = r.i64();
+            m.pose.position = r.quantPos();
+            m.pose.rotation = r.quantQuat();
+            m.linearVelocity = r.quantVel();
+            m.angularVelocity = {dequantize16(r.i16(), kAngVelScale), dequantize16(r.i16(), kAngVelScale),
+                                 dequantize16(r.i16(), kAngVelScale)};
+            const std::uint8_t nw = r.u8();
+            if (nw > kMaxWheelsPerRobot) {
+                r.fail("owner wheel count out of range");
+            } else {
+                m.wheelSteerRad.resize(nw);
+                m.wheelSpinRad.resize(nw);
+                for (std::uint8_t w = 0; w < nw && r.ok(); ++w) {
+                    m.wheelSteerRad[w] = dequantize16(r.i16(), kAngleScale);
+                    m.wheelSpinRad[w] = dequantize16(r.i16(), kAngleScale);
                 }
-                js.axes.resize(na);
-                for (std::uint8_t a = 0; a < na; ++a) js.axes[a] = dequantize16(r.i16(), 32767.f);
-                const std::uint8_t np = r.u8();
-                if (np > 4) {
-                    r.fail("too many joystick povs");
-                    break;
-                }
-                js.povs.resize(np);
-                for (std::uint8_t p = 0; p < np; ++p) js.povs[p] = r.i16();
-                js.buttons = r.u32();
-                js.buttonCount = r.u8();
             }
-            result = std::move(m);
-            break;
-        }
-        case MatchMessageType::ClientActuatorFrame: {
-            ClientActuatorFrameMsg m;
-            m.sequence = r.u32();
-            m.clientSimTimeUs = r.i64();
-            m.lastReceivedSnapSeq = r.u32();
-            const std::uint8_t n = r.u8();
-            if (n > kMaxActuatorSlots) r.fail("too many actuator slots");
-            m.voltages.reserve(std::min<std::size_t>(n, kMaxActuatorSlots));
-            for (std::uint8_t i = 0; i < n && r.ok(); ++i) {
-                ActuatorSlotVoltageWire v;
-                v.owner = r.str(48, "slot.owner");
-                v.slot = r.str(48, "slot.name");
-                v.milliVolts = r.i16();
-                m.voltages.push_back(std::move(v));
-            }
-            m.hasLocalState = r.flag();
-            if (m.hasLocalState && r.ok()) {
-                m.localPose.position = r.quantPos();
-                m.localPose.rotation = r.quantQuat();
-                m.localLinearVelocity = r.quantVel();
-                m.localAngularVelocity = {dequantize16(r.i16(), kAngVelScale), dequantize16(r.i16(), kAngVelScale),
-                                          dequantize16(r.i16(), kAngVelScale)};
-                const std::uint8_t nw = r.u8();
-                if (nw > kMaxWheelsPerRobot) {
-                    r.fail("actuator wheel count out of range");
-                } else {
-                    m.wheelSteerRad.resize(nw);
-                    m.wheelSpinRad.resize(nw);
-                    for (std::uint8_t w = 0; w < nw && r.ok(); ++w) {
-                        m.wheelSteerRad[w] = dequantize16(r.i16(), kAngleScale);
-                        m.wheelSpinRad[w] = dequantize16(r.i16(), kAngleScale);
-                    }
-                }
-                const std::uint8_t nm = r.u8();
-                if (nm > kMaxMechanismsPerRobot) {
-                    r.fail("actuator mechanism count out of range");
-                } else {
-                    m.mechanisms.reserve(nm);
-                    for (std::uint8_t k = 0; k < nm && r.ok(); ++k) {
-                        MechanismAxisStateWire ms;
-                        ms.mechanismId = r.str(48, "mech.id");
-                        ms.position = r.f32();
-                        ms.velocity = r.f32();
-                        ms.voltageV = r.f32();
-                        m.mechanisms.push_back(std::move(ms));
-                    }
+            const std::uint8_t nm = r.u8();
+            if (nm > kMaxMechanismsPerRobot) {
+                r.fail("owner mechanism count out of range");
+            } else {
+                m.mechanisms.reserve(nm);
+                for (std::uint8_t k = 0; k < nm && r.ok(); ++k) {
+                    MechanismAxisStateWire ms;
+                    ms.mechanismId = r.str(48, "mech.id");
+                    ms.position = r.f32();
+                    ms.velocity = r.f32();
+                    ms.voltageV = r.f32();
+                    m.mechanisms.push_back(std::move(ms));
                 }
             }
             result = std::move(m);
@@ -794,9 +843,11 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
         case MatchMessageType::WorldCoreSnapshot: {
             WorldCoreSnapshotMsg m;
             m.snapshotSeq = r.u32();
-            m.hostSimTimeUs = r.i64();
+            m.hostNetTimeUs = r.i64();
+            m.matchSimTimeUs = r.i64();
             m.matchPhase = r.u8();
             m.phaseRemainingMs = r.u32();
+            m.poseEpoch = r.u32();
             m.redScore = r.i32();
             m.blueScore = r.i32();
             m.gameSpecificMessage = r.str(32, "gameSpecificMessage");
@@ -810,7 +861,6 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
                 const std::uint8_t flags = r.u8();
                 rb.connected = (flags & 1u) != 0;
                 rb.enabled = (flags & 2u) != 0;
-                rb.lastProcessedClientSeq = r.u16();
                 rb.pose.position = r.quantPos();
                 rb.pose.rotation = r.quantQuat();
                 rb.linearVelocity = r.quantVel();
@@ -837,14 +887,27 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
                 for (std::uint8_t k = 0; k < nm; ++k) rb.mechanismPositions[k] = dequantize16(r.i16(), kAngleScale);
                 m.robots.push_back(std::move(rb));
             }
+            result = std::move(m);
+            break;
+        }
+        case MatchMessageType::WorldHudUpdate: {
+            WorldHudUpdateMsg m;
+            m.hostNetTimeUs = r.i64();
+            m.liveEntityCount = r.u16();
             const std::uint8_t nh = r.u8();
             if (nh > kMaxHudEntries) r.fail("hud count out of range");
-            m.hudNumbers.reserve(std::min<std::size_t>(nh, kMaxHudEntries));
+            m.entries.reserve(std::min<std::size_t>(nh, kMaxHudEntries));
             for (std::uint8_t i = 0; i < nh && r.ok(); ++i) {
-                HudNumberWire h;
+                HudEntryWire h;
                 h.key = r.str(64, "hud.key");
-                h.value = r.f64();
-                m.hudNumbers.push_back(std::move(h));
+                h.kind = r.boundedEnum<HudWireKind>(2, "hud.kind");
+                if (!r.ok()) break;
+                switch (h.kind) {
+                    case HudWireKind::Number: h.numberValue = r.f64(); break;
+                    case HudWireKind::Bool: h.boolValue = r.flag(); break;
+                    case HudWireKind::String: h.stringValue = r.str(64, "hud.str"); break;
+                }
+                m.entries.push_back(std::move(h));
             }
             result = std::move(m);
             break;
@@ -852,14 +915,9 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
         case MatchMessageType::WorldEntityChunk: {
             WorldEntityChunkMsg m;
             m.snapshotSeq = r.u32();
-            m.hostSimTimeUs = r.i64();
+            m.hostNetTimeUs = r.i64();
             m.chunkIndex = r.u8();
             m.totalChunks = r.u8();
-            m.completeSweep = r.flag();
-            const std::uint8_t nd = r.u8();
-            if (nd > kMaxDespawnsPerChunk) r.fail("despawn count out of range");
-            m.despawnedIds.reserve(std::min<std::size_t>(nd, kMaxDespawnsPerChunk));
-            for (std::uint8_t i = 0; i < nd && r.ok(); ++i) m.despawnedIds.push_back(r.u16());
             const std::uint8_t ne = r.u8();
             if (ne > kMaxEntitiesPerChunk) r.fail("entity count out of range");
             m.entities.reserve(std::min<std::size_t>(ne, kMaxEntitiesPerChunk));

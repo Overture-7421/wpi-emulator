@@ -51,6 +51,7 @@ void RudpPeer::reset(TimePoint now) {
     expectedFragCount_ = 0;
     hasRecvUnreliable_ = false;
     highestRecvUnreliable_ = 0;
+    queuedReliable_.clear();
     sentReliable_.clear();
     pendingUnreliable_.clear();
     ackDirty_ = false;
@@ -66,11 +67,12 @@ sdk::Status RudpPeer::sendReliable(std::span<const std::byte> message, TimePoint
     if (message.size() > kMaxReliableMessageBytes)
         return sdk::makeError(sdk::ErrorCode::InvalidArgument, "reliable message exceeds 64 KiB cap");
 
-    const std::size_t fragCount = std::max<std::size_t>(1, (message.size() + kMaxFragmentBodyBytes - 1) / kMaxFragmentBodyBytes);
+    const std::size_t fragCount =
+        std::max<std::size_t>(1, (message.size() + kMaxFragmentBodyBytes - 1) / kMaxFragmentBodyBytes);
     if (fragCount > kMaxReliableFragments)
         return sdk::makeError(sdk::ErrorCode::InvalidArgument, "reliable message exceeds fragment cap");
-    if (sentReliable_.size() + fragCount > kMaxInFlightReliable)
-        return sdk::makeError(sdk::ErrorCode::InvalidArgument, "reliable send window full");
+    if (sentReliable_.size() + queuedReliable_.size() + fragCount > kMaxQueuedReliable)
+        return sdk::makeError(sdk::ErrorCode::InvalidArgument, "reliable send queue full");
 
     for (std::size_t i = 0; i < fragCount; ++i) {
         const std::size_t off = i * kMaxFragmentBodyBytes;
@@ -83,9 +85,9 @@ sdk::Status RudpPeer::sendReliable(std::span<const std::byte> message, TimePoint
         pr.body.assign(message.begin() + static_cast<std::ptrdiff_t>(off),
                        message.begin() + static_cast<std::ptrdiff_t>(off + len));
         pr.firstSentAt = now;
-        pr.lastSentAt = TimePoint{};  // forces immediate send in collectOutgoing
+        pr.lastSentAt = TimePoint{};
         pr.sendCount = 0;
-        sentReliable_.emplace(pr.seq, std::move(pr));
+        queuedReliable_.push_back(std::move(pr));
     }
     return sdk::okStatus();
 }
@@ -210,8 +212,10 @@ sdk::Status RudpPeer::onIncoming(std::span<const std::byte> packet, TimePoint no
             recvAckBits_ = 0;
         } else if (seqGreater(seq, highestRecvReliable_)) {
             const std::uint16_t diff = static_cast<std::uint16_t>(seq - highestRecvReliable_);
-            if (diff >= 32) {
+            if (diff > 32) {
                 recvAckBits_ = 0;
+            } else if (diff == 32) {
+                recvAckBits_ = 1u << 31;
             } else {
                 recvAckBits_ = (recvAckBits_ << diff) | (1u << (diff - 1));
             }
@@ -223,7 +227,7 @@ sdk::Status RudpPeer::onIncoming(std::span<const std::byte> packet, TimePoint no
 
         // Only buffer packets at or ahead of nextDeliverReliableSeq_ (ignore old duplicates)
         if (seq == nextDeliverReliableSeq_ || seqGreater(seq, nextDeliverReliableSeq_)) {
-            if (recvBuffer_.size() < kMaxInFlightReliable && recvBuffer_.find(seq) == recvBuffer_.end()) {
+            if (recvBuffer_.size() < kMaxQueuedReliable && recvBuffer_.find(seq) == recvBuffer_.end()) {
                 recvBuffer_.emplace(seq, ReceivedReliable{fragIdx, fragCnt,
                                                           std::vector<std::byte>(body.begin(), body.end())});
             }
@@ -236,11 +240,30 @@ sdk::Status RudpPeer::onIncoming(std::span<const std::byte> packet, TimePoint no
 }
 
 void RudpPeer::collectOutgoing(TimePoint now, std::vector<std::vector<std::byte>>& outPackets) {
+    // Admit queued fragments into the active sliding wire window while keeping
+    // the span from oldest unacked to newest in-flight strictly within 32 (the SACK bitmask width).
+    auto oldestUnackedSeq = [&]() -> std::uint16_t {
+        std::uint16_t oldest = sentReliable_.begin()->first;
+        for (const auto& [s, _] : sentReliable_) {
+            if (seqGreater(oldest, s)) oldest = s;
+        }
+        return oldest;
+    };
+    while (!queuedReliable_.empty() && sentReliable_.size() < kMaxWireWindow) {
+        const std::uint16_t nextSeq = queuedReliable_.front().seq;
+        if (!sentReliable_.empty() && seqDistance(oldestUnackedSeq(), nextSeq) >= kMaxWireWindow) break;
+        PendingReliable pr = std::move(queuedReliable_.front());
+        queuedReliable_.pop_front();
+        sentReliable_.emplace(pr.seq, std::move(pr));
+    }
+
     const auto rto = std::chrono::milliseconds(
         static_cast<long long>(std::clamp(srttMs_ * 2.2 + 25.0, 50.0, 600.0)));
 
     bool piggybackedAck = false;
+    std::size_t reliableSentThisFlush = 0;
     for (auto& [seq, pr] : sentReliable_) {
+        if (reliableSentThisFlush >= kMaxReliableBurstPerFlush) break;
         const bool due = (pr.sendCount == 0) || ((now - pr.lastSentAt) >= rto);
         if (!due) continue;
         if (pr.sendCount > 0) ++stats_.retransmits;
@@ -251,6 +274,7 @@ void RudpPeer::collectOutgoing(TimePoint now, std::vector<std::vector<std::byte>
         ++stats_.packetsSent;
         stats_.bytesSent += pkt.size();
         outPackets.push_back(std::move(pkt));
+        ++reliableSentThisFlush;
         piggybackedAck = true;
     }
 

@@ -334,6 +334,7 @@ void RunPage::setConsoleVisible(bool visible) {
 bool RunPage::consoleVisible() const { return !console_->isHidden(); }
 
 void RunPage::setMultiplayerPresentation(DriverStationPresentation mode) {
+    const bool modeChanged = (dsPanel_->presentation() != mode);
     dsPanel_->setPresentation(mode);
     const bool solo = (mode == DriverStationPresentation::Solo);
     const bool simple = (mode == DriverStationPresentation::SimplifiedClient);
@@ -352,6 +353,8 @@ void RunPage::setMultiplayerPresentation(DriverStationPresentation mode) {
         if (startButton_ != nullptr) startButton_->setVisible(mpLobbySetup_.visible);
         if (allianceButton_ != nullptr) allianceButton_->setVisible(mpLobbySetup_.visible);
     }
+
+    if (!modeChanged) return;
 
     if (simple) {
         setConsoleVisible(false);

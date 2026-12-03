@@ -1,7 +1,8 @@
 #pragma once
 
-// Header-only SDK data contracts for the multiplayer match wire protocol (standard library + SDK only).
+// Header-only SDK data contracts for the multiplayer match wire protocol v2 (standard library + SDK only).
 // Codecs, transports, and cryptography live in the Qt-free `net` module.
+// Completely game-agnostic: dynamic game-piece groups and HUD keys come from IGameState descriptors.
 
 #include <array>
 #include <cstddef>
@@ -15,11 +16,12 @@
 #include "wpiemu/sdk/core/math.h"
 #include "wpiemu/sdk/core/units.h"
 #include "wpiemu/sdk/game/alliance.h"
+#include "wpiemu/sdk/game/game_state.h"
 #include "wpiemu/sdk/ipc/driver_station.h"
 
 namespace wpiemu::sdk::net {
 
-inline constexpr std::uint16_t kMatchProtocolVersion = 1;
+inline constexpr std::uint16_t kMatchProtocolVersion = 2;
 inline constexpr std::size_t kMaxPlayersPerMatch = 6;
 inline constexpr std::size_t kMaxSpectatorsPerRoom = 6;
 inline constexpr std::size_t kMaxPeersPerRoom = kMaxPlayersPerMatch + kMaxSpectatorsPerRoom;
@@ -28,12 +30,11 @@ inline constexpr std::size_t kMaxAppVersionBytes = 48;
 inline constexpr std::size_t kMaxDetailBytes = 160;
 inline constexpr std::size_t kMaxGameIdBytes = 48;
 inline constexpr std::size_t kMaxRobotSpecJsonBytes = 56320;
-inline constexpr std::size_t kMaxInputMapJsonBytes = 8192;
-inline constexpr std::size_t kMaxActuatorSlots = 48;
 inline constexpr std::size_t kMaxWheelsPerRobot = 8;
 inline constexpr std::size_t kMaxMechanismsPerRobot = 12;
-inline constexpr std::size_t kMaxEntitiesPerChunk = 52;
-inline constexpr std::size_t kMaxDespawnsPerChunk = 64;
+inline constexpr std::size_t kMaxEntitiesPerChunk = 60;
+inline constexpr std::size_t kMaxLifecycleEntries = 1024;
+inline constexpr std::size_t kMaxEntityGroups = 8;
 inline constexpr std::size_t kMaxHudEntries = 24;
 
 using PeerId = std::uint16_t;
@@ -73,18 +74,21 @@ enum class MatchMessageType : std::uint8_t {
     JoinReject = 3,
     RosterUpdate = 4,
     RobotSpecSync = 5,
-    ReadyState = 6,
-    HostAdmin = 7,
-    MatchControl = 8,
-    SoundCueEvent = 9,
-    ClockPing = 10,
-    ClockPong = 11,
-    ClientInputFrame = 12,
-    ClientActuatorFrame = 13,
-    WorldCoreSnapshot = 14,
-    WorldEntityChunk = 15,
-    ClientLobbySetup = 16,
-    LobbySetupResult = 17,
+    RobotRemoved = 6,
+    ReadyState = 7,
+    HostAdmin = 8,
+    MatchControl = 9,
+    RobotTeleport = 10,
+    SoundCueEvent = 11,
+    EntityLifecycle = 12,
+    ClientLobbySetup = 13,
+    LobbySetupResult = 14,
+    ClockPing = 15,
+    ClockPong = 16,
+    OwnerRobotState = 17,
+    WorldCoreSnapshot = 18,
+    WorldHudUpdate = 19,
+    WorldEntityChunk = 20,
 };
 
 struct MatchTimelineWire {
@@ -105,7 +109,6 @@ struct JoinRequestMsg {
     bool hasStartPose = false;
     RobotStartPose startPose;
     std::string robotConfigJson;
-    std::string manualInputMapJson;
 };
 
 struct JoinAcceptMsg {
@@ -118,6 +121,9 @@ struct JoinAcceptMsg {
     MatchTimelineWire timeline;
     std::array<std::uint8_t, 32> broadcastKey{};
     std::array<std::uint8_t, 32> hostSignPublicKey{};
+    SimTimeUs hostNetTimeUs = 0;  // monotonic room clock (never resets on match start)
+    std::uint32_t poseEpoch = 1;
+    std::vector<ReplicatedEntityGroupDesc> entityGroups;
 };
 
 struct JoinRejectMsg {
@@ -146,9 +152,13 @@ struct RobotSpecSyncMsg {
     RobotId robotId;
     proto::AllianceStation station = proto::AllianceStation::Red1;
     std::string displayName;
-    std::string robotConfigJson;
+    std::string robotConfigJson;  // stripped remote-proxy config
     bool hasStartPose = false;
     RobotStartPose startPose;
+};
+
+struct RobotRemovedMsg {
+    RobotId robotId;
 };
 
 struct ClientLobbySetupMsg {
@@ -178,17 +188,46 @@ struct HostAdminMsg {
 
 struct MatchControlMsg {
     std::uint8_t matchPhase = 0;
-    SimTimeUs hostSimTimeUs = 0;
-    SimTimeUs scheduledStartHostTimeUs = 0;
+    SimTimeUs hostNetTimeUs = 0;
+    SimTimeUs matchSimTimeUs = 0;
+    // Future hostNetTimeUs at which a scheduled phase transition (e.g. Countdown->Auto, Gap->Teleop,
+    // or synchronized FreePlay enable) takes effect simultaneously across all peers. 0 = immediate.
+    SimTimeUs scheduledTransitionNetTimeUs = 0;
+    std::uint8_t scheduledNextPhase = 0;
+    std::uint32_t poseEpoch = 1;
+    bool resetWorld = false;
     MatchTimelineWire timeline;
     std::string gameSpecificMessage;
     std::int32_t redScore = 0;
     std::int32_t blueScore = 0;
 };
 
+// Discrete authoritative teleport issued by host only on lobby placement, match reset,
+// or sustained out-of-bounds / kinematic envelope recovery (never during normal driving).
+struct RobotTeleportMsg {
+    RobotId robotId;
+    std::uint32_t poseEpoch = 1;
+    Pose3 pose;
+};
+
 struct SoundCueEventMsg {
     std::string cueId;
-    SimTimeUs hostSimTimeUs = 0;
+    SimTimeUs hostNetTimeUs = 0;
+};
+
+struct EntitySpawnWire {
+    std::uint32_t id = 0;
+    std::uint8_t group = 0;
+    Vec3 position;
+    Vec3 velocity;
+};
+
+// Reliable-ordered dynamic game-piece lifecycle updates (zero dropped despawns / phantom entities).
+struct EntityLifecycleMsg {
+    SimTimeUs hostNetTimeUs = 0;
+    bool resetAll = false;
+    std::vector<EntitySpawnWire> spawns;
+    std::vector<std::uint32_t> despawnedIds;
 };
 
 struct ClockPingMsg {
@@ -200,20 +239,7 @@ struct ClockPongMsg {
     std::uint32_t seq = 0;
     std::int64_t clientWallUs = 0;
     std::int64_t hostWallUs = 0;
-    SimTimeUs hostSimTimeUs = 0;
-};
-
-struct ClientInputFrameMsg {
-    std::uint32_t sequence = 0;
-    SimTimeUs clientSimTimeUs = 0;
-    std::uint32_t lastReceivedSnapSeq = 0;
-    std::array<proto::JoystickState, 6> joysticks{};
-};
-
-struct ActuatorSlotVoltageWire {
-    std::string owner;
-    std::string slot;
-    std::int16_t milliVolts = 0;  // 1 mV resolution, +-32.767 V
+    SimTimeUs hostNetTimeUs = 0;  // strictly monotonic room network clock
 };
 
 struct MechanismAxisStateWire {
@@ -223,16 +249,15 @@ struct MechanismAxisStateWire {
     float voltageV = 0.f;
 };
 
-struct ClientActuatorFrameMsg {
+// Unified owner-authoritative client -> host stream (50 Hz unreliable-sequenced).
+// Used identically by BOTH EmulatorPlayer (wpiemu_app) and SimplifiedPlayer (wpiemu_client).
+struct OwnerRobotStateMsg {
     std::uint32_t sequence = 0;
-    SimTimeUs clientSimTimeUs = 0;
-    std::uint32_t lastReceivedSnapSeq = 0;
-    std::vector<ActuatorSlotVoltageWire> voltages;
-    // Client-authoritative locally-simulated robot kinematics & mechanism states (EmulatorPlayer).
-    bool hasLocalState = false;
-    Pose3 localPose;
-    Vec3 localLinearVelocity;
-    Vec3 localAngularVelocity;
+    std::uint32_t poseEpoch = 1;
+    SimTimeUs clientNetTimeUs = 0;  // client's synchronized estimate of hostNetTimeUs at sample capture
+    Pose3 pose;
+    Vec3 linearVelocity;
+    Vec3 angularVelocity;
     std::vector<float> wheelSteerRad;
     std::vector<float> wheelSpinRad;
     std::vector<MechanismAxisStateWire> mechanisms;
@@ -243,7 +268,6 @@ struct RobotStateWire {
     proto::AllianceStation station = proto::AllianceStation::Red1;
     bool connected = true;
     bool enabled = false;
-    std::uint16_t lastProcessedClientSeq = 0;
     Pose3 pose;
     Vec3 linearVelocity;
     Vec3 angularVelocity;
@@ -253,21 +277,42 @@ struct RobotStateWire {
     std::vector<float> mechanismPositions;
 };
 
-struct HudNumberWire {
+enum class HudWireKind : std::uint8_t { Number = 0, Bool = 1, String = 2 };
+
+struct HudEntryWire {
     std::string key;
-    double value = 0.0;
+    HudWireKind kind = HudWireKind::Number;
+    double numberValue = 0.0;
+    bool boolValue = false;
+    std::string stringValue;
+
+    static HudEntryWire number(std::string k, double v) { return {std::move(k), HudWireKind::Number, v, false, {}}; }
+    static HudEntryWire boolean(std::string k, bool v) { return {std::move(k), HudWireKind::Bool, 0.0, v, {}}; }
+    static HudEntryWire string(std::string k, std::string v) {
+        return {std::move(k), HudWireKind::String, 0.0, false, std::move(v)};
+    }
 };
 
+// Compact 50 Hz host -> room broadcast (robots + match status only; HUD split to WorldHudUpdateMsg
+// so 6 full robots are guaranteed < 750 B well under the 1200 B UDP MTU cap).
 struct WorldCoreSnapshotMsg {
     std::uint32_t snapshotSeq = 0;
-    SimTimeUs hostSimTimeUs = 0;
+    SimTimeUs hostNetTimeUs = 0;
+    SimTimeUs matchSimTimeUs = 0;
     std::uint8_t matchPhase = 0;
     std::uint32_t phaseRemainingMs = 0;
+    std::uint32_t poseEpoch = 1;
     std::int32_t redScore = 0;
     std::int32_t blueScore = 0;
     std::string gameSpecificMessage;
     std::vector<RobotStateWire> robots;
-    std::vector<HudNumberWire> hudNumbers;
+};
+
+// Lower-rate (10 Hz) + event-driven host -> room authoritative field-wide HUD broadcast (numbers, bools, strings).
+struct WorldHudUpdateMsg {
+    SimTimeUs hostNetTimeUs = 0;
+    std::uint16_t liveEntityCount = 0;
+    std::vector<HudEntryWire> entries;
 };
 
 struct EntityStateWire {
@@ -278,13 +323,12 @@ struct EntityStateWire {
     Vec3 velocity;
 };
 
+// 50 Hz unreliable motion updates + guaranteed sleeping-entity sweep.
 struct WorldEntityChunkMsg {
     std::uint32_t snapshotSeq = 0;
-    SimTimeUs hostSimTimeUs = 0;
+    SimTimeUs hostNetTimeUs = 0;
     std::uint8_t chunkIndex = 0;
     std::uint8_t totalChunks = 1;
-    bool completeSweep = false;
-    std::vector<std::uint32_t> despawnedIds;
     std::vector<EntityStateWire> entities;
 };
 
@@ -294,24 +338,27 @@ using MatchMessage = std::variant<
     JoinRejectMsg,
     RosterUpdateMsg,
     RobotSpecSyncMsg,
+    RobotRemovedMsg,
     ReadyStateMsg,
     HostAdminMsg,
     MatchControlMsg,
+    RobotTeleportMsg,
     SoundCueEventMsg,
+    EntityLifecycleMsg,
+    ClientLobbySetupMsg,
+    LobbySetupResultMsg,
     ClockPingMsg,
     ClockPongMsg,
-    ClientInputFrameMsg,
-    ClientActuatorFrameMsg,
+    OwnerRobotStateMsg,
     WorldCoreSnapshotMsg,
-    WorldEntityChunkMsg,
-    ClientLobbySetupMsg,
-    LobbySetupResultMsg>;
+    WorldHudUpdateMsg,
+    WorldEntityChunkMsg>;
 
-// Reliable-ordered (Ch 0) vs unreliable-sequenced (Ch 1/2).
+// Reliable-ordered (RUDP Ch 0) vs unreliable-sequenced (Ch 1 / broadcast).
 inline bool isReliableMatchMessage(const MatchMessage& msg) {
-    return !std::holds_alternative<ClientInputFrameMsg>(msg) &&
-           !std::holds_alternative<ClientActuatorFrameMsg>(msg) &&
+    return !std::holds_alternative<OwnerRobotStateMsg>(msg) &&
            !std::holds_alternative<WorldCoreSnapshotMsg>(msg) &&
+           !std::holds_alternative<WorldHudUpdateMsg>(msg) &&
            !std::holds_alternative<WorldEntityChunkMsg>(msg) &&
            !std::holds_alternative<ClockPingMsg>(msg) &&
            !std::holds_alternative<ClockPongMsg>(msg);

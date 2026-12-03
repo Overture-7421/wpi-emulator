@@ -1,9 +1,10 @@
 #pragma once
 
-// Qt-free authoritative multiplayer match host service (host-service, disconnect-rejoin, spectator-role):
-// Owns MatchWorld, MatchController, HostNetLink (Relay or Direct IP), SnapshotBroadcaster, and the
-// live lobby roster. Always includes the host player's own robot (driven by local robot IPC or ManualBrain).
-// Thread-safe public controls; deterministic stepOnce(now) for unit/E2E tests plus optional background thread.
+// Qt-free authoritative multiplayer match host service v2:
+// Owns authoritative MatchWorld (field, game pieces, scoring, robot-vs-robot contact), MatchController,
+// HostNetLink (Relay or Direct IP), SnapshotBroadcaster, and the live lobby roster.
+// Host's own robot runs locally with exact solo physics parity; all remote players (both wpiemu_app and
+// wpiemu_client) simulate their own robots locally and stream validated OwnerRobotStateMsg to host proxies.
 
 #include <atomic>
 #include <chrono>
@@ -32,6 +33,12 @@
 #include "wpiemu/sdk/telemetry/snapshot.h"
 
 namespace wpiemu::app::host {
+
+enum class RobotHookPhase : std::uint8_t {
+    PreTick = 0,
+    PostTick = 1,
+    WorldReset = 2,
+};
 
 struct HostMatchRegistries {
     const sdk::GamePluginRegistry* plugins = nullptr;
@@ -78,6 +85,18 @@ struct RosterMemberInfo {
     double rttMs = 0.0;
 };
 
+// Immutable UI observation snapshot so the UI thread never blocks on simulation or network locks.
+struct HostUiState {
+    net::LinkState linkState = net::LinkState::Idle;
+    core::match::MatchPhase matchPhase = core::match::MatchPhase::Lobby;
+    bool allPlayersReady = false;
+    sdk::proto::AllianceStation hostStation = sdk::proto::AllianceStation::Blue1;
+    sdk::RobotStartPose hostStartPose;
+    std::vector<RosterMemberInfo> roster;
+    std::string roomCode;
+    std::string inviteLink;
+};
+
 class MultiplayerHost {
 public:
     static sdk::Result<std::unique_ptr<MultiplayerHost>> create(const HostMatchRegistries& reg, HostMatchOptions opts);
@@ -87,7 +106,7 @@ public:
     MultiplayerHost& operator=(const MultiplayerHost&) = delete;
 
     // ---- lifecycle & stepping ------------------------------------------------------------
-    // Synchronous single step (for deterministic tests): polls network, runs 0 or 1 sim tick, broadcasts snapshots.
+    // Synchronous single step (for deterministic tests): polls network, runs 0 or 1 sim tick, broadcasts updates.
     void stepOnce(bool advanceSim = true);
     void startLoop();
     void stopLoop();
@@ -103,29 +122,30 @@ public:
     sdk::Status validateStartPoseForHost(sdk::Alliance alliance, const sdk::RobotStartPose& pose) const;
     bool kickPeer(sdk::net::PeerId peerId);
     bool allPlayersReady() const;
-    bool startMatch();   // requires Lobby/Ended and allPlayersReady()
+    bool startMatch();                               // requires Lobby/Ended and allPlayersReady()
     bool startFreeMode(sdk::proto::RobotMode mode);  // untimed Auto/Teleop/Test execution from Lobby/Ended
     void disableFreeMode();                          // disables untimed Auto/Teleop/Test back to Lobby
-    void abortMatch();   // E-Stop + foghorn
+    void abortMatch();                               // E-Stop + foghorn
     void returnToLobby();
     void setHostJoysticks(const std::array<sdk::proto::JoystickState, 6>& joysticks);
 
     // ---- local robot IPC hook (for host player running unmodified WPILib robot code) ------
     using LocalRobotHook = std::function<void(core::match::MatchWorld& world, sdk::RobotId localRobotId,
-                                              const sdk::proto::DsState& ds, bool preTick)>;
+                                              const sdk::proto::DsState& ds, RobotHookPhase phase)>;
     void setLocalRobotHook(LocalRobotHook hook);
     void applyHostActuatorFrame(const sdk::proto::ActuatorFrame& frame);
     bool buildHostSensorFrame(sdk::proto::SensorFrame& out, bool fullFrame);
     sdk::proto::DsState hostDriverStation() const;
     sdk::RobotId hostRobotId() const { return hostRobotId_; }
 
-    // ---- observation (thread-safe) -------------------------------------------------------
-    net::LinkState linkState() const;
-    std::string roomCodeString() const;
-    std::string inviteLinkString() const;
+    // ---- observation (thread-safe, lock-free against sim/net mutex) ----------------------
+    std::shared_ptr<const HostUiState> uiState() const;
+    net::LinkState linkState() const { return uiState()->linkState; }
+    std::string roomCodeString() const { return uiState()->roomCode; }
+    std::string inviteLinkString() const { return uiState()->inviteLink; }
     bool usingRelay() const { return opts_.useRelay; }
-    std::vector<RosterMemberInfo> roster() const;
-    core::match::MatchPhase matchPhase() const;
+    std::vector<RosterMemberInfo> roster() const { return uiState()->roster; }
+    core::match::MatchPhase matchPhase() const { return uiState()->matchPhase; }
     std::shared_ptr<const sdk::ISimSnapshot> latestSnapshot() const { return snapshotSlot_.latest(); }
     std::vector<sdk::SoundCue> takeSoundCues(std::size_t maxCues = 32);
     core::match::MatchWorld& world() { return *world_; }
@@ -142,9 +162,7 @@ private:
         bool connected = true;
         std::array<std::uint8_t, 16> rejoinToken{};
         std::string robotConfigJson;
-        core::match::ManualBrain* manualBrain = nullptr;            // non-owning (owned by MatchWorld)
-        core::match::NetworkSlotActuatorSource* slotSource = nullptr;  // non-owning (owned by MatchWorld)
-        std::uint32_t lastClientSeq = 0;
+        core::match::OwnerStateSource* ownerSource = nullptr;  // non-owning (owned by MatchWorld)
     };
 
     MultiplayerHost(HostMatchRegistries reg, HostMatchOptions opts);
@@ -159,18 +177,28 @@ private:
                                                                  sdk::net::PeerId ignorePeer = 0) const;
     bool stationOccupied(sdk::proto::AllianceStation station, sdk::net::PeerId ignorePeer = 0) const;
     std::size_t activeSpectatorCount() const;
+    void resetMatchWorldLocked();
     void broadcastRosterLocked();
-    void broadcastMatchControlLocked();
+    void broadcastMatchControlLocked(bool resetWorld = false);
     void syncAllRobotSpecsToPeerLocked(sdk::net::PeerId peerId);
-    void publishWorldBroadcastLocked();
+    void syncFullEntitiesToPeerLocked(sdk::net::PeerId peerId);
+    void publishWorldBroadcastLocked(bool sendHud);
+    void refreshUiStateLocked();
     std::string encodeConfigJson(const sdk::RobotConfig& cfg) const;
 
     HostMatchRegistries reg_;
     HostMatchOptions opts_;
     sdk::SteadyWallClock defaultWallClock_;
     const sdk::IWallClock& wallClock_;
-    sdk::SoundCueQueue soundQueue_;
+    sdk::SoundCueQueue simSoundQueue_;  // written by MatchWorld & MatchController
+    sdk::SoundCueQueue uiSoundQueue_;   // drained once by host UI (never re-broadcast!)
     sdk::LatestSnapshotSlot snapshotSlot_;
+
+    mutable std::mutex joystickMutex_;
+    std::array<sdk::proto::JoystickState, 6> hostJoysticks_{};
+
+    mutable std::mutex uiStateMutex_;
+    std::shared_ptr<const HostUiState> uiState_;
 
     mutable std::mutex mutex_;
     std::unique_ptr<core::match::MatchWorld> world_;
@@ -182,7 +210,6 @@ private:
     sdk::RobotId hostRobotId_;
     bool hostReady_ = true;
     bool spectatorsEnabled_ = true;
-    std::array<sdk::proto::JoystickState, 6> hostJoysticks_{};
     core::match::ManualBrain* hostManualBrain_ = nullptr;
     LocalRobotHook localRobotHook_;
     std::string hostConfigJson_;
@@ -191,8 +218,12 @@ private:
     // Disconnected players waiting to rejoin their exact slot by rejoinToken
     std::vector<PeerSlot> disconnectedSlots_;
 
+    sdk::SimTimeUs hostNetTimeUs_ = 1'000'000;  // strictly monotonic room network clock (never resets)
+    std::uint32_t poseEpoch_ = 1;
     std::uint32_t snapshotSeq_ = 0;
+    std::string lastBroadcastGameMsg_;
     std::uint64_t ticksSinceBroadcast_ = 0;
+    std::uint64_t ticksSinceHud_ = 0;
     std::uint64_t ticksSinceUiSnapshot_ = 0;
     sdk::StoppableThread loopThread_;
 };

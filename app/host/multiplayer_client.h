@@ -1,15 +1,15 @@
 #pragma once
 
-// Qt-free multiplayer client runtime serving ALL three client roles:
-//  - SimplifiedPlayer: local predictive MatchWorld replica driven by ManualBrain + hybrid reconciliation
-//  - EmulatorPlayer: local predictive MatchWorld replica driven by local robot IPC lock-step + actuator
-//    streaming + hybrid reconciliation
-//  - Spectator: zero-physics smooth SnapshotInterpolator of all robots + all dynamic game pieces
+// Qt-free multiplayer client runtime v2 serving ALL three client roles:
+//  - EmulatorPlayer (wpiemu_app): simulates its own robot 100% locally in 1:1 lock-step with unmodified
+//    WPILib code and exact solo physics parity; streams OwnerRobotStateMsg at 50 Hz; zero RTT pullback.
+//  - SimplifiedPlayer (wpiemu_client): simulates its own robot 100% locally with ManualBrain at 200 Hz
+//    and exact solo physics parity; streams OwnerRobotStateMsg at 50 Hz; zero RTT pullback.
+//  - Spectator: zero-physics smooth cubic-Hermite + ballistic SnapshotInterpolator for all robots & game pieces.
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -43,21 +43,34 @@ struct ClientMatchOptions {
     core::match::ManualInputMap inputMap;
     std::optional<std::array<std::uint8_t, 16>> rejoinToken;
     int physicsWorkers = 1;
-    core::match::ReconcileParams ownReconcile{};
-    core::match::ReconcileParams remoteReconcile{0.01f, 0.35f, 0.50f, 0.35f, 0.017f, 0.52f};
     std::unique_ptr<net::IPacketSocket> socket;
     const sdk::IWallClock* wallClock = nullptr;
 };
 
-struct ReconciliationMetrics {
+struct ClientNetMetrics {
     std::uint64_t appliedSnapshots = 0;
-    std::uint64_t ownBlends = 0;
-    std::uint64_t ownSnaps = 0;
-    float lastOwnErrorM = 0.f;
-    float maxOwnErrorM = 0.f;
+    std::uint64_t appliedTeleports = 0;
+    std::uint64_t sentOwnerFrames = 0;
+    double rttMs = 0.0;
+    double jitterMs = 0.0;
 };
 
 enum class ClientSessionState { Connecting, Joined, Rejected, Disconnected };
+
+// Immutable UI observation snapshot so the UI thread never blocks on simulation or network locks.
+struct ClientUiState {
+    ClientSessionState sessionState = ClientSessionState::Connecting;
+    std::string statusDetail = "Connecting...";
+    sdk::RobotId assignedRobotId;
+    sdk::proto::AllianceStation assignedStation = sdk::proto::AllianceStation::Blue1;
+    std::array<std::uint8_t, 16> rejoinToken{};
+    std::string gamePluginId;
+    core::match::MatchPhase matchPhase = core::match::MatchPhase::Lobby;
+    double rttMs = 0.0;
+    sdk::RobotStartPose currentStartPose;
+    std::string lastSetupNotice;
+    std::vector<RosterMemberInfo> roster;
+};
 
 class MultiplayerClient {
 public:
@@ -68,7 +81,7 @@ public:
     MultiplayerClient(const MultiplayerClient&) = delete;
     MultiplayerClient& operator=(const MultiplayerClient&) = delete;
 
-    // Synchronous single step (for deterministic tests): polls network, steps replica if playing, streams inputs/actuators.
+    // Synchronous single step (for deterministic tests): polls network, steps local world, streams OwnerRobotStateMsg.
     void stepOnce(bool advanceSim = true);
     void startLoop();
     void stopLoop();
@@ -82,29 +95,29 @@ public:
                                   bool resetStartPose = false);
     std::vector<sdk::StartPosition> legalStartPresets() const;
     sdk::Status validateLocalStartPose(sdk::Alliance alliance, const sdk::RobotStartPose& pose) const;
-    sdk::RobotStartPose currentStartPose() const;
-    std::string lastSetupNotice() const;
+    sdk::RobotStartPose currentStartPose() const { return uiState()->currentStartPose; }
+    std::string lastSetupNotice() const { return uiState()->lastSetupNotice; }
     void clearSetupNotice();
 
     // ---- emulator client IPC hook (for EmulatorPlayer running local unmodified robot code) ---
-    using LocalRobotHook = std::function<void(core::match::MatchWorld& world, sdk::RobotId localRobotId,
-                                              const sdk::proto::DsState& ds, bool preTick)>;
+    using LocalRobotHook = MultiplayerHost::LocalRobotHook;
     void setLocalRobotHook(LocalRobotHook hook);
     void applyLocalActuatorFrame(const sdk::proto::ActuatorFrame& frame);
     bool buildLocalSensorFrame(sdk::proto::SensorFrame& out, bool fullFrame);
     sdk::proto::DsState effectiveDriverStation() const;
 
-    // ---- observation (thread-safe) -------------------------------------------------------
-    ClientSessionState sessionState() const;
-    std::string statusDetail() const;
-    sdk::RobotId assignedRobotId() const;
-    sdk::proto::AllianceStation assignedStation() const;
-    std::array<std::uint8_t, 16> rejoinToken() const;
-    std::string gamePluginId() const;
-    std::vector<RosterMemberInfo> roster() const;
-    core::match::MatchPhase matchPhase() const;
-    double rttMs() const;
-    ReconciliationMetrics reconciliationMetrics() const;
+    // ---- observation (thread-safe, lock-free against sim/net mutex) ----------------------
+    std::shared_ptr<const ClientUiState> uiState() const;
+    ClientSessionState sessionState() const { return uiState()->sessionState; }
+    std::string statusDetail() const { return uiState()->statusDetail; }
+    sdk::RobotId assignedRobotId() const { return uiState()->assignedRobotId; }
+    sdk::proto::AllianceStation assignedStation() const { return uiState()->assignedStation; }
+    std::array<std::uint8_t, 16> rejoinToken() const { return uiState()->rejoinToken; }
+    std::string gamePluginId() const { return uiState()->gamePluginId; }
+    std::vector<RosterMemberInfo> roster() const { return uiState()->roster; }
+    core::match::MatchPhase matchPhase() const { return uiState()->matchPhase; }
+    double rttMs() const { return uiState()->rttMs; }
+    ClientNetMetrics netMetrics() const;
     std::shared_ptr<const sdk::ISimSnapshot> latestSnapshot() const { return snapshotSlot_.latest(); }
     std::vector<sdk::SoundCue> takeSoundCues(std::size_t maxCues = 32);
 
@@ -118,16 +131,25 @@ private:
     void handleNetEvent(const net::ClientInboundEvent& ev);
     void handleJoinAccept(const sdk::net::JoinAcceptMsg& acc);
     void handleRobotSpecSync(const sdk::net::RobotSpecSyncMsg& spec);
+    void handleRobotRemoved(const sdk::net::RobotRemovedMsg& msg);
+    void handleMatchControl(const sdk::net::MatchControlMsg& mc);
+    void handleRobotTeleport(const sdk::net::RobotTeleportMsg& tp);
     void handleCoreSnapshot(const sdk::net::WorldCoreSnapshotMsg& snap);
+    void handleHudUpdate(const sdk::net::WorldHudUpdateMsg& hud);
+    void handleEntityLifecycle(const sdk::net::EntityLifecycleMsg& msg);
     void handleEntityChunk(const sdk::net::WorldEntityChunkMsg& chunk);
-    void applyMatchPhaseLocked(core::match::MatchPhase next);
+    void resetLocalWorldLocked();
     sdk::proto::DsState effectiveDriverStationLocked() const;
     void buildReplicaWorldLocked();
     void ensureRobotInReplicaLocked(sdk::RobotId id, sdk::proto::AllianceStation station,
                                     const std::string& name, const sdk::RobotConfig& cfg,
-                                    const std::optional<sdk::RobotStartPose>& startPose = std::nullopt);
-    void streamInputsOrActuatorsLocked();
+                                    const std::optional<sdk::RobotStartPose>& startPose = std::nullopt,
+                                    bool replaceConfigIfChanged = false);
+    void streamOwnerRobotStateLocked();
+    void appendInterpolatedEntityGroupsLocked(sdk::SimTimeUs renderHostNetTimeUs,
+                                              sdk::SimSnapshotData& out) const;
     void publishClientSnapshotLocked();
+    void refreshUiStateLocked();
 
     HostMatchRegistries reg_;
     ClientMatchOptions opts_;
@@ -135,6 +157,12 @@ private:
     const sdk::IWallClock& wallClock_;
     sdk::SoundCueQueue soundQueue_;
     sdk::LatestSnapshotSlot snapshotSlot_;
+
+    mutable std::mutex joystickMutex_;
+    std::array<sdk::proto::JoystickState, 6> localJoysticks_{};
+
+    mutable std::mutex uiStateMutex_;
+    std::shared_ptr<const ClientUiState> uiState_;
 
     mutable std::mutex mutex_;
     std::unique_ptr<net::ClientNetLink> link_;
@@ -148,7 +176,12 @@ private:
     sdk::proto::AllianceStation assignedStation_ = sdk::proto::AllianceStation::Blue1;
     std::array<std::uint8_t, 16> rejoinToken_{};
     std::string gamePluginId_;
+    std::vector<sdk::ReplicatedEntityGroupDesc> entityGroups_;
+    sdk::net::MatchTimelineWire timeline_;
     core::match::MatchPhase matchPhase_ = core::match::MatchPhase::Lobby;
+    sdk::SimTimeUs scheduledTransitionNetTimeUs_ = 0;
+    core::match::MatchPhase scheduledNextPhase_ = core::match::MatchPhase::Lobby;
+    std::uint32_t poseEpoch_ = 1;
     double phaseRemainingS_ = 0.0;
     std::string gameSpecificMessage_;
     int redScore_ = 0;
@@ -161,26 +194,21 @@ private:
     sdk::RobotStartPose currentStartPose_;
     std::string lastSetupNotice_;
 
-    // Local predictive replica (playing clients only; null for spectators)
+    // Local physics world (own robot simulated 100% locally + drivetrain-free remote collision proxies;
+    // null for watch-only spectators).
     std::unique_ptr<core::match::MatchWorld> replica_;
     core::match::ManualBrain* ownManualBrain_ = nullptr;
     LocalRobotHook localRobotHook_;
-    std::array<sdk::proto::JoystickState, 6> localJoysticks_{};
-    std::vector<sdk::net::HudNumberWire> lastHostHud_;
+    std::vector<sdk::net::HudEntryWire> lastHostHud_;
 
     std::uint32_t outFrameSeq_ = 0;
     std::uint32_t lastSnapSeq_ = 0;
     std::uint32_t pingSeq_ = 0;
-    struct OwnPoseRecord {
-        std::uint16_t seq16 = 0;
-        sdk::Pose3 pose;
-    };
-    std::deque<OwnPoseRecord> ownPoseHistory_;
     bool desiredReady_ = false;
     std::uint64_t ticksSinceStream_ = 0;
     std::uint64_t ticksSinceSnapshot_ = 0;
     std::chrono::steady_clock::time_point lastPingAt_{};
-    ReconciliationMetrics metrics_;
+    ClientNetMetrics metrics_;
     sdk::StoppableThread loopThread_;
 };
 

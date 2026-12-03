@@ -56,7 +56,10 @@ public:
 
     // Synchronous tick step (also invoked by makeHook()). Must be called from the MatchWorld owning thread.
     void onTick(core::match::MatchWorld& world, sdk::RobotId localRobotId, const sdk::proto::DsState& ds,
-                bool preTick);
+                RobotHookPhase phase);
+
+    // Resets the lock-step epoch and sends SimCommand::Reset to the robot process when the match world resets.
+    void onWorldReset(core::match::MatchWorld& world, sdk::RobotId localRobotId, const sdk::proto::DsState& ds);
 
     void stop();
 
@@ -121,10 +124,12 @@ private:
     std::uint64_t sentLoopbackRevision_ = ~std::uint64_t{0};
     std::uint32_t watchdogMs_ = sdk::proto::kDefaultWatchdogTimeoutMs;
     sdk::proto::LockstepWindow window_;
+    std::uint64_t pendingStepUs_ = 0;
     std::chrono::steady_clock::time_point tickDeadline_{};
     std::chrono::steady_clock::time_point lastDsSent_{};
     sdk::proto::DsState lastDs_{};
     bool hasLastDs_ = false;
+    bool useEventWait_ = true;
     std::uint64_t robotLoops_ = 0;
     std::string refusal_;
 
