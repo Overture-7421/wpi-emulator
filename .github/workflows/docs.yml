@@ -7,7 +7,7 @@ on:
       - "tools/**"
       - ".github/workflows/docs.yml"
   push:
-    branches: [main, feature/multiplayer-3v3]
+    branches: [main]
     paths:
       - "**/*.md"
       - "tools/**"

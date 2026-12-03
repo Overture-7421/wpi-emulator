@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, feature/multiplayer-3v3]
+    branches: [main]
     paths-ignore:
       - "**/*.md"
       - "docs/**"

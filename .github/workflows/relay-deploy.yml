@@ -1,7 +1,7 @@
 name: Relay Deploy
 
 # Independent of app CI and app releases.
-# - Push to main, users/**, or feature/multiplayer-3v3 touching relay/infra auto-deploys Dev (relay-dev).
+# - Push to main or users/** touching relay/infra auto-deploys Dev (relay-dev).
 # - Manual workflow_dispatch can deploy Dev from any branch or promote/rollback Prod from main only (relay-prod).
 
 on:
@@ -9,7 +9,6 @@ on:
     branches:
       - main
       - "users/**"
-      - feature/multiplayer-3v3
     paths:
       - "relay/**"
       - "infra/relay/**"

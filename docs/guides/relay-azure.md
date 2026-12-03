@@ -55,8 +55,9 @@ Default ACI sizing (`1 vCPU / 1 GB RAM` Dev, `1 vCPU / 1.5 GB RAM` Prod) support
 
 ## Deploying and rolling back
 
-- **Dev (test):** Push changes touching `relay/**` or `infra/relay/**` to `main`, `users/**`, or the
-  working branch. Deploys queue per environment and run `WpiEmu.Relay.Probe` against the deployed FQDN.
+- **Dev (test):** Push changes touching `relay/**` or `infra/relay/**` to `main` or `users/**` (or
+  trigger manually from any branch). Deploys queue per environment and run `WpiEmu.Relay.Probe`
+  against the deployed FQDN.
 - **Production:** Manually run **Relay Deploy** on `main` with `environment = prod` and approve the
   `relay-prod` Environment gate.
 - **Rollback:** Manually run **Relay Deploy** supplying a prior pinned `sha256:...` value in
