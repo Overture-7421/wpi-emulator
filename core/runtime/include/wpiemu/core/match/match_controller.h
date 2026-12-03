@@ -60,7 +60,8 @@ public:
     bool active() const { return phase_ != MatchPhase::Lobby && phase_ != MatchPhase::Ended; }
     bool eStopped() const { return eStopped_; }
     double phaseRemainingS() const;
-    // WPILib DriverStation.getMatchTime() value: seconds remaining in Auto or Teleop, -1 otherwise.
+    // Seconds remaining in the active timed match segment (Auto, Gap, or Teleop), or -1 outside a match.
+    // Staying nonnegative across the Auto->Teleop Gap matches solo Practice so game plugins preserve Auto scores.
     double periodRemainingS() const;
 
     // Composes the DsState for one robot at the current match phase.

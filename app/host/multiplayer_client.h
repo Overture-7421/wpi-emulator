@@ -111,6 +111,7 @@ private:
     void handleCoreSnapshot(const sdk::net::WorldCoreSnapshotMsg& snap);
     void handleEntityChunk(const sdk::net::WorldEntityChunkMsg& chunk);
     void applyMatchPhaseLocked(core::match::MatchPhase next);
+    sdk::proto::DsState effectiveDriverStationLocked() const;
     void buildReplicaWorldLocked();
     void ensureRobotInReplicaLocked(sdk::RobotId id, sdk::proto::AllianceStation station,
                                     const std::string& name, const sdk::RobotConfig& cfg);

@@ -193,8 +193,7 @@ bool MultiplayerClient::buildLocalSensorFrame(proto::SensorFrame& out, bool full
     return replica_->buildSensorFrameFor(assignedRobotId_, out, fullFrame);
 }
 
-proto::DsState MultiplayerClient::effectiveDriverStation() const {
-    std::lock_guard lock(mutex_);
+proto::DsState MultiplayerClient::effectiveDriverStationLocked() const {
     proto::DsState ds;
     ds.dsAttached = (state_ == ClientSessionState::Joined);
     ds.fmsAttached = (matchPhase_ != core::match::MatchPhase::Lobby);
@@ -204,6 +203,10 @@ proto::DsState MultiplayerClient::effectiveDriverStation() const {
     if (matchPhase_ == core::match::MatchPhase::Auto) {
         ds.enabled = true;
         ds.mode = proto::RobotMode::Autonomous;
+        ds.matchTimeS = phaseRemainingS_;
+    } else if (matchPhase_ == core::match::MatchPhase::Gap) {
+        ds.enabled = false;
+        ds.mode = proto::RobotMode::Teleop;
         ds.matchTimeS = phaseRemainingS_;
     } else if (matchPhase_ == core::match::MatchPhase::Teleop) {
         ds.enabled = true;
@@ -216,6 +219,11 @@ proto::DsState MultiplayerClient::effectiveDriverStation() const {
         ds.matchTimeS = -1.0;
     }
     return ds;
+}
+
+proto::DsState MultiplayerClient::effectiveDriverStation() const {
+    std::lock_guard lock(mutex_);
+    return effectiveDriverStationLocked();
 }
 
 ClientSessionState MultiplayerClient::sessionState() const {
@@ -691,21 +699,8 @@ void MultiplayerClient::stepOnce(bool advanceSim) {
         (void)link_->sendToHost(ClockPingMsg{++pingSeq_, wallUs});
     }
 
-    auto buildLocalDs = [&]() {
-        proto::DsState ds;
-        ds.dsAttached = (state_ == ClientSessionState::Joined);
-        ds.fmsAttached = (matchPhase_ != core::match::MatchPhase::Lobby);
-        ds.station = assignedStation_;
-        ds.gameSpecificMessage = gameSpecificMessage_;
-        ds.joysticks = localJoysticks_;
-        ds.enabled = (matchPhase_ == core::match::MatchPhase::Auto || matchPhase_ == core::match::MatchPhase::Teleop);
-        ds.mode = (matchPhase_ == core::match::MatchPhase::Auto) ? proto::RobotMode::Autonomous : proto::RobotMode::Teleop;
-        ds.matchTimeS = ds.enabled ? phaseRemainingS_ : -1.0;
-        return ds;
-    };
-
     if (replica_ && assignedRobotId_.valid() && localRobotHook_) {
-        localRobotHook_(*replica_, assignedRobotId_, buildLocalDs(), /*preTick=*/true);
+        localRobotHook_(*replica_, assignedRobotId_, effectiveDriverStationLocked(), /*preTick=*/true);
     }
 
     if (!advanceSim) return;
@@ -731,7 +726,7 @@ void MultiplayerClient::stepOnce(bool advanceSim) {
         }
 
         // Update own DS state from host match phase (real-time, never paused)
-        const proto::DsState ds = buildLocalDs();
+        const proto::DsState ds = effectiveDriverStationLocked();
         (void)replica_->setRobotDriverStation(assignedRobotId_, ds);
         replica_->tick();
         if (localRobotHook_) localRobotHook_(*replica_, assignedRobotId_, ds, /*preTick=*/false);

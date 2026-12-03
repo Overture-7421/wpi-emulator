@@ -96,7 +96,9 @@ double MatchController::phaseRemainingS() const {
 }
 
 double MatchController::periodRemainingS() const {
-    if (phase_ == MatchPhase::Auto || phase_ == MatchPhase::Teleop) return phaseRemainingS();
+    if (phase_ == MatchPhase::Auto || phase_ == MatchPhase::Gap || phase_ == MatchPhase::Teleop) {
+        return phaseRemainingS();
+    }
     return -1.0;
 }
 

@@ -169,6 +169,71 @@ TEST_CASE("MatchController runs full Practice timeline with sound cues and disco
     CHECK(sounds.cues[0] == sdk::sound_cue::kMatchStopped);
 }
 
+TEST_CASE("2026 REBUILT preserves Auto score across the Auto-to-Teleop Gap") {
+    TestRegistries reg;
+    RecordingSoundSink sounds;
+    core::match::MatchWorldParts parts;
+    parts.world = core::physics::createBox3dWorld();
+    parts.mechanisms = &reg.mechanisms;
+    parts.drivetrains = &reg.drivetrains;
+    parts.tireModels = &reg.tireModels;
+    parts.plugins = &reg.plugins;
+    parts.gamePluginId = "game_2026";
+    parts.sounds = &sounds;
+    auto mw = core::match::MatchWorld::build(std::move(parts)).value();
+
+    core::match::RobotSpawnSpec spec;
+    spec.displayName = "RedScorer";
+    spec.station = sdk::proto::AllianceStation::Red1;
+    spec.config = makeSwerveRobot(true);
+    spec.isLocal = true;
+    const auto rid = mw->addRobot(std::move(spec)).value();
+
+    core::match::MatchTimelineConfig tl;
+    tl.countdownSeconds = 0.05;
+    tl.autoSeconds = 1.0;
+    tl.gapSeconds = 0.5;
+    tl.teleopSeconds = 1.0;
+    core::match::MatchController ctrl(tl, &sounds);
+    ctrl.startMatch(mw->clock().simTimeUs());
+
+    auto stepTicks = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            const std::string gmsg = mw->gameSpecificMessage().value_or(std::string{});
+            mw->setRobotDriverStation(rid, ctrl.dsForRobot(sdk::proto::AllianceStation::Red1, true, gmsg));
+            mw->tick();
+            ctrl.step(mw->clock().fixedStepUs(), mw->clock().simTimeUs());
+        }
+    };
+
+    // Enter Auto (past 0.05 s countdown)
+    stepTicks(15);
+    REQUIRE(ctrl.phase() == core::match::MatchPhase::Auto);
+
+    // Drop 3 fuel balls directly above the Red hub opening so they score during Auto
+    // (Red hub center x = 11.915 m, y = 4.035 m, opening height ~1.83 m)
+    std::vector<sdk::ReplicatedEntity> drop = {
+        {901, 0, {11.915f, 4.035f, 2.15f}, {0.f, 0.f, -2.5f}, false},
+        {902, 0, {11.850f, 4.035f, 2.30f}, {0.f, 0.f, -2.5f}, false},
+        {903, 0, {11.980f, 4.035f, 2.45f}, {0.f, 0.f, -2.5f}, false},
+    };
+    mw->reconcileEntities(drop, false, 1.0f, 0.01f);
+
+    // Step until Auto ends and we are inside Gap
+    stepTicks(200);
+    REQUIRE(ctrl.phase() == core::match::MatchPhase::Gap);
+    const int autoRedScore = mw->gameState()->allianceScores().first;
+    REQUIRE(autoRedScore >= 1);
+    CHECK(ctrl.dsForRobot(sdk::proto::AllianceStation::Red1, true).matchTimeS >= 0.0);
+
+    // Step through the rest of Gap into Teleop: Auto score must NOT be wiped!
+    stepTicks(120);
+    REQUIRE(ctrl.phase() == core::match::MatchPhase::Teleop);
+    CHECK(mw->gameState()->allianceScores().first == autoRedScore);
+    // Match result chime must not fire prematurely during Gap
+    CHECK(std::find(sounds.cues.begin(), sounds.cues.end(), sdk::sound_cue::kMatchResult) == sounds.cues.end());
+}
+
 TEST_CASE("MatchWorld runs 2v3 and 3v3 offline matches with robot-vs-robot contact and plain field") {
     TestRegistries reg;
     core::match::MatchWorldParts parts;
