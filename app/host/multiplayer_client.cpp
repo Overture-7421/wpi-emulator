@@ -565,8 +565,16 @@ void MultiplayerClient::handleCoreSnapshot(const WorldCoreSnapshotMsg& snap) {
                 }
             }
         } else {
-            (void)replica_->reconcileRobot(rw.robotId, target, rw.linearVelocity, rw.angularVelocity,
-                                           opts_.remoteReconcile);
+            // Remote robots in the client replica are steered smoothly via traction-limited forces inside
+            // stepOnce() so we never teleport a remote robot into our own robot's collider (which causes
+            // explosive Baumgarte bounce). Still sync mechanism positions and snap when far away & clear.
+            const Pose3 localOwn = replica_->poseOf(assignedRobotId_);
+            const float distToOwn = std::hypot(target.position.x - localOwn.position.x,
+                                               target.position.y - localOwn.position.y);
+            if (distToOwn > 1.35f) {
+                (void)replica_->reconcileRobot(rw.robotId, target, rw.linearVelocity, rw.angularVelocity,
+                                               opts_.remoteReconcile);
+            }
             replica_->applyReplicatedMechanismPositions(rw.robotId, rw.mechanismPositions);
         }
     }
@@ -787,13 +795,20 @@ void MultiplayerClient::publishClientSnapshotLocked() {
                     : interpolator_.latestCore()->hostSimTimeUs;
             WorldCoreSnapshotMsg sampled;
             if (interpolator_.sampleCore(renderHostTimeUs, sampled)) {
+                const Pose3 ownPose = replica_->poseOf(assignedRobotId_);
                 for (RobotSnapshot& rs : d.robots) {
                     if (rs.id == assignedRobotId_) continue;
                     for (const RobotStateWire& rw : sampled.robots) {
                         if (rw.robotId != rs.id) continue;
-                        rs.chassis.pose = rw.pose;
-                        rs.chassis.linearVelocity = rw.linearVelocity;
-                        rs.chassis.angularVelocity = rw.angularVelocity;
+                        // During bumper-to-bumper contact with our own robot, render the replica's Box3D
+                        // non-penetrating pose; when separated, render the smooth interpolated host pose.
+                        const float distToOwn = std::hypot(rs.chassis.pose.position.x - ownPose.position.x,
+                                                           rs.chassis.pose.position.y - ownPose.position.y);
+                        if (distToOwn > 1.25f) {
+                            rs.chassis.pose = rw.pose;
+                            rs.chassis.linearVelocity = rw.linearVelocity;
+                            rs.chassis.angularVelocity = rw.angularVelocity;
+                        }
                         const std::size_t nw = std::min(rs.wheels.size(), rw.wheelSteerRad.size());
                         for (std::size_t i = 0; i < nw; ++i) {
                             rs.wheels[i].steerAngleRad = rw.wheelSteerRad[i];
@@ -894,8 +909,8 @@ void MultiplayerClient::stepOnce(bool advanceSim) {
     if (!advanceSim) return;
 
     if (replica_ && assignedRobotId_.valid()) {
-        // Keep remote robot physics bodies tracking the smooth interpolated trajectory so they don't brake
-        // via tire friction between 50 Hz network packets (preserving smooth robot-vs-robot contact too).
+        // Steer remote robot physics bodies toward the host trajectory via traction-limited forces
+        // (never close-range setPose teleports) so bumper-to-bumper contact stays damped and realistic.
         if (interpolator_.hasSnapshot()) {
             const auto nowWallUs = std::chrono::duration_cast<std::chrono::microseconds>(
                                        wallClock_.now().time_since_epoch())
@@ -907,7 +922,8 @@ void MultiplayerClient::stepOnce(bool advanceSim) {
             if (interpolator_.sampleCore(physHostTimeUs, sampled)) {
                 for (const RobotStateWire& rw : sampled.robots) {
                     if (rw.robotId != assignedRobotId_ && replica_->bodyOf(rw.robotId).valid()) {
-                        replica_->setRobotPoseAndVelocity(rw.robotId, rw.pose, rw.linearVelocity, rw.angularVelocity);
+                        replica_->driveRobotTowardTarget(rw.robotId, rw.pose, rw.linearVelocity, rw.angularVelocity,
+                                                         /*allowFarSnap=*/true);
                     }
                 }
             }

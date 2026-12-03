@@ -149,6 +149,11 @@ public:
     void applyReplicatedMechanismPositions(sdk::RobotId id, std::span<const float> positions);
     void setRobotPoseAndVelocity(sdk::RobotId id, const sdk::Pose3& pose, const sdk::Vec3& linearVel,
                                  const sdk::Vec3& angularVel);
+    // Drives a robot's dynamic Box3D body toward a target pose/velocity using FRC traction-limited forces
+    // and torques (never infinite-mass velocity overwrites or close-range teleports), preserving inelastic
+    // bumper-to-bumper robot collisions.
+    void driveRobotTowardTarget(sdk::RobotId id, const sdk::Pose3& targetPose, const sdk::Vec3& targetLinearVel,
+                                const sdk::Vec3& targetAngularVel, bool allowFarSnap = false);
     ReconcileResult reconcileRobot(sdk::RobotId id, const sdk::Pose3& targetPose,
                                    const sdk::Vec3& targetLinearVel, const sdk::Vec3& targetAngularVel,
                                    const ReconcileParams& params = {});

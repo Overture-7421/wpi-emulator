@@ -1281,3 +1281,131 @@ TEST_CASE("Remote EmulatorClient intakes and shoots fuel on host with TorqueCurr
     const std::uint16_t heldAfterShoot = host->world().gameState()->robotHeldPieceCount(botId);
     CHECK(heldAfterShoot < heldAfterIntake);  // remote robot successfully launched fuel on the host!
 }
+
+TEST_CASE("Head-on robot-vs-robot collision in multiplayer is damped (no ping-pong elastic bounce)") {
+    E2ERegistries reg;
+    ManualWallClock clock;
+    net::NetworkImpairment imp;
+    imp.oneWayLatency = std::chrono::milliseconds{30};  // 60 ms RTT
+    imp.seed = 777;
+    net::ImpairedPacketHub hub(clock, imp);
+
+    const sdk::RobotConfig bot = makeSwerveBot();
+
+    // 1. Offline baseline: two robots driving head-on at each other
+    float offlineMaxRebound = 0.f;
+    {
+        core::match::MatchWorldParts parts;
+        parts.world = core::physics::createBox3dWorld();
+        parts.mechanisms = &reg.mechanisms;
+        parts.drivetrains = &reg.drivetrains;
+        parts.tireModels = &reg.tireModels;
+        parts.fallbackField = [](sdk::IPhysicsWorld& w) { return sdk::createDefaultField(w); };
+        auto mw = core::match::MatchWorld::build(std::move(parts)).value();
+
+        core::match::RobotSpawnSpec sA;
+        sA.station = sdk::proto::AllianceStation::Blue1;
+        sA.config = bot;
+        sA.startPose = sdk::RobotStartPose{5.0f, 4.0f, 0.0f};
+        core::match::RobotSpawnSpec sB;
+        sB.station = sdk::proto::AllianceStation::Red1;
+        sB.config = bot;
+        sB.startPose = sdk::RobotStartPose{7.0f, 4.0f, sdk::kPiF};
+        const auto idA = mw->addRobot(std::move(sA)).value();
+        const auto idB = mw->addRobot(std::move(sB)).value();
+        sdk::proto::DsState ds;
+        ds.enabled = true;
+        ds.mode = sdk::proto::RobotMode::Teleop;
+        mw->setRobotDriverStation(idA, ds);
+        mw->setRobotDriverStation(idB, ds);
+        const char* wheels[4] = {"fl", "fr", "bl", "br"};
+        for (int t = 0; t < 160; ++t) {
+            for (const char* wn : wheels) {
+                mw->hubOf(idA)->setDirectSlotVoltage({sdk::slot_owner::kDrivetrain, std::string(wn) + ".drive"}, 10.0);
+                mw->hubOf(idB)->setDirectSlotVoltage({sdk::slot_owner::kDrivetrain, std::string(wn) + ".drive"}, 10.0);
+            }
+            mw->tick();
+            const float vA = mw->linearVelocityOf(idA).x;
+            const float vB = mw->linearVelocityOf(idB).x;
+            offlineMaxRebound = std::max(offlineMaxRebound, std::max(-vA, vB));
+        }
+    }
+
+    // 2. Networked Host vs EmulatorClient driving head-on at 60 ms RTT!
+    HostMatchOptions hopts;
+    hopts.appVersion = "1.0.0";
+    hopts.hostDisplayName = "HostBot";
+    hopts.hostStation = sdk::proto::AllianceStation::Blue1;
+    hopts.hostStartPose = sdk::RobotStartPose{7.2f, 4.0f, 0.0f};
+    hopts.hostRobotConfig = bot;
+    hopts.gamePluginId = "";
+    hopts.timeline = {0.05, 0.05, 0.0, 10.0};
+    hopts.socket = hub.bind("10.0.12.1", 7970);
+    hopts.wallClock = &clock;
+    auto host = MultiplayerHost::create(reg.view(), std::move(hopts)).value();
+
+    const auto invite = net::InviteLink::parse(host->inviteLinkString()).value();
+    ClientMatchOptions copts;
+    copts.invite = invite;
+    copts.appVersion = "1.0.0";
+    copts.displayName = "ClientBot";
+    copts.role = sdk::net::ClientRole::EmulatorPlayer;
+    copts.preferredAlliance = sdk::Alliance::Red;
+    copts.preferredStartPose = sdk::RobotStartPose{9.3f, 4.0f, sdk::kPiF};
+    copts.robotConfig = bot;
+    copts.socket = hub.bind("10.0.12.2", 7971);
+    copts.wallClock = &clock;
+    auto emu = MultiplayerClient::create(reg.view(), std::move(copts)).value();
+
+    for (int i = 0; i < 160 && emu->sessionState() != ClientSessionState::Joined; ++i) {
+        clock.advance(std::chrono::milliseconds{10});
+        host->stepOnce(false);
+        emu->stepOnce(false);
+    }
+    REQUIRE(emu->sessionState() == ClientSessionState::Joined);
+    emu->setReady(true);
+    for (int i = 0; i < 60 && !host->allPlayersReady(); ++i) {
+        clock.advance(std::chrono::milliseconds{10});
+        host->stepOnce(false);
+        emu->stepOnce(false);
+    }
+    REQUIRE(host->startMatch());
+    for (int i = 0; i < 30; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        emu->stepOnce(true);
+    }
+
+    const sdk::RobotId hostId = host->hostRobotId();
+    const sdk::RobotId clientId = emu->assignedRobotId();
+    const char* wheels[4] = {"fl", "fr", "bl", "br"};
+    float netHostMaxRebound = 0.f;
+    float netClientMaxRebound = 0.f;
+    float netClientLocalMaxRebound = 0.f;
+    float minSep = 999.f;
+    float maxBounceSep = 0.f;
+    bool collided = false;
+    for (int t = 0; t < 300; ++t) {
+        for (const char* wn : wheels) {
+            host->world().hubOf(hostId)->setDirectSlotVoltage({sdk::slot_owner::kDrivetrain, std::string(wn) + ".drive"}, 12.0);
+            emu->replicaWorld()->hubOf(clientId)->setDirectSlotVoltage({sdk::slot_owner::kDrivetrain, std::string(wn) + ".drive"}, 12.0);
+        }
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        emu->stepOnce(true);
+        const float sep = std::abs(host->world().poseOf(clientId).position.x - host->world().poseOf(hostId).position.x);
+        minSep = std::min(minSep, sep);
+        if (sep < 0.85f) collided = true;
+        if (collided) maxBounceSep = std::max(maxBounceSep, sep);
+        netHostMaxRebound = std::max(netHostMaxRebound, -host->world().linearVelocityOf(hostId).x);
+        netClientMaxRebound = std::max(netClientMaxRebound, host->world().linearVelocityOf(clientId).x);
+        netClientLocalMaxRebound = std::max(netClientLocalMaxRebound, emu->replicaWorld()->linearVelocityOf(clientId).x);
+    }
+
+    REQUIRE(collided);
+    CHECK(offlineMaxRebound < 0.75f);
+    CHECK(netHostMaxRebound < 1.0f);
+    CHECK(netClientMaxRebound < 1.0f);
+    CHECK(netClientLocalMaxRebound < 1.0f);
+    CHECK(maxBounceSep < 1.05f);
+}

@@ -687,21 +687,11 @@ void MatchWorld::stepRobotPrePhysics(RobotSlot& r, double dt) {
         }
     }
 
-    // 3. Drivetrain (or host-physics-safe kinematic velocity tracking for remote EmulatorPlayer)
+    // 3. Drivetrain (or host-physics-safe traction-limited force tracking for remote EmulatorPlayer)
     double drivetrainCurrentA = 0.0;
     if (useKinematicDrive) {
-        const Pose3 curPose = world_->pose(r.chassis.body);
-        const Vec3 curVel = world_->linearVelocity(r.chassis.body);
-        const Vec3 curAngVel = world_->angularVelocity(r.chassis.body);
-        const Vec3 posErr = r.actuatorOut.targetPose.position - curPose.position;
-        const float desVx = std::clamp(r.actuatorOut.targetLinearVelocity.x + posErr.x * 8.0f, -7.5f, 7.5f);
-        const float desVy = std::clamp(r.actuatorOut.targetLinearVelocity.y + posErr.y * 8.0f, -7.5f, 7.5f);
-        const float yawErr = static_cast<float>(wrapAngleRad(
-            static_cast<double>(r.actuatorOut.targetPose.rotation.yaw()) -
-            static_cast<double>(curPose.rotation.yaw())));
-        const float desWz = std::clamp(r.actuatorOut.targetAngularVelocity.z + yawErr * 10.0f, -16.0f, 16.0f);
-        world_->setLinearVelocity(r.chassis.body, {desVx, desVy, curVel.z});
-        world_->setAngularVelocity(r.chassis.body, {curAngVel.x, curAngVel.y, desWz});
+        driveRobotTowardTarget(r.id, r.actuatorOut.targetPose, r.actuatorOut.targetLinearVelocity,
+                               r.actuatorOut.targetAngularVelocity, /*allowFarSnap=*/false);
     } else if (r.drivetrain) {
         r.replicatedWheelSteer.clear();
         r.replicatedWheelSpin.clear();
@@ -860,6 +850,85 @@ void MatchWorld::setRobotPoseAndVelocity(RobotId id, const Pose3& pose, const Ve
     world_->setPose(r->chassis.body, pose);
     world_->setLinearVelocity(r->chassis.body, linearVel);
     world_->setAngularVelocity(r->chassis.body, angularVel);
+}
+
+void MatchWorld::driveRobotTowardTarget(RobotId id, const Pose3& targetPose, const Vec3& targetLinearVel,
+                                        const Vec3& targetAngularVel, bool allowFarSnap) {
+    RobotSlot* r = findSlot(id);
+    if (!r || !r->chassis.body.valid()) return;
+
+    const Pose3 curPose = world_->pose(r->chassis.body);
+    const Vec3 curVel = world_->linearVelocity(r->chassis.body);
+    const Vec3 curAngVel = world_->angularVelocity(r->chassis.body);
+
+    Vec3 posErr{targetPose.position.x - curPose.position.x, targetPose.position.y - curPose.position.y, 0.f};
+    const float errDist = std::hypot(posErr.x, posErr.y);
+
+    // Optional snap when very far away (e.g. lobby teleport) ONLY if target is clear of every other robot.
+    if (allowFarSnap && errDist > 1.0f) {
+        bool targetClear = true;
+        for (const auto& other : slots_) {
+            if (!other || other->id == id || !other->chassis.body.valid()) continue;
+            const Vec3 op = world_->pose(other->chassis.body).position;
+            if (std::hypot(targetPose.position.x - op.x, targetPose.position.y - op.y) < 1.15f) {
+                targetClear = false;
+                break;
+            }
+        }
+        if (targetClear) {
+            Pose3 snapped = targetPose;
+            snapped.position.z = curPose.position.z;
+            world_->setPose(r->chassis.body, snapped);
+            world_->setLinearVelocity(r->chassis.body, {targetLinearVel.x, targetLinearVel.y, curVel.z});
+            world_->setAngularVelocity(r->chassis.body, {curAngVel.x, curAngVel.y, targetAngularVel.z});
+            return;
+        }
+    }
+
+    // Never let position-lag spring error push deeper into an adjacent robot's bumper during contact.
+    for (const auto& other : slots_) {
+        if (!other || other->id == id || !other->chassis.body.valid()) continue;
+        const Vec3 op = world_->pose(other->chassis.body).position;
+        const float dx = op.x - curPose.position.x;
+        const float dy = op.y - curPose.position.y;
+        const float d = std::hypot(dx, dy);
+        if (d > 1e-4f && d < 1.15f) {
+            const float nx = dx / d;
+            const float ny = dy / d;
+            const float into = posErr.x * nx + posErr.y * ny;
+            if (into > 0.f) {
+                posErr.x -= nx * into;
+                posErr.y -= ny * into;
+            }
+        }
+    }
+
+    const float desVx = std::clamp(targetLinearVel.x + posErr.x * 4.0f, -6.5f, 6.5f);
+    const float desVy = std::clamp(targetLinearVel.y + posErr.y * 4.0f, -6.5f, 6.5f);
+    const float yawErr = static_cast<float>(wrapAngleRad(
+        static_cast<double>(targetPose.rotation.yaw()) - static_cast<double>(curPose.rotation.yaw())));
+    const float desWz = std::clamp(targetAngularVel.z + yawErr * 6.0f, -12.0f, 12.0f);
+
+    const float mass = std::max(10.f, r->chassis.baseMass.massKg);
+    constexpr float kTauS = 0.035f;
+    float fx = mass * (desVx - curVel.x) / kTauS;
+    float fy = mass * (desVy - curVel.y) / kTauS;
+    // Cap horizontal tracking force to realistic FRC carpet tire traction (~1.15 g).
+    const float fMax = 1.15f * mass * 9.81f;
+    const float fMag = std::hypot(fx, fy);
+    if (fMag > fMax && fMag > 1e-4f) {
+        const float s = fMax / fMag;
+        fx *= s;
+        fy *= s;
+    }
+    world_->applyForceToCenter(r->chassis.body, {fx, fy, 0.f});
+
+    const float sx = r->config ? std::max(0.3f, r->config->chassis.sizeM.x) : 0.75f;
+    const float sy = r->config ? std::max(0.3f, r->config->chassis.sizeM.y) : 0.75f;
+    const float iz = std::max(1.5f, mass * (sx * sx + sy * sy) / 12.0f);
+    const float tMax = fMax * 0.45f;
+    const float tz = std::clamp(iz * (desWz - curAngVel.z) / kTauS, -tMax, tMax);
+    world_->applyTorque(r->chassis.body, {0.f, 0.f, tz});
 }
 
 ReconcileResult MatchWorld::reconcileRobot(RobotId id, const Pose3& targetPose, const Vec3& targetLinearVel,
