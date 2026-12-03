@@ -111,6 +111,8 @@ public:
     QString hostStatusText() const;
     bool allPlayersReady() const;
     bool startMatch();
+    bool startFreeMode(sdk::proto::RobotMode mode);
+    void disableFreeMode();
     void abortMatch();
     void returnToLobby();
     void setSpectatorsEnabled(bool enabled);
@@ -185,6 +187,8 @@ private:
     bool hostUsesBuiltInRelay_ = false;
     bool clientReady_ = false;
     bool wasActive_ = false;
+    bool lastAllReady_ = false;
+    core::match::MatchPhase lastEmittedPhase_ = core::match::MatchPhase::Lobby;
     const sdk::ISimSnapshot* lastPublishedSnap_ = nullptr;
     int uiEmitDivider_ = 0;
     QTimer pollTimer_;

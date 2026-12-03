@@ -167,6 +167,34 @@ TEST_CASE("MatchController runs full Practice timeline with sound cues and disco
     CHECK(ctrl.eStopped());
     REQUIRE(sounds.cues.size() == 1);
     CHECK(sounds.cues[0] == sdk::sound_cue::kMatchStopped);
+
+    // Untimed free-play Auto / Teleop / Test modes: stay enabled indefinitely (matchTimeS == -1) until Disable or E-Stop.
+    sounds.cues.clear();
+    ctrl.returnToLobby();
+    ctrl.startFreeMode(sdk::proto::RobotMode::Autonomous, now);
+    CHECK(ctrl.phase() == core::match::MatchPhase::FreeAuto);
+    CHECK(ctrl.active());
+    ctrl.step(sdk::secondsToUs(60.0), now + sdk::secondsToUs(60.0));  // never expires
+    CHECK(ctrl.phase() == core::match::MatchPhase::FreeAuto);
+    const auto freeAutoDs = ctrl.dsForRobot(sdk::proto::AllianceStation::Blue1, true);
+    CHECK(freeAutoDs.enabled);
+    CHECK(freeAutoDs.mode == sdk::proto::RobotMode::Autonomous);
+    CHECK(freeAutoDs.matchTimeS == doctest::Approx(-1.0));
+    CHECK(sounds.cues.empty());
+
+    ctrl.disableFreeMode();
+    CHECK(ctrl.phase() == core::match::MatchPhase::Lobby);
+    CHECK_FALSE(ctrl.active());
+    CHECK(sounds.cues.empty());
+
+    ctrl.startFreeMode(sdk::proto::RobotMode::Teleop, now);
+    CHECK(ctrl.phase() == core::match::MatchPhase::FreeTeleop);
+    CHECK(ctrl.dsForRobot(sdk::proto::AllianceStation::Red1, true).mode == sdk::proto::RobotMode::Teleop);
+    CHECK(ctrl.dsForRobot(sdk::proto::AllianceStation::Red1, true).enabled);
+    ctrl.abortMatch(now);
+    CHECK(ctrl.phase() == core::match::MatchPhase::Ended);
+    REQUIRE(sounds.cues.size() == 1);
+    CHECK(sounds.cues[0] == sdk::sound_cue::kMatchStopped);
 }
 
 TEST_CASE("2026 REBUILT preserves Auto score across the Auto-to-Teleop Gap") {

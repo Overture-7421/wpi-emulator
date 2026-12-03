@@ -104,6 +104,8 @@ public:
     bool kickPeer(sdk::net::PeerId peerId);
     bool allPlayersReady() const;
     bool startMatch();   // requires Lobby/Ended and allPlayersReady()
+    bool startFreeMode(sdk::proto::RobotMode mode);  // untimed Auto/Teleop/Test execution from Lobby/Ended
+    void disableFreeMode();                          // disables untimed Auto/Teleop/Test back to Lobby
     void abortMatch();   // E-Stop + foghorn
     void returnToLobby();
     void setHostJoysticks(const std::array<sdk::proto::JoystickState, 6>& joysticks);

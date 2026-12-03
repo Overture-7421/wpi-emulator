@@ -204,6 +204,10 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
         auto* dsPanel = runPage->driverStationPanel();
         QObject::connect(dsPanel, &runview::DriverStationPanel::hostStartMatchRequested, &mp,
                          &MultiplayerPanelModel::startMatch);
+        QObject::connect(dsPanel, &runview::DriverStationPanel::hostStartFreeModeRequested, &mp,
+                         &MultiplayerPanelModel::startFreeMode);
+        QObject::connect(dsPanel, &runview::DriverStationPanel::hostDisableFreeModeRequested, &mp,
+                         &MultiplayerPanelModel::disableFreeMode);
         QObject::connect(dsPanel, &runview::DriverStationPanel::hostEStopMatchRequested, &mp,
                          &MultiplayerPanelModel::abortMatch);
         QObject::connect(dsPanel, &runview::DriverStationPanel::hostReturnToLobbyRequested, &mp,
@@ -240,15 +244,16 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
             const auto phase = mp.matchPhase();
             const bool matchActive =
                 phase != core::match::MatchPhase::Lobby && phase != core::match::MatchPhase::Ended;
-            const bool enabled =
-                phase == core::match::MatchPhase::Auto || phase == core::match::MatchPhase::Teleop;
+            const bool enabled = core::match::isEnabledPhase(phase);
 
             runview::RemoteDriverStationState rs;
             rs.phaseName = QString::fromLatin1(core::match::matchPhaseName(phase));
             rs.phaseRemainingS = mp.phaseRemainingS();
             rs.matchActive = matchActive;
             rs.robotEnabled = enabled;
-            rs.isAuto = (phase == core::match::MatchPhase::Auto);
+            rs.isAuto = (phase == core::match::MatchPhase::Auto || phase == core::match::MatchPhase::FreeAuto);
+            rs.isTest = (phase == core::match::MatchPhase::FreeTest);
+            rs.isFreePlay = core::match::isFreePlayPhase(phase);
             rs.allPlayersReady = mp.allPlayersReady();
             rs.localReady = mp.clientReady();
             rs.isSpectator = false;

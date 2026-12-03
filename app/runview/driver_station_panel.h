@@ -36,11 +36,13 @@ enum class DriverStationPresentation {
 
 // Live server-authoritative match state reflected in multiplayer DS presentations.
 struct RemoteDriverStationState {
-    QString phaseName;        // "Lobby", "Countdown", "Auto", "Gap", "Teleop", "Ended"
+    QString phaseName;        // "Lobby", "Countdown", "Auto", "Gap", "Teleop", "Ended", "Auto (Free)", "Teleop (Free)", "Test (Free)"
     double phaseRemainingS = 0.0;
     bool matchActive = false;
     bool robotEnabled = false;
     bool isAuto = false;
+    bool isTest = false;
+    bool isFreePlay = false;
     bool allPlayersReady = false;
     bool localReady = false;
     bool isSpectator = false;
@@ -80,6 +82,8 @@ signals:
     // Match phase and remaining time ("Teleop  2:15"); empty when no Practice match is running.
     void matchClockChanged(const QString& text);
     void hostStartMatchRequested();
+    void hostStartFreeModeRequested(wpiemu::sdk::proto::RobotMode mode);
+    void hostDisableFreeModeRequested();
     void hostEStopMatchRequested();
     void hostReturnToLobbyRequested();
     void clientReadyToggled(bool ready);
@@ -93,6 +97,7 @@ private:
     DriverStationModel& model_;
     JoystickManager& joysticks_;
     DriverStationPresentation presentation_ = DriverStationPresentation::Solo;
+    DsMode hostSelectedMode_ = DsMode::Practice;
     RemoteDriverStationState remoteState_;
 
     QLabel* titleLabel_ = nullptr;

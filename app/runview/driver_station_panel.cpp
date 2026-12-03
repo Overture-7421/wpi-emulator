@@ -308,8 +308,18 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
         if (presentation_ == DriverStationPresentation::MultiplayerHost) {
             if (remoteState_.phaseName == QLatin1String("Ended")) {
                 emit hostReturnToLobbyRequested();
+            } else if (remoteState_.isFreePlay) {
+                emit hostDisableFreeModeRequested();
             } else if (!remoteState_.matchActive) {
-                emit hostStartMatchRequested();
+                if (hostSelectedMode_ == DsMode::Practice) {
+                    emit hostStartMatchRequested();
+                } else {
+                    const auto mode = hostSelectedMode_ == DsMode::Auto
+                                          ? sdk::proto::RobotMode::Autonomous
+                                          : (hostSelectedMode_ == DsMode::Test ? sdk::proto::RobotMode::Test
+                                                                               : sdk::proto::RobotMode::Teleop);
+                    emit hostStartFreeModeRequested(mode);
+                }
             }
             refresh();
             return;
@@ -323,6 +333,10 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
         refresh();
     });
     connect(disableAction_, &QAction::triggered, this, [this] {
+        if (presentation_ == DriverStationPresentation::MultiplayerHost) {
+            if (remoteState_.isFreePlay) emit hostDisableFreeModeRequested();
+            return;
+        }
         if (presentation_ == DriverStationPresentation::Solo) model_.disable();
     });
     connect(eStopAction_, &QAction::triggered, this, [this] {
@@ -352,7 +366,13 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
         }
     });
     connect(modeGroup, &QButtonGroup::idClicked, this, [this](int id) {
-        if (!updating_ && presentation_ == DriverStationPresentation::Solo) model_.setDsMode(static_cast<DsMode>(id));
+        if (!updating_) {
+            if (presentation_ == DriverStationPresentation::Solo) {
+                model_.setDsMode(static_cast<DsMode>(id));
+            } else if (presentation_ == DriverStationPresentation::MultiplayerHost && !remoteState_.matchActive) {
+                hostSelectedMode_ = static_cast<DsMode>(id);
+            }
+        }
         refresh();
     });
     connect(redAlliance_, &QRadioButton::toggled, this, [this](bool on) {
@@ -458,18 +478,36 @@ void DriverStationPanel::refresh() {
     } else if (presentation_ == DriverStationPresentation::MultiplayerHost) {
         const QString phase = remoteState_.phaseName.isEmpty() ? tr("Lobby") : remoteState_.phaseName;
         const QString station = remoteState_.stationText.isEmpty() ? tr("Red 1") : remoteState_.stationText;
+        const bool isPractice = (hostSelectedMode_ == DsMode::Practice);
+        const auto modeLabel = [&](DsMode m) {
+            switch (m) {
+                case DsMode::Auto: return tr("Auto");
+                case DsMode::Teleop: return tr("Teleop");
+                case DsMode::Test: return tr("Test");
+                case DsMode::Practice: return tr("Practice");
+            }
+            return tr("Practice");
+        };
         remoteBanner_->setText(
             remoteState_.matchActive
                 ? tr("Hosting Remote Match • %1 • %2 (Real-Time)").arg(station, phase)
                 : (phase == QLatin1String("Ended")
                        ? tr("Hosting Remote Match • %1 • Match Ended").arg(station)
-                       : (remoteState_.allPlayersReady
-                              ? tr("Hosting Remote Match • %1 • All players ready — click Start Match").arg(station)
-                              : tr("Hosting Remote Match • %1 • Waiting for all players to Ready up").arg(station))));
-        for (int i = 0; i < 4; ++i) modeButtons_[i]->setEnabled(false);
-        modeButtons_[static_cast<int>(DsMode::Practice)]->setChecked(true);
+                       : (!isPractice
+                              ? tr("Hosting Remote Match • %1 • %2 mode — click Enable").arg(station, modeLabel(hostSelectedMode_))
+                              : (remoteState_.allPlayersReady
+                                     ? tr("Hosting Remote Match • %1 • All players ready — click Start Match").arg(station)
+                                     : tr("Hosting Remote Match • %1 • Waiting for all players to Ready up").arg(station)))));
+        const bool canSwitchMode = !remoteState_.matchActive && phase != QLatin1String("Ended");
+        for (int i = 0; i < 4; ++i) modeButtons_[i]->setEnabled(canSwitchMode);
+        modeButtons_[std::clamp(static_cast<int>(hostSelectedMode_), 0, 3)]->setChecked(true);
 
-        if (remoteState_.matchActive) {
+        if (remoteState_.isFreePlay) {
+            enable_->setChecked(true);
+            enable_->setText(tr("Disable (%1)").arg(phase));
+            enable_->setEnabled(true);
+            enable_->setToolTip(tr("Disable all robots and return to the Lobby (Enter)."));
+        } else if (remoteState_.matchActive) {
             enable_->setChecked(true);
             enable_->setText(tr("Match Running (%1)").arg(phase));
             enable_->setEnabled(false);
@@ -479,13 +517,19 @@ void DriverStationPanel::refresh() {
             enable_->setText(tr("Return to Lobby"));
             enable_->setEnabled(true);
             enable_->setToolTip(tr("Reset the field and return all players to the Lobby for another match."));
-        } else {
+        } else if (isPractice) {
             enable_->setChecked(false);
             enable_->setText(tr("Start Match"));
             enable_->setEnabled(remoteState_.allPlayersReady);
             enable_->setToolTip(remoteState_.allPlayersReady
                                     ? tr("Start the remote Practice match (Countdown → Auto → Teleop)")
                                     : tr("Waiting for all connected players to click Ready"));
+        } else {
+            enable_->setChecked(false);
+            enable_->setText(tr("Enable (%1)").arg(modeLabel(hostSelectedMode_)));
+            enable_->setEnabled(true);
+            enable_->setToolTip(tr("Enable all connected robots immediately in untimed %1 mode.")
+                                    .arg(modeLabel(hostSelectedMode_)));
         }
         eStop_->setText(tr("E-STOP MATCH"));
         eStop_->setEnabled(remoteState_.matchActive);
@@ -502,7 +546,11 @@ void DriverStationPanel::refresh() {
                 : tr("Driver Station controlled by match host (FMS) • %1 • %2").arg(station, phase));
 
         for (int i = 0; i < 4; ++i) modeButtons_[i]->setEnabled(false);
-        modeButtons_[static_cast<int>(DsMode::Practice)]->setChecked(true);
+        const DsMode shownMode =
+            remoteState_.isFreePlay
+                ? (remoteState_.isAuto ? DsMode::Auto : (remoteState_.isTest ? DsMode::Test : DsMode::Teleop))
+                : DsMode::Practice;
+        modeButtons_[static_cast<int>(shownMode)]->setChecked(true);
 
         enable_->setChecked(remoteState_.robotEnabled);
         enable_->setText(remoteState_.robotEnabled ? tr("Enabled by Host (%1)").arg(phase)
@@ -557,7 +605,8 @@ void DriverStationPanel::refreshLiveMode() {
         for (int i = 0; i < 4; ++i) {
             const bool live = remoteState_.robotEnabled &&
                               ((i == static_cast<int>(DsMode::Auto) && remoteState_.isAuto) ||
-                               (i == static_cast<int>(DsMode::Teleop) && !remoteState_.isAuto));
+                               (i == static_cast<int>(DsMode::Test) && remoteState_.isTest) ||
+                               (i == static_cast<int>(DsMode::Teleop) && !remoteState_.isAuto && !remoteState_.isTest));
             if (modeButtons_[i]->property("live").toBool() == live) continue;
             modeButtons_[i]->setProperty("live", live);
             modeButtons_[i]->style()->unpolish(modeButtons_[i]);
@@ -582,7 +631,7 @@ void DriverStationPanel::refreshClock() {
     refreshLiveMode();
     QString text;
     if (presentation_ != DriverStationPresentation::Solo) {
-        if (remoteState_.matchActive && !remoteState_.phaseName.isEmpty()) {
+        if (remoteState_.matchActive && !remoteState_.isFreePlay && !remoteState_.phaseName.isEmpty()) {
             text = QStringLiteral("%1  %2").arg(remoteState_.phaseName, formatClock(remoteState_.phaseRemainingS));
         }
     } else if (model_.matchActive()) {

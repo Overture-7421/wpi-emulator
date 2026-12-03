@@ -273,9 +273,36 @@ TEST_CASE("MainWindow reuses the single RunPage for multiplayer, starts matches 
     const bool joined = waitFor([&]() { return hostEnv.services->multiplayer().roster().size() == 2; }, 3000);
     REQUIRE(joined);
 
-    // Client clicks Ready right inside its Run view DS, then host clicks Start Match right inside its Run view DS!
+    // Host can select untimed Teleop or Auto right from the Run view DS without waiting for Ready!
+    CHECK(hostRun->driverStationPanel()->modeButton(runview::DsMode::Teleop)->isEnabled());
+    CHECK(hostRun->driverStationPanel()->modeButton(runview::DsMode::Auto)->isEnabled());
+    hostRun->driverStationPanel()->modeButton(runview::DsMode::Teleop)->click();
+    QCoreApplication::processEvents();
+    CHECK(hostRun->driverStationPanel()->enableButton()->isEnabled());
+    hostRun->driverStationPanel()->enableButton()->click();
+    CHECK(hostEnv.services->multiplayer().matchPhase() == core::match::MatchPhase::FreeTeleop);
+    const bool clientInTeleop =
+        waitFor([&]() { return clientEnv.services->multiplayer().matchPhase() == core::match::MatchPhase::FreeTeleop; }, 2000);
+    CHECK(clientInTeleop);
+
+    // Clicking Disable returns both host and client cleanly to Lobby, then Auto mode enables FreeAuto!
+    hostRun->driverStationPanel()->enableButton()->click();
+    CHECK(hostEnv.services->multiplayer().matchPhase() == core::match::MatchPhase::Lobby);
+    hostRun->driverStationPanel()->modeButton(runview::DsMode::Auto)->click();
+    QCoreApplication::processEvents();
+    hostRun->driverStationPanel()->enableButton()->click();
+    CHECK(hostEnv.services->multiplayer().matchPhase() == core::match::MatchPhase::FreeAuto);
+    hostRun->driverStationPanel()->enableButton()->click();
+    CHECK(hostEnv.services->multiplayer().matchPhase() == core::match::MatchPhase::Lobby);
+
+    // Switch back to Practice: client clicks Ready, then host clicks Start Match!
+    hostRun->driverStationPanel()->modeButton(runview::DsMode::Practice)->click();
+    QCoreApplication::processEvents();
     clientRun->driverStationPanel()->readyButton()->click();
-    const bool ready = waitFor([&]() { return hostEnv.services->multiplayer().allPlayersReady(); }, 2000);
+    const bool ready = waitFor([&]() {
+        return hostEnv.services->multiplayer().allPlayersReady() &&
+               hostRun->driverStationPanel()->enableButton()->isEnabled();
+    }, 2000);
     REQUIRE(ready);
 
     hostRun->driverStationPanel()->enableButton()->click();

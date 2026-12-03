@@ -21,7 +21,18 @@ enum class MatchPhase : std::uint8_t {
     Gap = 3,
     Teleop = 4,
     Ended = 5,
+    FreeAuto = 6,
+    FreeTeleop = 7,
+    FreeTest = 8,
 };
+
+constexpr bool isFreePlayPhase(MatchPhase p) {
+    return p == MatchPhase::FreeAuto || p == MatchPhase::FreeTeleop || p == MatchPhase::FreeTest;
+}
+
+constexpr bool isEnabledPhase(MatchPhase p) {
+    return p == MatchPhase::Auto || p == MatchPhase::Teleop || isFreePlayPhase(p);
+}
 
 constexpr const char* matchPhaseName(MatchPhase p) {
     switch (p) {
@@ -31,6 +42,9 @@ constexpr const char* matchPhaseName(MatchPhase p) {
         case MatchPhase::Gap: return "Gap";
         case MatchPhase::Teleop: return "Teleop";
         case MatchPhase::Ended: return "Ended";
+        case MatchPhase::FreeAuto: return "Auto (Free)";
+        case MatchPhase::FreeTeleop: return "Teleop (Free)";
+        case MatchPhase::FreeTest: return "Test (Free)";
     }
     return "Lobby";
 }
@@ -50,6 +64,8 @@ public:
     const MatchTimelineConfig& config() const { return config_; }
 
     void startMatch(sdk::SimTimeUs nowUs);
+    void startFreeMode(sdk::proto::RobotMode mode, sdk::SimTimeUs nowUs);
+    void disableFreeMode();
     void abortMatch(sdk::SimTimeUs nowUs);     // E-Stop / foghorn -> Ended
     void returnToLobby();
 

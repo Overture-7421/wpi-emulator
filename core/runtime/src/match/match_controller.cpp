@@ -23,7 +23,10 @@ SimTimeUs MatchController::durationOf(MatchPhase p) const {
         case MatchPhase::Gap: return secondsToUs(config_.gapSeconds);
         case MatchPhase::Teleop: return secondsToUs(config_.teleopSeconds);
         case MatchPhase::Lobby:
-        case MatchPhase::Ended: return 0;
+        case MatchPhase::Ended:
+        case MatchPhase::FreeAuto:
+        case MatchPhase::FreeTeleop:
+        case MatchPhase::FreeTest: return 0;
     }
     return 0;
 }
@@ -47,6 +50,9 @@ void MatchController::enterPhase(MatchPhase next, SimTimeUs nowUs) {
             break;
         case MatchPhase::Lobby:
         case MatchPhase::Countdown:
+        case MatchPhase::FreeAuto:
+        case MatchPhase::FreeTeleop:
+        case MatchPhase::FreeTest:
             break;
     }
 }
@@ -58,6 +64,20 @@ void MatchController::startMatch(SimTimeUs nowUs) {
     } else {
         enterPhase(MatchPhase::Auto, nowUs);
     }
+}
+
+void MatchController::startFreeMode(proto::RobotMode mode, SimTimeUs nowUs) {
+    eStopped_ = false;
+    MatchPhase next = MatchPhase::FreeTeleop;
+    if (mode == proto::RobotMode::Autonomous) next = MatchPhase::FreeAuto;
+    else if (mode == proto::RobotMode::Test) next = MatchPhase::FreeTest;
+    enterPhase(next, nowUs);
+}
+
+void MatchController::disableFreeMode() {
+    if (!isFreePlayPhase(phase_)) return;
+    phase_ = MatchPhase::Lobby;
+    phaseElapsedUs_ = 0;
 }
 
 void MatchController::abortMatch(SimTimeUs nowUs) {
@@ -73,7 +93,7 @@ void MatchController::returnToLobby() {
 }
 
 void MatchController::step(SimTimeUs dtUs, SimTimeUs nowUs) {
-    if (dtUs <= 0 || phase_ == MatchPhase::Lobby || phase_ == MatchPhase::Ended) return;
+    if (dtUs <= 0 || phase_ == MatchPhase::Lobby || phase_ == MatchPhase::Ended || isFreePlayPhase(phase_)) return;
     phaseElapsedUs_ += dtUs;
     while (phase_ != MatchPhase::Lobby && phase_ != MatchPhase::Ended) {
         const SimTimeUs dur = durationOf(phase_);
@@ -106,7 +126,7 @@ proto::DsState MatchController::dsForRobot(proto::AllianceStation station, bool 
                                            const std::string& gameSpecificMessage) const {
     proto::DsState ds;
     ds.dsAttached = connected;
-    ds.fmsAttached = active() || phase_ == MatchPhase::Ended;
+    ds.fmsAttached = !isFreePlayPhase(phase_) && (active() || phase_ == MatchPhase::Ended);
     ds.station = station;
     ds.eStop = eStopped_;
     ds.gameSpecificMessage = gameSpecificMessage;
@@ -114,18 +134,26 @@ proto::DsState MatchController::dsForRobot(proto::AllianceStation station, bool 
 
     if (!connected || eStopped_) {
         ds.enabled = false;
-        ds.mode = phase_ == MatchPhase::Auto ? proto::RobotMode::Autonomous : proto::RobotMode::Teleop;
+        ds.mode = (phase_ == MatchPhase::Auto || phase_ == MatchPhase::FreeAuto)
+                      ? proto::RobotMode::Autonomous
+                      : (phase_ == MatchPhase::FreeTest ? proto::RobotMode::Test : proto::RobotMode::Teleop);
         return ds;
     }
 
     switch (phase_) {
         case MatchPhase::Auto:
+        case MatchPhase::FreeAuto:
             ds.enabled = true;
             ds.mode = proto::RobotMode::Autonomous;
             break;
         case MatchPhase::Teleop:
+        case MatchPhase::FreeTeleop:
             ds.enabled = true;
             ds.mode = proto::RobotMode::Teleop;
+            break;
+        case MatchPhase::FreeTest:
+            ds.enabled = true;
+            ds.mode = proto::RobotMode::Test;
             break;
         case MatchPhase::Gap:
             ds.enabled = false;

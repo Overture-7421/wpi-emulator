@@ -325,6 +325,17 @@ bool MultiplayerPanelModel::startMatch() {
     return ok;
 }
 
+bool MultiplayerPanelModel::startFreeMode(sdk::proto::RobotMode mode) {
+    const bool ok = host_ && host_->startFreeMode(mode);
+    emit changed();
+    return ok;
+}
+
+void MultiplayerPanelModel::disableFreeMode() {
+    if (host_) host_->disableFreeMode();
+    emit changed();
+}
+
 void MultiplayerPanelModel::abortMatch() {
     if (host_) host_->abortMatch();
     emit changed();
@@ -695,7 +706,12 @@ void MultiplayerPanelModel::pumpRuntime() {
         }
     }
 
-    if (++uiEmitDivider_ >= 10) {  // ~6 Hz UI refresh (immediate on state changes)
+    const bool curReady = allPlayersReady();
+    const auto curPhase = matchPhase();
+    const bool stateChanged = (curReady != lastAllReady_) || (curPhase != lastEmittedPhase_);
+    if (stateChanged || ++uiEmitDivider_ >= 10) {  // immediate on ready/phase change, ~6 Hz steady-state refresh
+        lastAllReady_ = curReady;
+        lastEmittedPhase_ = curPhase;
         uiEmitDivider_ = 0;
         emit changed();
     }

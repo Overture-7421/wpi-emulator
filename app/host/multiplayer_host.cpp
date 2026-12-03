@@ -370,6 +370,27 @@ bool MultiplayerHost::startMatch() {
     return true;
 }
 
+bool MultiplayerHost::startFreeMode(proto::RobotMode mode) {
+    std::lock_guard lock(mutex_);
+    if (controller_->active()) return false;
+    if (controller_->phase() == core::match::MatchPhase::Ended) {
+        world_->reset();
+        broadcaster_.reset();
+    }
+    controller_->startFreeMode(mode, world_->clock().simTimeUs());
+    broadcastMatchControlLocked();
+    broadcastRosterLocked();
+    return true;
+}
+
+void MultiplayerHost::disableFreeMode() {
+    std::lock_guard lock(mutex_);
+    if (!core::match::isFreePlayPhase(controller_->phase())) return;
+    controller_->disableFreeMode();
+    broadcastMatchControlLocked();
+    broadcastRosterLocked();
+}
+
 void MultiplayerHost::abortMatch() {
     std::lock_guard lock(mutex_);
     controller_->abortMatch(world_->clock().simTimeUs());

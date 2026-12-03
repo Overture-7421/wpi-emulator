@@ -449,8 +449,10 @@ void ClientWindow::refreshMatchUi() {
         rs.phaseName = phaseText;
         rs.phaseRemainingS = phaseRemainingS;
         rs.matchActive = (phase != core::match::MatchPhase::Lobby && phase != core::match::MatchPhase::Ended);
-        rs.robotEnabled = (phase == core::match::MatchPhase::Auto || phase == core::match::MatchPhase::Teleop);
-        rs.isAuto = (phase == core::match::MatchPhase::Auto);
+        rs.robotEnabled = core::match::isEnabledPhase(phase);
+        rs.isAuto = (phase == core::match::MatchPhase::Auto || phase == core::match::MatchPhase::FreeAuto);
+        rs.isTest = (phase == core::match::MatchPhase::FreeTest);
+        rs.isFreePlay = core::match::isFreePlayPhase(phase);
         rs.localReady = host_.isReady();
         rs.isSpectator = (host_.role() == sdk::net::ClientRole::Spectator);
         const auto station = host_.assignedStation();

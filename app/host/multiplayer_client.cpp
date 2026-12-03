@@ -260,7 +260,7 @@ bool MultiplayerClient::buildLocalSensorFrame(proto::SensorFrame& out, bool full
 proto::DsState MultiplayerClient::effectiveDriverStationLocked() const {
     proto::DsState ds;
     ds.dsAttached = (state_ == ClientSessionState::Joined);
-    ds.fmsAttached = (matchPhase_ != core::match::MatchPhase::Lobby);
+    ds.fmsAttached = !core::match::isFreePlayPhase(matchPhase_) && (matchPhase_ != core::match::MatchPhase::Lobby);
     ds.station = assignedStation_;
     ds.gameSpecificMessage = gameSpecificMessage_;
     ds.joysticks = localJoysticks_;
@@ -276,6 +276,18 @@ proto::DsState MultiplayerClient::effectiveDriverStationLocked() const {
         ds.enabled = true;
         ds.mode = proto::RobotMode::Teleop;
         ds.matchTimeS = phaseRemainingS_;
+    } else if (matchPhase_ == core::match::MatchPhase::FreeAuto) {
+        ds.enabled = true;
+        ds.mode = proto::RobotMode::Autonomous;
+        ds.matchTimeS = -1.0;
+    } else if (matchPhase_ == core::match::MatchPhase::FreeTeleop) {
+        ds.enabled = true;
+        ds.mode = proto::RobotMode::Teleop;
+        ds.matchTimeS = -1.0;
+    } else if (matchPhase_ == core::match::MatchPhase::FreeTest) {
+        ds.enabled = true;
+        ds.mode = proto::RobotMode::Test;
+        ds.matchTimeS = -1.0;
     } else {
         ds.enabled = false;
         ds.mode = matchPhase_ == core::match::MatchPhase::Countdown ? proto::RobotMode::Autonomous
@@ -441,9 +453,12 @@ void MultiplayerClient::handleRobotSpecSync(const RobotSpecSyncMsg& spec) {
 }
 
 void MultiplayerClient::applyMatchPhaseLocked(core::match::MatchPhase next) {
+    // Only reset the replica when the host itself resets the field (starting a Practice countdown,
+    // or returning to Lobby from a timed match/Ended state — NOT when disabling untimed free-play!).
     const bool enteringResetPhase =
         (next == core::match::MatchPhase::Countdown && matchPhase_ != core::match::MatchPhase::Countdown) ||
-        (next == core::match::MatchPhase::Lobby && matchPhase_ != core::match::MatchPhase::Lobby);
+        (next == core::match::MatchPhase::Lobby && matchPhase_ != core::match::MatchPhase::Lobby &&
+         !core::match::isFreePlayPhase(matchPhase_));
     if (enteringResetPhase) {
         interpolator_.reset();
         ownPoseHistory_.clear();

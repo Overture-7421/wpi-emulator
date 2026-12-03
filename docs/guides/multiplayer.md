@@ -36,10 +36,11 @@ Multiplayer UI in `wpiemu_app` is behind an **Experimental** toggle (off by defa
    Robot Starting Line without contacting the Bump, Hub, Trench posts, or another robot) and rejects
    illegal or overlapping placements. Click **Lobby & Roster…** at any time to open the dedicated
    in-match Lobby window for the room code, live roster, station assignment, and kicking peers.
-5. Once every player clicks **Ready**, start the match directly from the **Run** view's Driver
-   Station (**Start Match**) — or press **E-STOP MATCH** (`Space`) to abort — running the real-time
-   Practice timeline (Countdown → Auto → Gap → Teleop → Ended). Pause, step, time scale, and reset
-   are disabled during a live match.
+5. From the **Run** view's Driver Station, the host can select **Auto**, **Teleop**, **Test**
+   (untimed free play — click **Enable** / **Disable** at any time without waiting for Ready), or
+   **Practice** (once every player clicks **Ready**, click **Start Match** to run the real-time
+   Practice timeline Countdown → Auto → Gap → Teleop → Ended), and press **E-STOP MATCH** (`Space`)
+   to abort. Pause, step, and time scale are disabled during a remote session.
 
 ## Joining from another `wpiemu_app` (with robot code)
 
