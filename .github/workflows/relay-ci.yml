@@ -123,4 +123,5 @@ jobs:
             --resource-group "${{ vars.RELAY_PR_RESOURCE_GROUP }}" \
             --template-file infra/relay/main.bicep \
             --parameters infra/relay/params.dev.bicepparam \
-            --parameters dnsLabelSuffix="${{ vars.RELAY_DNS_SUFFIX }}" gitSha="${{ github.sha }}"
+            --parameters dnsLabelSuffix="${{ vars.RELAY_DNS_SUFFIX }}" gitSha="${{ github.sha }}" \
+            --validation-level ProviderNoRbac
