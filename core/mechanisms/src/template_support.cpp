@@ -89,6 +89,13 @@ void AxisMechanismBase::reset() {
     refresh();
 }
 
+bool AxisMechanismBase::applyReplicatedAxisState(double position, double velocity, double voltageV) {
+    if (axes_.empty()) return false;
+    axes_[0]->setReplicatedState(position, velocity, voltageV);
+    refresh();
+    return true;
+}
+
 double AxisMechanismBase::batteryCurrentA() const {
     double total = 0.0;
     for (const auto& a : axes_) total += a->batteryCurrentA();

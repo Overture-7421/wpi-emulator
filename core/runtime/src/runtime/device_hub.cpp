@@ -158,7 +158,9 @@ MotorOutput DeviceHub::motorOutput(const SlotAddress& slot) const {
     if (const auto direct = directSlotVoltages_.find(slot); direct != directSlotVoltages_.end()) {
         MotorOutput out;
         out.valid = true;
-        out.voltageV = isReversed(slot) ? -direct->second : direct->second;
+        // Direct slot voltages (ManualBrain, remote actuator streams) are already logical post-inversion
+        // slot voltages; never invert a mapped motor twice.
+        out.voltageV = direct->second;
         out.dutyCycle = battery_ > 1e-6 ? std::clamp(out.voltageV / battery_, -1.0, 1.0) : 0.0;
         return out;
     }

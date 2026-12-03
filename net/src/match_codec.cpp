@@ -445,6 +445,30 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                     w.str(v.slot, 48, "slot.name");
                     w.i16(v.milliVolts);
                 }
+                w.flag(m.hasLocalState);
+                if (m.hasLocalState) {
+                    w.quantPos(m.localPose.position);
+                    w.quantQuat(m.localPose.rotation);
+                    w.quantVel(m.localLinearVelocity);
+                    w.i16(quantize16(m.localAngularVelocity.x, kAngVelScale));
+                    w.i16(quantize16(m.localAngularVelocity.y, kAngVelScale));
+                    w.i16(quantize16(m.localAngularVelocity.z, kAngVelScale));
+                    const auto nw = static_cast<std::uint8_t>(
+                        std::min({m.wheelSteerRad.size(), m.wheelSpinRad.size(), kMaxWheelsPerRobot}));
+                    w.u8(nw);
+                    for (std::size_t i = 0; i < nw; ++i) {
+                        w.i16(quantize16(m.wheelSteerRad[i], kAngleScale));
+                        w.i16(quantize16(std::fmod(m.wheelSpinRad[i], 2.f * kPiF), kAngleScale));
+                    }
+                    const auto nm = static_cast<std::uint8_t>(std::min(m.mechanisms.size(), kMaxMechanismsPerRobot));
+                    w.u8(nm);
+                    for (std::size_t i = 0; i < nm; ++i) {
+                        w.str(m.mechanisms[i].mechanismId, 48, "mech.id");
+                        w.f32(m.mechanisms[i].position);
+                        w.f32(m.mechanisms[i].velocity);
+                        w.f32(m.mechanisms[i].voltageV);
+                    }
+                }
             } else if constexpr (std::is_same_v<T, WorldCoreSnapshotMsg>) {
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::WorldCoreSnapshot));
                 w.u32(m.snapshotSeq);
@@ -464,6 +488,7 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                     w.u8(static_cast<std::uint8_t>(rb.station));
                     const std::uint8_t flags = (rb.connected ? 1u : 0u) | (rb.enabled ? 2u : 0u);
                     w.u8(flags);
+                    w.u16(rb.lastProcessedClientSeq);
                     w.quantPos(rb.pose.position);
                     w.quantQuat(rb.pose.rotation);
                     w.quantVel(rb.linearVelocity);
@@ -730,6 +755,39 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
                 v.milliVolts = r.i16();
                 m.voltages.push_back(std::move(v));
             }
+            m.hasLocalState = r.flag();
+            if (m.hasLocalState && r.ok()) {
+                m.localPose.position = r.quantPos();
+                m.localPose.rotation = r.quantQuat();
+                m.localLinearVelocity = r.quantVel();
+                m.localAngularVelocity = {dequantize16(r.i16(), kAngVelScale), dequantize16(r.i16(), kAngVelScale),
+                                          dequantize16(r.i16(), kAngVelScale)};
+                const std::uint8_t nw = r.u8();
+                if (nw > kMaxWheelsPerRobot) {
+                    r.fail("actuator wheel count out of range");
+                } else {
+                    m.wheelSteerRad.resize(nw);
+                    m.wheelSpinRad.resize(nw);
+                    for (std::uint8_t w = 0; w < nw && r.ok(); ++w) {
+                        m.wheelSteerRad[w] = dequantize16(r.i16(), kAngleScale);
+                        m.wheelSpinRad[w] = dequantize16(r.i16(), kAngleScale);
+                    }
+                }
+                const std::uint8_t nm = r.u8();
+                if (nm > kMaxMechanismsPerRobot) {
+                    r.fail("actuator mechanism count out of range");
+                } else {
+                    m.mechanisms.reserve(nm);
+                    for (std::uint8_t k = 0; k < nm && r.ok(); ++k) {
+                        MechanismAxisStateWire ms;
+                        ms.mechanismId = r.str(48, "mech.id");
+                        ms.position = r.f32();
+                        ms.velocity = r.f32();
+                        ms.voltageV = r.f32();
+                        m.mechanisms.push_back(std::move(ms));
+                    }
+                }
+            }
             result = std::move(m);
             break;
         }
@@ -752,6 +810,7 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
                 const std::uint8_t flags = r.u8();
                 rb.connected = (flags & 1u) != 0;
                 rb.enabled = (flags & 2u) != 0;
+                rb.lastProcessedClientSeq = r.u16();
                 rb.pose.position = r.quantPos();
                 rb.pose.rotation = r.quantQuat();
                 rb.linearVelocity = r.quantVel();

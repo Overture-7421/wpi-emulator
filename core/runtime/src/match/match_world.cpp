@@ -124,6 +124,8 @@ struct MatchWorld::RobotSlot {
 
     std::vector<WheelCommand> wheelCommands;
     RobotActuatorOutput actuatorOut;
+    std::vector<float> replicatedWheelSteer;
+    std::vector<float> replicatedWheelSpin;
     Vec3 lastVelocity;
     double lastDrivetrainCurrentA = 0.0;
     double lastMechanismCurrentA = 0.0;
@@ -583,8 +585,10 @@ std::vector<WheelSample> MatchWorld::wheelsOf(RobotId id) const {
         WheelSample w;
         w.name = wheels[i].name;
         w.contactPoint = states[i].contactPoint;
-        w.steerAngleRad = states[i].steerAngleRad;
-        w.spinAngleRad = states[i].driveWheelAngleRad;
+        w.steerAngleRad = i < s->replicatedWheelSteer.size() ? static_cast<double>(s->replicatedWheelSteer[i])
+                                                             : states[i].steerAngleRad;
+        w.spinAngleRad = i < s->replicatedWheelSpin.size() ? static_cast<double>(s->replicatedWheelSpin[i])
+                                                           : states[i].driveWheelAngleRad;
         w.normalLoadN = states[i].normalLoadN;
         w.slipRatio = states[i].slipRatio;
         w.slipAngleTan = states[i].slipAngleTan;
@@ -611,12 +615,18 @@ bool MatchWorld::batteryBrownedOut(RobotId id) const {
 void MatchWorld::stepRobotPrePhysics(RobotSlot& r, double dt) {
     // 1. Pull external actuator source (manual brain / network stream) if attached
     bool useDirectWheels = false;
+    bool useKinematicDrive = false;
+    bool hasReplicatedMechs = false;
     if (r.actuatorSource) {
         const RobotActuationContext actCtx{*r.config,      r.ds,           world_->pose(r.chassis.body),
                                            r.drivetrain.get(), r.mechDir.get(), dt,
                                            clock_.simTimeUs(), r.connected};
         r.actuatorOut.wheelCommands.clear();
         r.actuatorOut.slotVoltages.clear();
+        r.actuatorOut.hasKinematicTarget = false;
+        r.actuatorOut.wheelSteerRad.clear();
+        r.actuatorOut.wheelSpinRad.clear();
+        r.actuatorOut.mechanismStates.clear();
         r.actuatorOut.neutral = false;
         r.actuatorSource->produce(actCtx, r.actuatorOut);
         r.hub.clearDirectSlotVoltages();
@@ -624,6 +634,12 @@ void MatchWorld::stepRobotPrePhysics(RobotSlot& r, double dt) {
             for (const auto& [slotAddr, volts] : r.actuatorOut.slotVoltages)
                 r.hub.setDirectSlotVoltage(slotAddr, volts);
             if (!r.actuatorOut.wheelCommands.empty()) useDirectWheels = true;
+            if (r.actuatorOut.hasKinematicTarget && r.connected && r.ds.enabled && !r.ds.eStop) {
+                useKinematicDrive = true;
+                r.replicatedWheelSteer = r.actuatorOut.wheelSteerRad;
+                r.replicatedWheelSpin = r.actuatorOut.wheelSpinRad;
+            }
+            if (!r.actuatorOut.mechanismStates.empty()) hasReplicatedMechs = true;
         } else if (r.drivetrain) {
             r.wheelCommands.assign(r.drivetrain->spec().wheels.size(), WheelCommand{});
             useDirectWheels = true;
@@ -632,28 +648,63 @@ void MatchWorld::stepRobotPrePhysics(RobotSlot& r, double dt) {
 
     // 2. Mechanisms + motion links
     double mechanismCurrentA = 0.0;
-    if (!r.motionOrder.empty()) {
-        if (r.motionDrivetrain && r.drivetrain) r.drivetrain->prepareMotionStep(static_cast<float>(dt));
-        for (const auto i : r.motionOrder) {
-            std::optional<PlantState> motion;
-            if (const auto source = r.motionSources[i]) {
-                motion = linkedMotion(r.motionAxes[*source].state(), r.motionStarts[*source], r.motionStarts[i],
-                                      r.motionRatios[i]);
-                if (!std::isfinite(motion->position) || !std::isfinite(motion->velocity))
-                    motion = PlantState{r.motionAxes[i].state().position, 0.0};
+    if (hasReplicatedMechs) {
+        // Apply client-authoritative mechanism positions & velocities (clamped inside physical stops)
+        // so closed-loop mechanisms, TorqueCurrentFOC motors, intakes, shooters, hoods & turrets match the client.
+        std::vector<bool> applied(r.mechanisms.size(), false);
+        for (const ReplicatedMechanismAxis& rm : r.actuatorOut.mechanismStates) {
+            for (std::size_t i = 0; i < r.mechanisms.size(); ++i) {
+                if (r.mechanisms[i]->id() == rm.id) {
+                    if (r.mechanisms[i]->applyReplicatedAxisState(rm.position, rm.velocity, rm.voltageV)) {
+                        applied[i] = true;
+                    }
+                    break;
+                }
             }
-            r.motionAxes[i].advance(*r.ctx, dt, motion);
+        }
+        for (std::size_t i = 0; i < r.mechanisms.size(); ++i) {
+            if (!applied[i]) r.mechanisms[i]->tick(*r.ctx, dt);
+            mechanismCurrentA += std::max(0.0, r.mechanisms[i]->batteryCurrentA());
+        }
+    } else {
+        if (!r.motionOrder.empty()) {
+            if (r.motionDrivetrain && r.drivetrain) r.drivetrain->prepareMotionStep(static_cast<float>(dt));
+            for (const auto i : r.motionOrder) {
+                std::optional<PlantState> motion;
+                if (const auto source = r.motionSources[i]) {
+                    motion = linkedMotion(r.motionAxes[*source].state(), r.motionStarts[*source], r.motionStarts[i],
+                                          r.motionRatios[i]);
+                    if (!std::isfinite(motion->position) || !std::isfinite(motion->velocity))
+                        motion = PlantState{r.motionAxes[i].state().position, 0.0};
+                }
+                r.motionAxes[i].advance(*r.ctx, dt, motion);
+            }
+        }
+        for (std::size_t i = 0; i < r.mechanisms.size(); ++i) {
+            if (!r.motionMechanisms.empty() && r.motionMechanisms[i]) r.mechanisms[i]->finishMotionTick(*r.ctx, dt);
+            else r.mechanisms[i]->tick(*r.ctx, dt);
+            mechanismCurrentA += std::max(0.0, r.mechanisms[i]->batteryCurrentA());
         }
     }
-    for (std::size_t i = 0; i < r.mechanisms.size(); ++i) {
-        if (!r.motionMechanisms.empty() && r.motionMechanisms[i]) r.mechanisms[i]->finishMotionTick(*r.ctx, dt);
-        else r.mechanisms[i]->tick(*r.ctx, dt);
-        mechanismCurrentA += std::max(0.0, r.mechanisms[i]->batteryCurrentA());
-    }
 
-    // 3. Drivetrain
+    // 3. Drivetrain (or host-physics-safe kinematic velocity tracking for remote EmulatorPlayer)
     double drivetrainCurrentA = 0.0;
-    if (r.drivetrain) {
+    if (useKinematicDrive) {
+        const Pose3 curPose = world_->pose(r.chassis.body);
+        const Vec3 curVel = world_->linearVelocity(r.chassis.body);
+        const Vec3 curAngVel = world_->angularVelocity(r.chassis.body);
+        const Vec3 posErr = r.actuatorOut.targetPose.position - curPose.position;
+        const float desVx = std::clamp(r.actuatorOut.targetLinearVelocity.x + posErr.x * 8.0f, -7.5f, 7.5f);
+        const float desVy = std::clamp(r.actuatorOut.targetLinearVelocity.y + posErr.y * 8.0f, -7.5f, 7.5f);
+        const float yawErr = static_cast<float>(wrapAngleRad(
+            static_cast<double>(r.actuatorOut.targetPose.rotation.yaw()) -
+            static_cast<double>(curPose.rotation.yaw())));
+        const float desWz = std::clamp(r.actuatorOut.targetAngularVelocity.z + yawErr * 10.0f, -16.0f, 16.0f);
+        world_->setLinearVelocity(r.chassis.body, {desVx, desVy, curVel.z});
+        world_->setAngularVelocity(r.chassis.body, {curAngVel.x, curAngVel.y, desWz});
+    } else if (r.drivetrain) {
+        r.replicatedWheelSteer.clear();
+        r.replicatedWheelSpin.clear();
         const auto& wheels = r.drivetrain->spec().wheels;
         if (useDirectWheels && r.actuatorOut.wheelCommands.size() == wheels.size()) {
             r.wheelCommands = r.actuatorOut.wheelCommands;
@@ -792,6 +843,15 @@ void MatchWorld::despawnEntities(std::span<const std::uint32_t> ids) {
 
 void MatchWorld::reconcileRobotHeldPieces(RobotId id, std::uint16_t authoritativeCount) {
     if (gameState_ && id.valid()) gameState_->reconcileRobotHeldPieces(id, authoritativeCount);
+}
+
+void MatchWorld::applyReplicatedMechanismPositions(RobotId id, std::span<const float> positions) {
+    RobotSlot* r = findSlot(id);
+    if (!r) return;
+    const std::size_t n = std::min(r->mechanisms.size(), positions.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        (void)r->mechanisms[i]->applyReplicatedAxisState(static_cast<double>(positions[i]), 0.0, 0.0);
+    }
 }
 
 void MatchWorld::setRobotPoseAndVelocity(RobotId id, const Pose3& pose, const Vec3& linearVel, const Vec3& angularVel) {

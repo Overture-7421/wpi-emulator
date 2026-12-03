@@ -70,9 +70,20 @@ fs::path pickJdkHome(const Options& options, int wpilibYear, std::string_view in
 }
 
 bool dsChangedSignificantly(const proto::DsState& a, const proto::DsState& b) {
-    return a.enabled != b.enabled || a.eStop != b.eStop || a.mode != b.mode || a.station != b.station ||
-           a.dsAttached != b.dsAttached || a.fmsAttached != b.fmsAttached ||
-           a.gameSpecificMessage != b.gameSpecificMessage;
+    if (a.enabled != b.enabled || a.eStop != b.eStop || a.mode != b.mode || a.station != b.station ||
+        a.dsAttached != b.dsAttached || a.fmsAttached != b.fmsAttached ||
+        a.gameSpecificMessage != b.gameSpecificMessage) {
+        return true;
+    }
+    for (std::size_t i = 0; i < a.joysticks.size(); ++i) {
+        const auto& ja = a.joysticks[i];
+        const auto& jb = b.joysticks[i];
+        if (ja.present != jb.present || ja.buttons != jb.buttons || ja.buttonCount != jb.buttonCount ||
+            ja.axes != jb.axes || ja.povs != jb.povs) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace

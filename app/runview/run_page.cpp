@@ -34,7 +34,7 @@ namespace wpiemu::app::runview {
 namespace {
 
 constexpr int kPollMs = 7;          // ~144 Hz cap
-constexpr int kDsPublishMs = 20;   // like a real DS: 50 Hz
+constexpr int kDsPublishMs = 10;   // 100 Hz joystick publish for low-latency local robot control
 
 bool isModifier(int key) {
     return key == Qt::Key_Shift || key == Qt::Key_Control || key == Qt::Key_Alt || key == Qt::Key_Meta || key == Qt::Key_AltGr ||
@@ -759,7 +759,9 @@ bool RunPage::handleKey(int qtKey, bool down) {
     if (isModifier(qtKey)) return false;
     // Enter disables and Space latches the e-stop, like the real DS: they must reach the shortcuts, not the joystick keys.
     if (down && (qtKey == Qt::Key_Space || qtKey == Qt::Key_Return || qtKey == Qt::Key_Enter) && !joysticks_.learning()) return false;
-    return joysticks_.handleKey(qtKey, down);
+    const bool handled = joysticks_.handleKey(qtKey, down);
+    if (handled) publishDriverStation();
+    return handled;
 }
 
 // The Driver Station settings popup is a separate window: it only receives keys while a binding is being learned.

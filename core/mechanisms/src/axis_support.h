@@ -105,6 +105,7 @@ public:
 
     void tick(sdk::SimContext& ctx, double dtSeconds);
     void reset();
+    void setReplicatedState(double position, double velocity, double voltageV = 0.0);
     sdk::MotionAxisBinding motionBinding();
 
     double position() const { return plant_->state().position; }   // rad or m

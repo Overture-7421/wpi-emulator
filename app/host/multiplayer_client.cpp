@@ -446,6 +446,7 @@ void MultiplayerClient::applyMatchPhaseLocked(core::match::MatchPhase next) {
         (next == core::match::MatchPhase::Lobby && matchPhase_ != core::match::MatchPhase::Lobby);
     if (enteringResetPhase) {
         interpolator_.reset();
+        ownPoseHistory_.clear();
         if (replica_) replica_->reset();
     }
     matchPhase_ = next;
@@ -486,15 +487,72 @@ void MultiplayerClient::handleCoreSnapshot(const WorldCoreSnapshotMsg& snap) {
         if (std::abs(dyaw) > 1e-5f) target.rotation = Quat::fromYaw(dyaw) * target.rotation;
 
         if (rw.robotId == assignedRobotId_) {
-            const auto res = replica_->reconcileRobot(rw.robotId, target, rw.linearVelocity, rw.angularVelocity,
-                                                      opts_.ownReconcile);
-            metrics_.lastOwnErrorM = res.positionErrorM;
-            metrics_.maxOwnErrorM = std::max(metrics_.maxOwnErrorM, res.positionErrorM);
-            if (res.snapped) ++metrics_.ownSnaps;
-            if (res.blended) ++metrics_.ownBlends;
+            // Lag-compensated reconciliation: compare the host's authoritative pose against our OWN
+            // historical pose at `rw.lastProcessedClientSeq` so normal driving, acceleration, braking,
+            // and turning NEVER incur round-trip pullback. Only genuine host-side divergence (e.g. a
+            // robot-vs-robot collision or wall impact) is applied as a smooth delta onto our current pose!
+            const Pose3 localNow = replica_->poseOf(assignedRobotId_);
+            const sdk::Vec3 localVel = replica_->linearVelocityOf(assignedRobotId_);
+            const sdk::Vec3 localAngVel = replica_->angularVelocityOf(assignedRobotId_);
+
+            const OwnPoseRecord* matched = nullptr;
+            if (rw.lastProcessedClientSeq != 0) {
+                for (auto it = ownPoseHistory_.rbegin(); it != ownPoseHistory_.rend(); ++it) {
+                    if (it->seq16 == rw.lastProcessedClientSeq) {
+                        matched = &(*it);
+                        break;
+                    }
+                }
+            }
+
+            if (matched != nullptr) {
+                const sdk::Vec3 errPos{rw.pose.position.x - matched->pose.position.x,
+                                       rw.pose.position.y - matched->pose.position.y, 0.f};
+                const float errYaw = static_cast<float>(sdk::wrapAngleRad(
+                    static_cast<double>(rw.pose.rotation.yaw()) - static_cast<double>(matched->pose.rotation.yaw())));
+                Pose3 corrected = localNow;
+                corrected.position.x += errPos.x;
+                corrected.position.y += errPos.y;
+                if (std::abs(errYaw) > 1e-5f) {
+                    corrected.rotation = (Quat::fromYaw(errYaw) * localNow.rotation).normalized();
+                }
+
+                core::match::ReconcileParams p = opts_.ownReconcile;
+                if (opts_.role == ClientRole::EmulatorPlayer) {
+                    p.positionDeadbandM = std::max(p.positionDeadbandM, 0.15f);
+                    p.yawDeadbandRad = std::max(p.yawDeadbandRad, 0.175f);  // ~10 deg
+                    p.positionBlendAlpha = 0.25f;
+                    p.velocityBlendAlpha = 0.0f;  // never yank client-authoritative velocity during blend
+                    p.positionSnapThresholdM = std::max(p.positionSnapThresholdM, 0.75f);
+                } else {
+                    p.positionDeadbandM = std::max(p.positionDeadbandM, 0.08f);
+                    p.yawDeadbandRad = std::max(p.yawDeadbandRad, 0.09f);  // ~5 deg
+                    p.positionBlendAlpha = 0.30f;
+                    p.velocityBlendAlpha = 0.05f;
+                    p.positionSnapThresholdM = std::max(p.positionSnapThresholdM, 0.65f);
+                }
+                const auto res = replica_->reconcileRobot(rw.robotId, corrected, localVel, localAngVel, p);
+                metrics_.lastOwnErrorM = res.positionErrorM;
+                metrics_.maxOwnErrorM = std::max(metrics_.maxOwnErrorM, res.positionErrorM);
+                if (res.snapped) ++metrics_.ownSnaps;
+                if (res.blended) ++metrics_.ownBlends;
+            } else {
+                // Before the first client frame echoes back, only correct large start/reset mismatches.
+                const float dist = sdk::length(
+                    sdk::Vec3{rw.pose.position.x - localNow.position.x, rw.pose.position.y - localNow.position.y, 0.f});
+                if (dist > 0.65f) {
+                    const auto res = replica_->reconcileRobot(rw.robotId, rw.pose, rw.linearVelocity,
+                                                              rw.angularVelocity, opts_.ownReconcile);
+                    metrics_.lastOwnErrorM = res.positionErrorM;
+                    metrics_.maxOwnErrorM = std::max(metrics_.maxOwnErrorM, res.positionErrorM);
+                    if (res.snapped) ++metrics_.ownSnaps;
+                    if (res.blended) ++metrics_.ownBlends;
+                }
+            }
         } else {
             (void)replica_->reconcileRobot(rw.robotId, target, rw.linearVelocity, rw.angularVelocity,
                                            opts_.remoteReconcile);
+            replica_->applyReplicatedMechanismPositions(rw.robotId, rw.mechanismPositions);
         }
     }
 }
@@ -625,20 +683,43 @@ void MultiplayerClient::streamInputsOrActuatorsLocked() {
         inp.clientSimTimeUs = simUs;
         inp.lastReceivedSnapSeq = lastSnapSeq_;
         inp.joysticks = localJoysticks_;
+        if (replica_ && assignedRobotId_.valid()) {
+            ownPoseHistory_.push_back({static_cast<std::uint16_t>(inp.sequence & 0xFFFFu),
+                                       replica_->poseOf(assignedRobotId_)});
+            while (ownPoseHistory_.size() > 128) ownPoseHistory_.pop_front();
+        }
         (void)link_->sendToHost(inp);
     } else if (opts_.role == ClientRole::EmulatorPlayer && replica_ && assignedRobotId_.valid()) {
-        if (const auto* hub = replica_->hubOf(assignedRobotId_)) {
-            ClientActuatorFrameMsg act;
-            act.sequence = ++outFrameSeq_;
-            act.clientSimTimeUs = simUs;
-            act.lastReceivedSnapSeq = lastSnapSeq_;
-            for (const auto& [addr, volts] : hub->snapshotMotorSlotVoltages()) {
-                if (act.voltages.size() >= kMaxActuatorSlots) break;
-                const auto mv = static_cast<std::int16_t>(std::clamp(std::round(volts * 1000.0), -32767.0, 32767.0));
-                act.voltages.push_back({addr.owner, addr.slot, mv});
-            }
-            (void)link_->sendToHost(act);
+        ClientActuatorFrameMsg act;
+        act.sequence = ++outFrameSeq_;
+        act.clientSimTimeUs = simUs;
+        act.lastReceivedSnapSeq = lastSnapSeq_;
+        // Full wpiemu_app simulates its own motors/PIDs/mechanisms locally at 200 Hz and streams
+        // chassis kinematics, wheel angles, and mechanism states; the host applies them directly
+        // without re-simulating motor voltages while keeping collisions, fuel, and scoring authoritative.
+        act.hasLocalState = true;
+        act.localPose = replica_->poseOf(assignedRobotId_);
+        act.localLinearVelocity = replica_->linearVelocityOf(assignedRobotId_);
+        act.localAngularVelocity = replica_->angularVelocityOf(assignedRobotId_);
+        for (const sdk::WheelSample& ws : replica_->wheelsOf(assignedRobotId_)) {
+            if (act.wheelSteerRad.size() >= kMaxWheelsPerRobot) break;
+            act.wheelSteerRad.push_back(static_cast<float>(ws.steerAngleRad));
+            act.wheelSpinRad.push_back(static_cast<float>(ws.spinAngleRad));
         }
+        for (const sdk::MechanismState& ms : replica_->mechanismsOf(assignedRobotId_)) {
+            if (act.mechanisms.size() >= kMaxMechanismsPerRobot) break;
+            MechanismAxisStateWire wire;
+            wire.mechanismId = ms.id;
+            for (const sdk::NamedValue& nv : ms.values) {
+                if (nv.name == sdk::value_name::kPosition) wire.position = static_cast<float>(nv.value);
+                else if (nv.name == sdk::value_name::kVelocity) wire.velocity = static_cast<float>(nv.value);
+                else if (nv.name == sdk::value_name::kVoltage) wire.voltageV = static_cast<float>(nv.value);
+            }
+            act.mechanisms.push_back(std::move(wire));
+        }
+        ownPoseHistory_.push_back({static_cast<std::uint16_t>(act.sequence & 0xFFFFu), act.localPose});
+        while (ownPoseHistory_.size() > 128) ownPoseHistory_.pop_front();
+        (void)link_->sendToHost(act);
     }
 }
 

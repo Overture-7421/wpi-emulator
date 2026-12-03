@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -170,6 +171,11 @@ private:
     std::uint32_t outFrameSeq_ = 0;
     std::uint32_t lastSnapSeq_ = 0;
     std::uint32_t pingSeq_ = 0;
+    struct OwnPoseRecord {
+        std::uint16_t seq16 = 0;
+        sdk::Pose3 pose;
+    };
+    std::deque<OwnPoseRecord> ownPoseHistory_;
     bool desiredReady_ = false;
     std::uint64_t ticksSinceStream_ = 0;
     std::uint64_t ticksSinceSnapshot_ = 0;

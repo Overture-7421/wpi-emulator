@@ -816,4 +816,31 @@ TEST_CASE("Match codec round-trips ClientLobbySetupMsg, LobbySetupResultMsg, and
         CHECK(got->effectiveStartPose.xM == doctest::Approx(3.62f));
         CHECK(got->detail == res.detail);
     }
+    {
+        ClientActuatorFrameMsg act;
+        act.sequence = 42;
+        act.clientSimTimeUs = 125'000;
+        act.lastReceivedSnapSeq = 17;
+        act.voltages.push_back({"drivetrain", "fl.drive", 6000});
+        act.hasLocalState = true;
+        act.localPose = {{4.2f, 3.1f, 0.18f}, sdk::Quat::fromYaw(0.75f)};
+        act.localLinearVelocity = {2.5f, -0.4f, 0.0f};
+        act.localAngularVelocity = {0.f, 0.f, 1.25f};
+        act.wheelSteerRad = {0.2f, 0.2f};
+        act.wheelSpinRad = {1.5f, 1.5f};
+        act.mechanisms.push_back({"flywheel", 12.5f, 340.0f, 11.2f});
+        std::vector<std::byte> wire;
+        REQUIRE(encodeMatchMessage(act, wire).ok());
+        auto dec = decodeMatchMessage(wire);
+        REQUIRE(dec.ok());
+        const auto* got = std::get_if<ClientActuatorFrameMsg>(&dec.value());
+        REQUIRE(got != nullptr);
+        CHECK(got->hasLocalState);
+        CHECK(got->localPose.position.x == doctest::Approx(4.2f).epsilon(0.002));
+        CHECK(got->localLinearVelocity.x == doctest::Approx(2.5f).epsilon(0.005));
+        REQUIRE(got->mechanisms.size() == 1);
+        CHECK(got->mechanisms[0].mechanismId == "flywheel");
+        CHECK(got->mechanisms[0].velocity == doctest::Approx(340.0f));
+        CHECK(got->mechanisms[0].voltageV == doctest::Approx(11.2f));
+    }
 }

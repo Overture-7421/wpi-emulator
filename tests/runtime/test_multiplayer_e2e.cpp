@@ -11,9 +11,11 @@
 #include "host/multiplayer_host.h"
 #include "host/multiplayer_robot_bridge.h"
 #include "wpiemu/core/mechanisms/mechanism_templates.h"
+#include "wpiemu/core/physics/box3d_world.h"
 #include "wpiemu/core/physics/chassis_simulator.h"
 #include "wpiemu/net/packet_socket.h"
 #include "wpiemu/sdk/game/builtin_plugins.h"
+#include "wpiemu/sdk/game/default_field.h"
 #include "wpiemu/sdk/testing/device_fixtures.h"
 
 using namespace wpiemu;
@@ -971,4 +973,311 @@ TEST_CASE("2026 REBUILT legal starting positions: players select alliance & lega
     pump(20);
     CHECK_FALSE(client->requestLobbySetup(sdk::Alliance::Blue, std::nullopt).ok());
     CHECK_FALSE(host->setHostAlliance(sdk::Alliance::Red).ok());
+}
+
+TEST_CASE("EmulatorClient controls its own robot with zero round-trip pullback and no double motor inversion") {
+    E2ERegistries reg;
+    ManualWallClock clock;
+    net::NetworkImpairment imp;
+    imp.oneWayLatency = std::chrono::milliseconds{40};  // 80 ms RTT (typical internet relay)
+    imp.jitter = std::chrono::milliseconds{0};
+    imp.lossRate = 0.0;
+    imp.seed = 4242;
+    net::ImpairedPacketHub hub(clock, imp);
+
+    // Real-world swerve config with right-side drive motors reversed in robot.json!
+    sdk::RobotConfig bot = makeSwerveBot();
+    auto addMapping = [&](const char* slot, int id, bool reversed) {
+        sdk::SlotMapping m;
+        m.slot = {sdk::slot_owner::kDrivetrain, slot};
+        m.device = sdk::DeviceKey{"can", "talonfx", id, "rio"};
+        m.reversed = reversed;
+        bot.drivetrain.mappings.push_back(m);
+    };
+    addMapping("fl.drive", 1, false);
+    addMapping("fr.drive", 2, true);
+    addMapping("bl.drive", 3, false);
+    addMapping("br.drive", 4, true);
+
+    HostMatchOptions hopts;
+    hopts.appVersion = "1.0.0";
+    hopts.hostDisplayName = "Host";
+    hopts.hostStation = sdk::proto::AllianceStation::Red1;
+    hopts.hostRobotConfig = makeSwerveBot();
+    hopts.gamePluginId = "";  // plain field for clean straight-line physics check
+    hopts.timeline = {0.05, 0.05, 0.0, 10.0};
+    hopts.socket = hub.bind("10.0.10.1", 7950);
+    hopts.wallClock = &clock;
+    auto host = MultiplayerHost::create(reg.view(), std::move(hopts)).value();
+
+    const auto invite = net::InviteLink::parse(host->inviteLinkString()).value();
+    ClientMatchOptions copts;
+    copts.invite = invite;
+    copts.appVersion = "1.0.0";
+    copts.displayName = "EmuClient";
+    copts.role = sdk::net::ClientRole::EmulatorPlayer;
+    copts.preferredAlliance = sdk::Alliance::Blue;
+    copts.robotConfig = bot;
+    copts.socket = hub.bind("10.0.10.2", 7951);
+    copts.wallClock = &clock;
+    auto emu = MultiplayerClient::create(reg.view(), std::move(copts)).value();
+
+    // Baseline solo world with identical robot config for 0 ms lag ground truth
+    core::match::MatchWorldParts sparts;
+    sparts.world = core::physics::createBox3dWorld();
+    sparts.mechanisms = &reg.mechanisms;
+    sparts.drivetrains = &reg.drivetrains;
+    sparts.tireModels = &reg.tireModels;
+    sparts.fallbackField = [](sdk::IPhysicsWorld& w) { return sdk::createDefaultField(w); };
+    auto soloWorld = core::match::MatchWorld::build(std::move(sparts)).value();
+    core::match::RobotSpawnSpec sspec;
+    sspec.station = sdk::proto::AllianceStation::Blue1;
+    sspec.config = bot;
+    sspec.isLocal = true;
+    const auto soloId = soloWorld->addRobot(std::move(sspec)).value();
+
+    for (int i = 0; i < 160 && emu->sessionState() != ClientSessionState::Joined; ++i) {
+        clock.advance(std::chrono::milliseconds{10});
+        host->stepOnce(false);
+        emu->stepOnce(false);
+    }
+    REQUIRE(emu->sessionState() == ClientSessionState::Joined);
+    emu->setReady(true);
+    for (int i = 0; i < 60 && !host->allPlayersReady(); ++i) {
+        clock.advance(std::chrono::milliseconds{10});
+        host->stepOnce(false);
+        emu->stepOnce(false);
+    }
+    REQUIRE(host->startMatch());
+
+    // Advance past 0.05 s countdown into Auto + warm up ClockSync
+    for (int i = 0; i < 40; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        emu->stepOnce(true);
+    }
+    const sdk::RobotId botId = emu->assignedRobotId();
+    const float clientStartX = emu->replicaWorld()->poseOf(botId).position.x;
+    const float soloStartX = soloWorld->poseOf(soloId).position.x;
+    sdk::proto::DsState soloDs;
+    soloDs.enabled = true;
+    soloDs.mode = sdk::proto::RobotMode::Teleop;
+    soloWorld->setRobotDriverStation(soloId, soloDs);
+
+    // Announce the 4 CAN drive motors just like unmodified WPILib robot code does over HALSim IPC!
+    auto announceDriveMotors = [&](core::runtime::DeviceHub* rhub) {
+        for (int id = 1; id <= 4; ++id) {
+            sdk::proto::DeviceAnnounce ann;
+            ann.id = sdk::DeviceId{static_cast<std::uint32_t>(id)};
+            ann.descriptor.bus = sdk::DeviceKey{"can", "talonfx", id, "rio"}.bus;
+            ann.descriptor.family = "can";
+            ann.descriptor.type = "talonfx";
+            ann.descriptor.id = id;
+            ann.signalSpecs.push_back({sdk::signal::kMotorVoltage, sdk::SignalDirection::Output, sdk::SignalType::Double, "V"});
+            rhub->onAnnounce(ann);
+        }
+        rhub->markDiscoveryComplete();
+    };
+    announceDriveMotors(emu->replicaWorld()->hubOf(botId));
+    announceDriveMotors(soloWorld->hubOf(soloId));
+
+    // Robot code outputs +12V to left motors (IDs 1, 3) and -12V to reversed right motors (IDs 2, 4) -> drives straight +X!
+    auto sendRobotActuators = [&](core::runtime::DeviceHub* rhub, double forwardVolts) {
+        sdk::proto::ActuatorFrame af;
+        af.samples.push_back({sdk::DeviceId{1}, 0, forwardVolts});
+        af.samples.push_back({sdk::DeviceId{2}, 0, -forwardVolts});  // physically reversed in robot.json!
+        af.samples.push_back({sdk::DeviceId{3}, 0, forwardVolts});
+        af.samples.push_back({sdk::DeviceId{4}, 0, -forwardVolts});  // physically reversed in robot.json!
+        rhub->onActuatorFrame(af);
+    };
+
+    // During 50 ticks (250 ms) of full forward throttle, client velocity must climb monotonically like Solo (0 ms lag)!
+    float prevVx = 0.0f;
+    float maxVelocityDrop = 0.0f;
+    for (int tick = 0; tick < 50; ++tick) {
+        sendRobotActuators(emu->replicaWorld()->hubOf(botId), 12.0);
+        sendRobotActuators(soloWorld->hubOf(soloId), 12.0);
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        emu->stepOnce(true);
+        soloWorld->tick();
+
+        const float vx = emu->replicaWorld()->linearVelocityOf(botId).x;
+        if (vx < prevVx) maxVelocityDrop = std::max(maxVelocityDrop, prevVx - vx);
+        prevVx = vx;
+    }
+
+    const float clientDist = emu->replicaWorld()->poseOf(botId).position.x - clientStartX;
+    const float soloDist = soloWorld->poseOf(soloId).position.x - soloStartX;
+    // Give host 150 ms with zero throttle to finish catching up so we check final parity & zero double-inversion spin!
+    for (int tick = 0; tick < 30; ++tick) {
+        sendRobotActuators(emu->replicaWorld()->hubOf(botId), 0.0);
+        sendRobotActuators(soloWorld->hubOf(soloId), 0.0);
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        emu->stepOnce(true);
+        soloWorld->tick();
+    }
+    const float hostDist = host->world().poseOf(botId).position.x - clientStartX;
+    const float hostYaw = std::abs(host->world().poseOf(botId).rotation.yaw());
+    const float clientFinalDist = emu->replicaWorld()->poseOf(botId).position.x - clientStartX;
+
+    CHECK(maxVelocityDrop < 0.05f);                                     // zero RTT velocity pullback during acceleration!
+    CHECK(clientDist == doctest::Approx(soloDist).epsilon(0.08));       // responds as fast as solo!
+    CHECK(hostDist == doctest::Approx(clientFinalDist).epsilon(0.20));  // host tracks straight forward!
+    CHECK(hostYaw < 0.10f);                                             // no reversed-motor spin on host!
+}
+
+TEST_CASE("Remote EmulatorClient intakes and shoots fuel on host with TorqueCurrentFOC and reversed mechanism motors") {
+    E2ERegistries reg;
+    ManualWallClock clock;
+    net::NetworkImpairment imp;
+    imp.oneWayLatency = std::chrono::milliseconds{30};
+    imp.seed = 2026;
+    net::ImpairedPacketHub hub(clock, imp);
+
+    sdk::RobotConfig bot = makeSwerveBot();
+    sdk::PluginSection sec;
+    sec.data = sdk::Value::makeObject();
+    sec.data.object().set("preloadFuel", sdk::Value(2));
+    sec.data.object().set("capacity", sdk::Value(10));
+    bot.plugins["game_2026"] = std::move(sec);
+
+    auto addMech = [&](const char* id, int canId, bool reversed) {
+        sdk::MechanismConfig m;
+        m.id = id;
+        m.type = "mechanism";
+        m.label = id;
+        m.properties = sdk::Value::makeObject();
+        m.properties.object().set("motion", sdk::Value("rotary"));
+        m.properties.object().set("gearRatio", sdk::Value(1.0));
+        m.properties.object().set("momentOfInertiaKgM2", sdk::Value(0.005));
+        sdk::SlotMapping map;
+        map.slot = {id, "motor"};
+        map.device = sdk::DeviceKey{"can", "talonfx", canId, "rio"};
+        map.reversed = reversed;
+        m.mappings.push_back(std::move(map));
+        bot.mechanisms.push_back(std::move(m));
+    };
+    addMech("intake", 10, true);     // reversed + TorqueCurrentFOC
+    addMech("flywheel", 11, false);  // TorqueCurrentFOC
+    addMech("feeder", 12, true);     // reversed + voltage
+
+    sdk::ZoneConfig pickup;
+    pickup.id = "intake_zone";
+    pickup.kind = "game_2026.pickup";
+    pickup.label = "Intake";
+    pickup.local = sdk::Pose3{{0.45f, 0.f, 0.12f}, sdk::Quat{}};
+    pickup.sizeM = {0.6f, 0.6f, 0.4f};
+    pickup.activation.conditions.push_back({"intake", "velocity", sdk::ConditionOp::Above, 10.0, 0.0, false});
+    bot.zones.push_back(std::move(pickup));
+
+    sdk::ZoneConfig shooter;
+    shooter.id = "shooter_zone";
+    shooter.kind = "game_2026.shooter";
+    shooter.label = "Shooter";
+    shooter.local = sdk::Pose3{{0.35f, 0.f, 0.55f}, sdk::Quat{}};
+    shooter.properties = sdk::Value::makeObject();
+    shooter.properties.object().set("flywheelMechanism", sdk::Value("flywheel"));
+    shooter.properties.object().set("flywheelRadiusM", sdk::Value(0.05));
+    shooter.properties.object().set("efficiency", sdk::Value(1.0));
+    shooter.properties.object().set("minExitSpeedMps", sdk::Value(3.0));
+    shooter.properties.object().set("fireRateHz", sdk::Value(12.0));
+    shooter.activation.conditions.push_back({"feeder", "velocity", sdk::ConditionOp::Above, 10.0, 0.0, false});
+    bot.zones.push_back(std::move(shooter));
+
+    HostMatchOptions hopts;
+    hopts.appVersion = "1.0.0";
+    hopts.hostDisplayName = "Host";
+    hopts.hostStation = sdk::proto::AllianceStation::Red1;
+    hopts.hostRobotConfig = makeSwerveBot();
+    hopts.gamePluginId = "game_2026";
+    hopts.timeline = {0.05, 0.05, 0.0, 10.0};
+    hopts.socket = hub.bind("10.0.11.1", 7960);
+    hopts.wallClock = &clock;
+    auto host = MultiplayerHost::create(reg.view(), std::move(hopts)).value();
+
+    const auto invite = net::InviteLink::parse(host->inviteLinkString()).value();
+    ClientMatchOptions copts;
+    copts.invite = invite;
+    copts.appVersion = "1.0.0";
+    copts.displayName = "RemoteShooter";
+    copts.role = sdk::net::ClientRole::EmulatorPlayer;
+    copts.preferredAlliance = sdk::Alliance::Blue;
+    copts.robotConfig = bot;
+    copts.socket = hub.bind("10.0.11.2", 7961);
+    copts.wallClock = &clock;
+    auto emu = MultiplayerClient::create(reg.view(), std::move(copts)).value();
+
+    for (int i = 0; i < 160 && emu->sessionState() != ClientSessionState::Joined; ++i) {
+        clock.advance(std::chrono::milliseconds{10});
+        host->stepOnce(false);
+        emu->stepOnce(false);
+    }
+    REQUIRE(emu->sessionState() == ClientSessionState::Joined);
+    emu->setReady(true);
+    for (int i = 0; i < 60 && !host->allPlayersReady(); ++i) {
+        clock.advance(std::chrono::milliseconds{10});
+        host->stepOnce(false);
+        emu->stepOnce(false);
+    }
+    REQUIRE(host->startMatch());
+
+    for (int i = 0; i < 30; ++i) {
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        emu->stepOnce(true);
+    }
+    const sdk::RobotId botId = emu->assignedRobotId();
+    auto* rhub = emu->replicaWorld()->hubOf(botId);
+    REQUIRE(rhub != nullptr);
+
+    // Announce CAN TalonFX devices with TorqueCurrentFOC (intake, flywheel) and voltage (feeder)
+    auto announceCan = [&](std::uint32_t devId, int canId, const char* sigName) {
+        sdk::proto::DeviceAnnounce ann;
+        ann.id = sdk::DeviceId{devId};
+        ann.descriptor.bus = "rio";
+        ann.descriptor.family = "can";
+        ann.descriptor.type = "talonfx";
+        ann.descriptor.id = canId;
+        ann.signalSpecs.push_back({sigName, sdk::SignalDirection::Output, sdk::SignalType::Double, ""});
+        rhub->onAnnounce(ann);
+    };
+    announceCan(10, 10, sdk::signal::kTorqueCurrent);
+    announceCan(11, 11, sdk::signal::kTorqueCurrent);
+    announceCan(12, 12, sdk::signal::kMotorVoltage);
+    rhub->markDiscoveryComplete();
+
+    // 1. Place a fuel ball right inside the remote robot's intake zone on the host and run reversed TorqueCurrentFOC intake!
+    const sdk::Pose3 hostBotPose = host->world().poseOf(botId);
+    const sdk::Vec3 intakeWorldPos = hostBotPose.transformPoint({0.45f, 0.f, 0.12f});
+    const sdk::ReplicatedEntity bait{950u, 0u, intakeWorldPos, {}, true};
+    host->world().reconcileEntities({&bait, 1}, false, 1.0f, 0.01f);
+    const std::uint16_t heldBeforeIntake = host->world().gameState()->robotHeldPieceCount(botId);
+    REQUIRE(heldBeforeIntake == 2);
+
+    for (int tick = 0; tick < 80; ++tick) {
+        sdk::proto::ActuatorFrame af;
+        af.samples.push_back({sdk::DeviceId{10}, 0, -40.0});  // reversed TorqueCurrentFOC -> spins intake forward!
+        rhub->onActuatorFrame(af);
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        emu->stepOnce(true);
+    }
+    const std::uint16_t heldAfterIntake = host->world().gameState()->robotHeldPieceCount(botId);
+    CHECK(heldAfterIntake == 3);  // remote robot successfully intaked the fuel ball on the host!
+
+    // 2. Spin up TorqueCurrentFOC flywheel + reversed feeder -> remote robot shoots fuel on the host!
+    for (int tick = 0; tick < 120; ++tick) {
+        sdk::proto::ActuatorFrame af;
+        af.samples.push_back({sdk::DeviceId{10}, 0, 0.0});
+        af.samples.push_back({sdk::DeviceId{11}, 0, 60.0});   // TorqueCurrentFOC flywheel (>200 rad/s -> >10 m/s exit)
+        af.samples.push_back({sdk::DeviceId{12}, 0, -10.0});  // reversed voltage feeder -> spins forward!
+        rhub->onActuatorFrame(af);
+        clock.advance(std::chrono::milliseconds{5});
+        host->stepOnce(true);
+        emu->stepOnce(true);
+    }
+    const std::uint16_t heldAfterShoot = host->world().gameState()->robotHeldPieceCount(botId);
+    CHECK(heldAfterShoot < heldAfterIntake);  // remote robot successfully launched fuel on the host!
 }

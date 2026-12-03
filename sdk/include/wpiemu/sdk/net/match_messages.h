@@ -216,11 +216,26 @@ struct ActuatorSlotVoltageWire {
     std::int16_t milliVolts = 0;  // 1 mV resolution, +-32.767 V
 };
 
+struct MechanismAxisStateWire {
+    std::string mechanismId;
+    float position = 0.f;
+    float velocity = 0.f;
+    float voltageV = 0.f;
+};
+
 struct ClientActuatorFrameMsg {
     std::uint32_t sequence = 0;
     SimTimeUs clientSimTimeUs = 0;
     std::uint32_t lastReceivedSnapSeq = 0;
     std::vector<ActuatorSlotVoltageWire> voltages;
+    // Client-authoritative locally-simulated robot kinematics & mechanism states (EmulatorPlayer).
+    bool hasLocalState = false;
+    Pose3 localPose;
+    Vec3 localLinearVelocity;
+    Vec3 localAngularVelocity;
+    std::vector<float> wheelSteerRad;
+    std::vector<float> wheelSpinRad;
+    std::vector<MechanismAxisStateWire> mechanisms;
 };
 
 struct RobotStateWire {
@@ -228,6 +243,7 @@ struct RobotStateWire {
     proto::AllianceStation station = proto::AllianceStation::Red1;
     bool connected = true;
     bool enabled = false;
+    std::uint16_t lastProcessedClientSeq = 0;
     Pose3 pose;
     Vec3 linearVelocity;
     Vec3 angularVelocity;

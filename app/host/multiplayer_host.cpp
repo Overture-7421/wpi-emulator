@@ -767,7 +767,11 @@ void MultiplayerHost::handleNetEvent(const wnet::HostInboundEvent& ev) {
                 (void)link_->sendToPeer(ev.peerId, pong);
             } else if (const auto* inp = std::get_if<ClientInputFrameMsg>(&ev.message)) {
                 if (auto it = peers_.find(ev.peerId); it != peers_.end() && it->second.manualBrain != nullptr) {
-                    it->second.manualBrain->setExternalJoysticks(inp->joysticks);
+                    if (it->second.lastClientSeq == 0 ||
+                        static_cast<std::int32_t>(inp->sequence - it->second.lastClientSeq) > 0) {
+                        it->second.lastClientSeq = inp->sequence;
+                        it->second.manualBrain->setExternalJoysticks(inp->joysticks);
+                    }
                 }
             } else if (const auto* act = std::get_if<ClientActuatorFrameMsg>(&ev.message)) {
                 if (auto it = peers_.find(ev.peerId); it != peers_.end() && it->second.slotSource != nullptr) {
@@ -779,7 +783,20 @@ void MultiplayerHost::handleNetEvent(const wnet::HostInboundEvent& ev) {
                         f.slotVoltages.emplace_back(sdk::SlotAddress{v.owner, v.slot},
                                                     static_cast<double>(v.milliVolts) * 0.001);
                     }
+                    f.hasLocalState = act->hasLocalState;
+                    if (act->hasLocalState) {
+                        f.localPose = act->localPose;
+                        f.localLinearVelocity = act->localLinearVelocity;
+                        f.localAngularVelocity = act->localAngularVelocity;
+                        f.wheelSteerRad = act->wheelSteerRad;
+                        f.wheelSpinRad = act->wheelSpinRad;
+                        f.mechanismStates.reserve(act->mechanisms.size());
+                        for (const auto& ms : act->mechanisms) {
+                            f.mechanismStates.push_back({ms.mechanismId, ms.position, ms.velocity, ms.voltageV});
+                        }
+                    }
                     it->second.slotSource->pushFrame(std::move(f), world_->clock().simTimeUs());
+                    it->second.lastClientSeq = it->second.slotSource->lastProcessedSequence();
                 }
             }
             break;
@@ -858,6 +875,12 @@ void MultiplayerHost::publishWorldBroadcastLocked() {
         rw.station = r.station;
         rw.connected = r.connected;
         rw.enabled = r.enabled;
+        for (const auto& [pid, ps] : peers_) {
+            if (ps.robotId == r.id) {
+                rw.lastProcessedClientSeq = static_cast<std::uint16_t>(ps.lastClientSeq & 0xFFFFu);
+                break;
+            }
+        }
         rw.pose = r.chassis.pose;
         rw.linearVelocity = r.chassis.linearVelocity;
         rw.angularVelocity = r.chassis.angularVelocity;

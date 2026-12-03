@@ -13,7 +13,9 @@ alliances allowed) plus up to **6 watch-only spectators** (toggleable by the hos
   → Ended). The host always plays a robot of its own.
 - **Emulator client (`ClientRole::EmulatorPlayer`):** another `wpiemu_app` running its own
   unmodified robot code in local 5 ms lock-step against a local predictive `MatchWorld` replica;
-  streams quantized motor slot voltages at 50 Hz and receives host Driver Station state.
+  simulates its own motors, PIDs, drivetrain, and mechanisms locally and streams chassis kinematics,
+  wheel angles, and mechanism states at 50 Hz while receiving host Driver Station state and
+  host-authoritative world snapshots.
 - **Simplified client (`ClientRole::SimplifiedPlayer`):** standalone `wpiemu_client` (no robot
   process, JVM, or WPILib) driving a player-supplied `robot.json` through `ManualBrain` in a local
   predictive `MatchWorld` replica; streams joystick inputs at 50 Hz.
@@ -56,12 +58,19 @@ Implemented privately in `net/src/crypto.cpp` using Monocypher (CC0 / BSD-2) and
 
 ## Hybrid prediction and reconciliation
 
-Every playing client simulates the full world locally (0 ms local input response) and reconciles
-each incoming 50 Hz host snapshot forward-extrapolated by half the median-filtered RTT (`ClockSync`):
+Every playing client simulates the full world locally (0 ms local input response). The host echoes
+each peer's `lastProcessedClientSeq` in `WorldCoreSnapshot`, allowing lag-compensated reconciliation
+against the client's historical pose ring buffer (`ownPoseHistory_`) so normal driving, acceleration,
+braking, and turning incur zero round-trip pullback:
 
-- **Own robot (`ReconcileParams`):** deadband `< 0.015 m` / `< 1°`; smooth blend (`alpha = 0.35`
-  pose, `0.18` velocity) below `0.45 m` / `25°`; hard snap above threshold.
-- **Remote robots:** deadband `0.01 m`, blend `0.35`, snap `0.50 m`.
+- **Own robot (`EmulatorPlayer`):** client owns its local drivetrain & mechanism simulation; host
+  tracks the robot through its Box3D body (enforcing walls, bumps, fuel, robot-vs-robot contact, and
+  FMS disable) and applies clamped mechanism states so game zones (intakes, shooters, hoods, turrets)
+  match the client. Client only blends/snaps when genuine host-side collision divergence exceeds
+  `0.15 m` / `10°` (`alpha = 0.25`, velocity preserved, snap `> 0.75 m`).
+- **Own robot (`SimplifiedPlayer`):** lag-compensated deadband `0.08 m` / `5°`, blend `0.30`, snap
+  `0.65 m`.
+- **Remote robots:** deadband `0.01 m`, blend `0.35`, snap `0.50 m`, plus synced mechanism positions.
 - **Dynamic game pieces (`IGameState::reconcileEntities`):** deadband `0.03 m`, blend `0.35`, snap
   `0.40 m`; spawns and despawns follow the host authoritatively.
 - **Scores, match clock, and sound cues** are strictly host-authoritative.

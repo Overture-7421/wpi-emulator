@@ -142,6 +142,7 @@ private:
         std::string robotConfigJson;
         core::match::ManualBrain* manualBrain = nullptr;            // non-owning (owned by MatchWorld)
         core::match::NetworkSlotActuatorSource* slotSource = nullptr;  // non-owning (owned by MatchWorld)
+        std::uint32_t lastClientSeq = 0;
     };
 
     MultiplayerHost(HostMatchRegistries reg, HostMatchOptions opts);

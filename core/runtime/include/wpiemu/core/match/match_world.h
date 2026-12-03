@@ -146,6 +146,7 @@ public:
                            float blendAlpha = 0.35f, float snapThresholdM = 0.40f);
     void despawnEntities(std::span<const std::uint32_t> ids);
     void reconcileRobotHeldPieces(sdk::RobotId id, std::uint16_t authoritativeCount);
+    void applyReplicatedMechanismPositions(sdk::RobotId id, std::span<const float> positions);
     void setRobotPoseAndVelocity(sdk::RobotId id, const sdk::Pose3& pose, const sdk::Vec3& linearVel,
                                  const sdk::Vec3& angularVel);
     ReconcileResult reconcileRobot(sdk::RobotId id, const sdk::Pose3& targetPose,

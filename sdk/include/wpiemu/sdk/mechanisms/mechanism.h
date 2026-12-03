@@ -108,6 +108,11 @@ public:
     virtual std::vector<MotionAxisBinding> motionAxes() { return {}; }
     // Called instead of tick after the runtime advanced the advertised axes exactly once.
     virtual void finishMotionTick(SimContext& ctx, double dtSeconds) { tick(ctx, dtSeconds); }
+    // Replication seam (multiplayer host mirroring an emulator client's locally-simulated mechanisms):
+    // applies clamped primary-axis position/velocity/voltage and refreshes published links & values.
+    virtual bool applyReplicatedAxisState(double /*position*/, double /*velocity*/, double /*voltageV*/ = 0.0) {
+        return false;
+    }
     // Pose of `link` relative to this mechanism's ROOT frame (the mount), as of the last tick.
     // "root" is always the identity. Default: looks `link` up in state().links; mechanisms SHOULD publish
     // every link their template declares there (moving links update each tick). nullopt = unknown link.

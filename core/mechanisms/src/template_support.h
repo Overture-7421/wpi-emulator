@@ -42,6 +42,7 @@ public:
     double batteryCurrentA() const override;
     std::vector<sdk::MotionAxisBinding> motionAxes() override;
     void finishMotionTick(sdk::SimContext& ctx, double dtSeconds) override;
+    bool applyReplicatedAxisState(double position, double velocity, double voltageV = 0.0) override;
 
 protected:
     AxisMechanismBase(const sdk::MechanismConfig& config);
