@@ -59,9 +59,15 @@ To switch servers:
 
 ## Joining with the simplified client (`wpiemu_client`)
 
-`wpiemu_client` is a lightweight desktop executable that needs no robot project, JVM, or WPILib:
+`wpiemu_client` is a lightweight standalone desktop app that needs no robot project, JVM, or WPILib.
+Download it standalone from the GitHub release:
 
-1. Launch `wpiemu_client`.
+- **Windows:** run `wpi-emulator-client-<version>-windows-x64.exe` (adds Start Menu and Desktop
+  shortcuts for **WPI Emulator Client**) or unzip `wpi-emulator-client-<version>-windows-x64.zip`
+  and run `bin\wpiemu_client.exe`.
+- **Linux:** make `wpi-emulator-client-<version>-linux-x86_64.AppImage` executable and launch it.
+
+1. Launch **WPI Emulator Client** (`wpiemu_client`).
 2. Enter the **Room code** from the host (or a `wpiemu://...` link for direct LAN / custom servers),
    set your display name, and choose **Drive a robot (simplified client)** or **Spectate (watch-only)**.
 3. When driving, optionally load any `robot.json` (**Load robot.json…**) and customize drive axes

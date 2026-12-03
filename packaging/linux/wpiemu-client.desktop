@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=WPI Emulator Client
+GenericName=FRC remote match client
+Comment=Join remote FRC practice matches without a robot project
+Exec=wpiemu_client
+Icon=wpiemu
+Terminal=false
+Categories=Development;Education;
+Keywords=FRC;WPILib;robot;simulation;multiplayer;
+StartupWMClass=wpiemu_client

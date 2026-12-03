@@ -1,8 +1,8 @@
 name: Release
 
 # Builds the distributables and drafts a GitHub release for the version typed into "Run workflow":
-#   Windows  wpi-emulator-<ver>-windows-x64.exe (NSIS installer) + .zip (portable)
-#   Linux    wpi-emulator-<ver>-linux-x86_64.AppImage
+#   Windows  wpi-emulator-<ver>-windows-x64.exe/.zip + wpi-emulator-client-<ver>-windows-x64.exe/.zip
+#   Linux    wpi-emulator-<ver>-linux-x86_64.AppImage + wpi-emulator-client-<ver>-linux-x86_64.AppImage
 # The committed project version (0.0.0) is a placeholder: every build job rewrites it in its own checkout, so nothing
 # is pushed to main. Only a run on main drafts the release; other refs just upload the artifacts.
 # See docs/releasing.md for the design and how to run each step locally.
@@ -205,17 +205,23 @@ jobs:
         run: ctest --preset ${{ matrix.preset }}-release
 
       # ---------------------------------------------------------------- Windows
-      - name: Package (NSIS installer + ZIP)
+      - name: Package (NSIS installer + ZIP for app and standalone client)
         if: runner.os == 'Windows'
         shell: pwsh
         working-directory: build/${{ matrix.preset }}
-        run: cpack -C Release -B "$PWD/pkg"
+        run: |
+          cpack -C Release -B "$PWD/pkg"
+          if ($LASTEXITCODE -ne 0) { throw "cpack (app) failed ($LASTEXITCODE)" }
+          cpack -C Release --config CPackClientConfig.cmake -B "$PWD/pkg"
+          if ($LASTEXITCODE -ne 0) { throw "cpack (client) failed ($LASTEXITCODE)" }
 
-      - name: Verify the Windows installer
+      - name: Verify the Windows installers
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $installer = (Get-ChildItem build/${{ matrix.preset }}/pkg -Filter *.exe | Select-Object -First 1).FullName
+          $origPath = $env:PATH
+          $installer = (Get-ChildItem build/${{ matrix.preset }}/pkg -Filter "wpi-emulator-$env:RELEASE_VERSION-*.exe" | Select-Object -First 1).FullName
+          if (-not $installer) { throw "missing full emulator Windows installer" }
           $dest = Join-Path $env:RUNNER_TEMP 'wpiemu-installed'
           $p = Start-Process $installer -ArgumentList '/S', "/D=$dest" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
@@ -238,6 +244,22 @@ jobs:
           $runtime = [version](Get-Item "$dest\bin\msvcp140.dll").VersionInfo.ProductVersion
           if ($runtime -lt $min) { throw "bin\msvcp140.dll is $runtime, older than the $min WPILib needs" }
           Start-Process "$dest\Uninstall.exe" -ArgumentList '/S', "_?=$dest" -Wait
+
+          # Verify the standalone client installer (no wpiemu_app, no HALSim extensions, self-contained Qt runtime).
+          $env:PATH = $origPath
+          $clientInstaller = (Get-ChildItem build/${{ matrix.preset }}/pkg -Filter "wpi-emulator-client-$env:RELEASE_VERSION-*.exe" | Select-Object -First 1).FullName
+          if (-not $clientInstaller) { throw "missing standalone client Windows installer" }
+          $clientDest = Join-Path $env:RUNNER_TEMP 'wpiemu-client-installed'
+          $pc = Start-Process $clientInstaller -ArgumentList '/S', "/D=$clientDest" -Wait -PassThru
+          if ($pc.ExitCode -ne 0) { throw "client installer exit code $($pc.ExitCode)" }
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & "$clientDest\bin\wpiemu_client.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "standalone wpiemu_client --version failed ($LASTEXITCODE)" }
+          if (Test-Path "$clientDest\bin\wpiemu_app.exe") { throw "standalone client package should not contain wpiemu_app.exe" }
+          foreach ($f in @('plugins\platforms\qwindows.dll', 'qml\QtQuick3D\qquick3dplugin.dll', 'bin\qt.conf', 'THIRD-PARTY-NOTICES.txt')) {
+            if (-not (Test-Path "$clientDest\$f")) { throw "missing in standalone client tree: $f" }
+          }
+          Start-Process "$clientDest\Uninstall.exe" -ArgumentList '/S', "_?=$clientDest" -Wait
 
       # ---------------------------------------------------------------- Linux
       - name: Package (AppImage)

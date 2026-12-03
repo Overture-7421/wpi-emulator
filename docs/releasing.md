@@ -11,8 +11,10 @@ remain in Building. Run examples from the repository root unless stated otherwis
 [Install/CPack rules](../cmake/WpiEmuInstall.cmake) derive names from the root project version, which the
 [release workflow](#release-automation-and-publication) sets to the version you release:
 
-- Windows x64: `wpi-emulator-<version>-windows-x64.exe` (NSIS) and `.zip` (portable).
-- Linux x86_64: `wpi-emulator-<version>-linux-x86_64.AppImage`.
+- Windows x64 (full emulator): `wpi-emulator-<version>-windows-x64.exe` (NSIS) and `.zip` (portable).
+- Windows x64 (standalone client): `wpi-emulator-client-<version>-windows-x64.exe` (NSIS) and `.zip` (portable).
+- Linux x86_64 (full emulator): `wpi-emulator-<version>-linux-x86_64.AppImage`.
+- Linux x86_64 (standalone client): `wpi-emulator-client-<version>-linux-x86_64.AppImage`.
 
 Each distributable has a SHA256 sidecar. Linux CPack also offers a TGZ of the install tree;
 that archive is not a self-contained Qt deployment.
@@ -60,6 +62,7 @@ After the normal Windows Release build:
 ```powershell
 Push-Location build\windows-vs2022
 cpack -C Release -B pkg
+cpack -C Release --config CPackClientConfig.cmake -B pkg
 Pop-Location
 python tools\package_checksums.py build\windows-vs2022\pkg
 python tools\package_checksums.py build\windows-vs2022\pkg --verify
