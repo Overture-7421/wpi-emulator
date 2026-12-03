@@ -280,3 +280,73 @@ TEST_CASE("MainWindow reuses the single RunPage for multiplayer, starts matches 
     CHECK(hostRun->multiplayerPresentation() == runview::DriverStationPresentation::Solo);
 #endif
 }
+
+#ifdef WPIEMU_APP_HAS_RUNVIEW
+TEST_CASE("DriverStationPanel buttons and stats never clip or overlap across Solo and Multiplayer presentations") {
+    GuiEnvironment env;
+    ShellController controller(*env.services);
+    MainWindow win(*env.services, controller, env.ui, createShellPages(*env.services, env.ui, &controller));
+    const auto runPages = win.findChildren<runview::RunPage*>();
+    REQUIRE(runPages.size() == 1);
+    auto* runPage = runPages.front();
+    auto* ds = runPage->driverStationPanel();
+    auto* stats = ds->findChild<QWidget*>(QStringLiteral("runview.dsStats"));
+    REQUIRE(stats != nullptr);
+
+    // Switch MainWindow onto the Run page and force full layout at standard window size (1280x760).
+    if (auto* sw = win.findChild<QStackedWidget*>()) {
+        sw->setCurrentIndex(static_cast<int>(MainWindow::PageId::Run));
+    }
+    win.resize(1280, 760);
+    win.show();
+    QCoreApplication::processEvents();
+    REQUIRE(runPage->isVisible());
+    REQUIRE(ds->height() >= 100);
+
+    auto checkNoClipping = [&](runview::DriverStationPresentation mode, std::string label) {
+        CAPTURE(label);
+        runPage->setMultiplayerPresentation(mode);
+        runview::RemoteDriverStationState rs;
+        rs.stationText = QStringLiteral("Blue 1");
+        rs.phaseName = QStringLiteral("Lobby");
+        rs.allPlayersReady = true;
+        runPage->setRemoteDriverStationState(rs);
+        QCoreApplication::processEvents();
+        if (ds->layout() != nullptr) ds->layout()->activate();
+        QCoreApplication::processEvents();
+
+        auto* enableBtn = ds->enableButton();
+        auto* eStopBtn = ds->eStopButton();
+        auto* banner = ds->remoteBannerLabel();
+
+        const QRect dsRect = ds->rect();
+        if (mode != runview::DriverStationPresentation::SimplifiedClient) {
+            const QRect enableInDs(enableBtn->mapTo(ds, QPoint(0, 0)), enableBtn->size());
+            const QRect eStopInDs(eStopBtn->mapTo(ds, QPoint(0, 0)), eStopBtn->size());
+            const QRect statsInDs(stats->mapTo(ds, QPoint(0, 0)), stats->size());
+
+            CHECK(enableBtn->height() >= enableBtn->minimumHeight());
+            CHECK(eStopBtn->height() >= eStopBtn->minimumHeight());
+            CHECK(enableInDs.bottom() < statsInDs.top());
+            CHECK(eStopInDs.bottom() < statsInDs.top());
+            CHECK(statsInDs.bottom() <= dsRect.bottom());
+        }
+        if (mode != runview::DriverStationPresentation::Solo) {
+            const QRect bannerInDs(banner->mapTo(ds, QPoint(0, 0)), banner->size());
+            CHECK(bannerInDs.bottom() <= dsRect.bottom());
+        }
+        if (mode == runview::DriverStationPresentation::MultiplayerEmulator ||
+            mode == runview::DriverStationPresentation::SimplifiedClient) {
+            auto* readyBtn = ds->readyButton();
+            const QRect readyInDs(readyBtn->mapTo(ds, QPoint(0, 0)), readyBtn->size());
+            CHECK(readyBtn->height() >= readyBtn->minimumHeight());
+            CHECK(readyInDs.bottom() <= dsRect.bottom());
+        }
+    };
+
+    checkNoClipping(runview::DriverStationPresentation::Solo, "Solo");
+    checkNoClipping(runview::DriverStationPresentation::MultiplayerHost, "MultiplayerHost");
+    checkNoClipping(runview::DriverStationPresentation::MultiplayerEmulator, "MultiplayerEmulator");
+    checkNoClipping(runview::DriverStationPresentation::SimplifiedClient, "SimplifiedClient");
+}
+#endif

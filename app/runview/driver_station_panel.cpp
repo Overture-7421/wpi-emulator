@@ -92,9 +92,10 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
     remoteBanner_ = new QLabel(this);
     remoteBanner_->setObjectName(QStringLiteral("runview.dsRemoteBanner"));
     remoteBanner_->setWordWrap(true);
+    remoteBanner_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
     remoteBanner_->setStyleSheet(QStringLiteral(
         "QLabel { background: rgba(59,111,182,42); border: 1px solid rgba(79,140,255,140);"
-        " border-radius: 6px; padding: 5px 8px; font-weight: 600; }"));
+        " border-radius: 6px; padding: 4px 8px; font-weight: 600; }"));
     remoteBanner_->hide();
 
     enable_ = new QPushButton(tr("Enable"), this);
@@ -122,6 +123,7 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
         {DsMode::Test, QT_TR_NOOP("Test"), QT_TR_NOOP("Test mode: Enable runs until you disable")},
     };
     modeRowWidget_ = new QWidget(this);
+    modeRowWidget_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     auto* modeRow = new QHBoxLayout(modeRowWidget_);
     modeRow->setContentsMargins(0, 0, 0, 0);
     modeRow->setSpacing(4);
@@ -150,6 +152,8 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
     enable_->setMinimumHeight(48);
     eStop_->setMinimumHeight(48);
     bigRowWidget_ = new QWidget(this);
+    bigRowWidget_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    bigRowWidget_->setMinimumHeight(48);
     auto* bigRow = new QHBoxLayout(bigRowWidget_);
     bigRow->setContentsMargins(0, 0, 0, 0);
     bigRow->addWidget(enable_, 3);
@@ -157,6 +161,8 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
 
     // Multiplayer client row (Ready toggle + Joysticks/Controls shortcut)
     clientRowWidget_ = new QWidget(this);
+    clientRowWidget_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    clientRowWidget_->setMinimumHeight(36);
     auto* clientRow = new QHBoxLayout(clientRowWidget_);
     clientRow->setContentsMargins(0, 0, 0, 0);
     clientRow->setSpacing(8);
@@ -252,6 +258,7 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
     // Simulation stats: a distinct, framed group below the Enable / E-STOP row.
     statsFrame_ = new QFrame(this);
     auto* statsFrame = statsFrame_;
+    statsFrame->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     statsFrame->setObjectName(QStringLiteral("runview.dsStats"));
     statsFrame->setProperty("statsGroup", true);
     statsFrame->setStyleSheet(QStringLiteral("QFrame[statsGroup=\"true\"] { background: palette(base); border: 1px solid palette(mid); border-radius: 6px; }"

@@ -333,19 +333,33 @@ void RunPage::setMultiplayerPresentation(DriverStationPresentation mode) {
     if (simple) {
         setConsoleVisible(false);
         dsPanel_->setMinimumWidth(340);
-        if (bottomSplit_ != nullptr) bottomSplit_->setMinimumHeight(115);
-        if (verticalSplit_ != nullptr) verticalSplit_->setSizes({760, 120});
     } else {
         dsPanel_->setMinimumWidth(500);
-        if (bottomSplit_ != nullptr) bottomSplit_->setMinimumHeight(200);
-        if (solo) {
-            if (verticalSplit_ != nullptr) verticalSplit_->setSizes({600, 210});
-        }
+    }
+
+    if (dsPanel_->layout() != nullptr) dsPanel_->layout()->activate();
+    const int dsW = std::max(dsPanel_->width(), simple ? 340 : 500);
+    const int neededH = dsPanel_->hasHeightForWidth() ? dsPanel_->heightForWidth(dsW) : dsPanel_->sizeHint().height();
+    const int minH = std::max(simple ? 115 : 200, neededH + 4);
+    const int targetH = std::max(minH, neededH + 8);
+    if (bottomSplit_ != nullptr) bottomSplit_->setMinimumHeight(minH);
+    if (verticalSplit_ != nullptr) {
+        const int totalH = verticalSplit_->height() > 0 ? verticalSplit_->height() : 810;
+        verticalSplit_->setSizes({std::max(240, totalH - targetH), targetH});
     }
 }
 
 void RunPage::setRemoteDriverStationState(const RemoteDriverStationState& state) {
     dsPanel_->setRemoteState(state);
+    if (bottomSplit_ != nullptr && dsPanel_->presentation() != DriverStationPresentation::Solo) {
+        if (dsPanel_->layout() != nullptr) dsPanel_->layout()->activate();
+        const int dsW = std::max(dsPanel_->width(), dsPanel_->minimumWidth());
+        const int h = dsPanel_->hasHeightForWidth() ? dsPanel_->heightForWidth(dsW) : dsPanel_->minimumSizeHint().height();
+        const int neededH = h + 4;
+        if (neededH > bottomSplit_->minimumHeight()) {
+            bottomSplit_->setMinimumHeight(neededH);
+        }
+    }
 }
 
 void RunPage::rebuildZoneMenu() {
