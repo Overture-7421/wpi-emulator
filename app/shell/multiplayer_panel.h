@@ -1,12 +1,14 @@
 #pragma once
 
-// Dialog for hosting a 3v3 match or joining an existing match as an emulator client.
-// Binds strictly to MultiplayerPanelModel (app/common) — no direct app/host dependency.
+// Multiplayer windows in app/shell (bind strictly to MultiplayerPanelModel in app/common):
+//  - MultiplayerDialog: compact pre-match Host / Join setup dialog (no room code or roster clutter).
+//  - MatchLobbyDialog: dedicated in-match window showing the room code, live roster, and host admin controls.
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -27,72 +29,74 @@ public:
     MultiplayerPanelModel& model() { return model_; }
     QComboBox* hostConnectionCombo() const { return modeCombo_; }
     QWidget* hostCustomServerWidget() const { return customRelayRow_; }
-    QLineEdit* shareCodeEdit() const { return inviteOutEdit_; }
-
-signals:
-    void viewFieldRequested();
 
 private:
     void buildHostTab(QWidget* tab);
     void buildJoinTab(QWidget* tab);
     void updateHostConnectionFields();
     void updateJoinServerFields();
-    void refreshHostStartPositions();
-    void refreshJoinStartPositions();
     void refreshProjectControls();
-    void refreshUi();
 
     AppServices& services_;
     MultiplayerPanelModel& model_;
 
-    // Host tab widgets
+    // Host tab widgets (match setup only)
     QFormLayout* hostForm_ = nullptr;
     QLineEdit* hostNameEdit_ = nullptr;
+    QComboBox* gameCombo_ = nullptr;
+    QComboBox* hostAllianceCombo_ = nullptr;
     QComboBox* modeCombo_ = nullptr;
     QWidget* customRelayRow_ = nullptr;
     QLineEdit* relayHostEdit_ = nullptr;
     QSpinBox* relayPortSpin_ = nullptr;
     QLineEdit* directAdvertiseEdit_ = nullptr;
-    QComboBox* gameCombo_ = nullptr;
-    QComboBox* hostAllianceCombo_ = nullptr;
-    QComboBox* hostStartPosCombo_ = nullptr;
-    std::vector<sdk::StartPosition> hostStartOptions_;
     QLabel* hostProjectLabel_ = nullptr;
     QCheckBox* spectatorsCheck_ = nullptr;
-    QPushButton* hostToggleBtn_ = nullptr;
-    QPushButton* hostViewFieldBtn_ = nullptr;
-    QLabel* shareCodeTitle_ = nullptr;
-    QLabel* shareCodeHint_ = nullptr;
-    QLineEdit* inviteOutEdit_ = nullptr;
-    QPushButton* copyInviteBtn_ = nullptr;
-    QLabel* hostStatusLabel_ = nullptr;
-    QLabel* hostRobotStatusLabel_ = nullptr;
-    QListWidget* hostRosterList_ = nullptr;
-    QComboBox* stationAssignCombo_ = nullptr;
-    QPushButton* assignStationBtn_ = nullptr;
-    QPushButton* kickBtn_ = nullptr;
-    QPushButton* startMatchBtn_ = nullptr;
-    QPushButton* abortMatchBtn_ = nullptr;
-    QPushButton* lobbyBtn_ = nullptr;
+    QPushButton* hostCreateBtn_ = nullptr;
 
-    // Join tab widgets
+    // Join tab widgets (connection setup only)
     QFormLayout* joinForm_ = nullptr;
-    QLineEdit* joinNameEdit_ = nullptr;
     QLineEdit* joinInviteEdit_ = nullptr;
+    QLineEdit* joinNameEdit_ = nullptr;
     QComboBox* joinAllianceCombo_ = nullptr;
-    QComboBox* joinStartPosCombo_ = nullptr;
-    std::vector<sdk::StartPosition> joinStartOptions_;
     QComboBox* joinServerCombo_ = nullptr;
     QWidget* joinCustomServerRow_ = nullptr;
     QLineEdit* joinCustomHostEdit_ = nullptr;
     QSpinBox* joinCustomPortSpin_ = nullptr;
     QLabel* joinProjectLabel_ = nullptr;
-    QPushButton* joinToggleBtn_ = nullptr;
-    QPushButton* joinViewFieldBtn_ = nullptr;
-    QPushButton* clientReadyBtn_ = nullptr;
-    QLabel* clientStatusLabel_ = nullptr;
-    QLabel* joinRobotStatusLabel_ = nullptr;
-    QListWidget* clientRosterList_ = nullptr;
+    QPushButton* joinBtn_ = nullptr;
+};
+
+class MatchLobbyDialog final : public QDialog {
+    Q_OBJECT
+public:
+    explicit MatchLobbyDialog(MultiplayerPanelModel& model, QWidget* parent = nullptr);
+    ~MatchLobbyDialog() override;
+
+    QLineEdit* shareCodeEdit() const { return inviteOutEdit_; }
+    QListWidget* rosterList() const { return rosterList_; }
+
+private:
+    void refreshUi();
+
+    MultiplayerPanelModel& model_;
+
+    QGroupBox* codeGroup_ = nullptr;
+    QLabel* shareCodeTitle_ = nullptr;
+    QLabel* shareCodeHint_ = nullptr;
+    QLineEdit* inviteOutEdit_ = nullptr;
+    QPushButton* copyInviteBtn_ = nullptr;
+    QCheckBox* spectatorsCheck_ = nullptr;
+    QLabel* statusLabel_ = nullptr;
+    QLabel* robotStatusLabel_ = nullptr;
+    QListWidget* rosterList_ = nullptr;
+    QWidget* adminRowWidget_ = nullptr;
+    QComboBox* stationAssignCombo_ = nullptr;
+    QPushButton* assignStationBtn_ = nullptr;
+    QPushButton* kickBtn_ = nullptr;
+    QPushButton* readyBtn_ = nullptr;
+    QPushButton* lobbyBtn_ = nullptr;
+    QPushButton* leaveBtn_ = nullptr;
 };
 
 }  // namespace wpiemu::app

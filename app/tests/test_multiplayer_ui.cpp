@@ -213,6 +213,11 @@ TEST_CASE("MainWindow reuses the single RunPage for multiplayer, starts matches 
     for (const QCheckBox* cb : hostWin.multiplayerDialog()->findChildren<QCheckBox*>()) {
         CHECK_FALSE(cb->text().contains(QStringLiteral("Run robot code"), Qt::CaseInsensitive));
     }
+    // Pre-match setup dialog has no lobby roster or room-code output box (those live in MatchLobbyDialog once inside the match).
+    CHECK(hostWin.multiplayerDialog()->findChildren<QListWidget*>().isEmpty());
+    for (const QLabel* lbl : hostWin.multiplayerDialog()->findChildren<QLabel*>()) {
+        CHECK_FALSE(lbl->text().contains(QStringLiteral("Start position"), Qt::CaseInsensitive));
+    }
 
     sdk::RobotConfig cfg = hostEnv.services->multiplayer().activeRobotConfig();
     REQUIRE(hostEnv.services->multiplayer()
@@ -222,6 +227,13 @@ TEST_CASE("MainWindow reuses the single RunPage for multiplayer, starts matches 
     CHECK(hostWin.currentPage() == MainWindow::PageId::Run);
     CHECK(hostWin.multiplayerDialog()->isHidden());
     CHECK(hostEnv.services->multiplayer().runtimeHost().latestSnapshot() != nullptr);
+
+    // Once inside the match, Lobby & Roster opens a separate MatchLobbyDialog with room code & live roster.
+    hostWin.showMatchLobbyDialog();
+    REQUIRE(hostWin.matchLobbyDialog() != nullptr);
+    CHECK_FALSE(hostWin.matchLobbyDialog()->shareCodeEdit()->text().isEmpty());
+    CHECK(hostWin.matchLobbyDialog()->rosterList()->count() == 1);
+    hostWin.matchLobbyDialog()->hide();
 
 #ifdef WPIEMU_APP_HAS_RUNVIEW
     CHECK(hostRun->multiplayerPresentation() == runview::DriverStationPresentation::MultiplayerHost);

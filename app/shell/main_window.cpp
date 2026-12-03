@@ -110,10 +110,12 @@ MainWindow::MainWindow(AppServices& services, ShellController& controller, const
             if (multiplayerDialog_) multiplayerDialog_->hide();
             raise();
             activateWindow();
+        } else {
+            if (matchLobbyDialog_) matchLobbyDialog_->hide();
         }
     });
     if (pages_.onOpenMultiplayerLobby) {
-        pages_.onOpenMultiplayerLobby(this, [this] { showMultiplayerDialog(); });
+        pages_.onOpenMultiplayerLobby(this, [this] { showMatchLobbyDialog(); });
     }
     connect(&ui_, &UiResources::themeChanged, this, &MainWindow::refreshIcons);
 
@@ -364,23 +366,35 @@ void MainWindow::showAbout() {
 
 MultiplayerDialog* MainWindow::multiplayerDialog() const { return multiplayerDialog_.data(); }
 
+MatchLobbyDialog* MainWindow::matchLobbyDialog() const { return matchLobbyDialog_.data(); }
+
 void MainWindow::showMultiplayerDialog() {
+    if (services_.multiplayer().active()) {
+        showMatchLobbyDialog();
+        return;
+    }
     if (!multiplayerDialog_) {
         // Independent top-level window (no parent z-order lock) so it never stays stuck on top of Run view.
         multiplayerDialog_ = new MultiplayerDialog(services_, nullptr);
         multiplayerDialog_->setAttribute(Qt::WA_QuitOnClose, false);
         multiplayerDialog_->setModal(false);
         connect(this, &QObject::destroyed, multiplayerDialog_, &QObject::deleteLater);
-        connect(multiplayerDialog_, &MultiplayerDialog::viewFieldRequested, this, [this] {
-            if (multiplayerDialog_) multiplayerDialog_->hide();
-            refresh();
-            raise();
-            activateWindow();
-        });
     }
     multiplayerDialog_->show();
     multiplayerDialog_->raise();
     multiplayerDialog_->activateWindow();
+}
+
+void MainWindow::showMatchLobbyDialog() {
+    if (!matchLobbyDialog_) {
+        matchLobbyDialog_ = new MatchLobbyDialog(services_.multiplayer(), nullptr);
+        matchLobbyDialog_->setAttribute(Qt::WA_QuitOnClose, false);
+        matchLobbyDialog_->setModal(false);
+        connect(this, &QObject::destroyed, matchLobbyDialog_, &QObject::deleteLater);
+    }
+    matchLobbyDialog_->show();
+    matchLobbyDialog_->raise();
+    matchLobbyDialog_->activateWindow();
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {

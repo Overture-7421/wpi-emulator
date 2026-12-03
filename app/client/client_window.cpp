@@ -124,11 +124,6 @@ void ClientWindow::buildJoinPage() {
     allianceCombo_->addItem(tr("Red Alliance"), static_cast<int>(sdk::Alliance::Red));
     form->addRow(tr("Preferred alliance:"), allianceCombo_);
 
-    startPosCombo_ = ui::quietWheel(new QComboBox(playerGroup));
-    startPosCombo_->setToolTip(
-        tr("Choose a starting position from your robot.json, or pick any game-legal position once in the lobby."));
-    form->addRow(tr("Start position:"), startPosCombo_);
-
     outer->addWidget(playerGroup);
 
     auto* robotGroup = new QGroupBox(tr("Robot & Controls"), container);
@@ -195,12 +190,9 @@ void ClientWindow::buildJoinPage() {
     connect(roleCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
         const bool isSpec = roleCombo_->currentData().toInt() == static_cast<int>(sdk::net::ClientRole::Spectator);
         allianceCombo_->setEnabled(!isSpec);
-        startPosCombo_->setEnabled(!isSpec);
         pickRobotBtn_->setEnabled(!isSpec);
         controlsBtn_->setEnabled(!isSpec);
     });
-    connect(allianceCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this](int) { refreshJoinStartPositions(); });
     connect(relayPresetCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
         relayProbeLabel_->clear();
         updateServerFields();
@@ -211,7 +203,6 @@ void ClientWindow::buildJoinPage() {
     connect(joinBtn_, &QPushButton::clicked, this, &ClientWindow::joinMatch);
 
     pages_->addWidget(page);
-    refreshJoinStartPositions();
     updateServerFields();
 }
 
@@ -326,21 +317,6 @@ void ClientWindow::updateServerFields() {
     serverForm_->setRowVisible(customServerRow_, preset == ui::RelayPreset::Custom);
 }
 
-void ClientWindow::refreshJoinStartPositions() {
-    if (!startPosCombo_ || !allianceCombo_) return;
-    startPosCombo_->clear();
-    joinStartOptions_.clear();
-    startPosCombo_->addItem(tr("Auto (Game Legal Default — changeable in lobby)"), -1);
-
-    const auto alliance = static_cast<sdk::Alliance>(allianceCombo_->currentData().toInt());
-    for (const sdk::StartPosition& sp : robotConfig_.startPositions) {
-        if (sp.alliance != alliance) continue;
-        const int idx = static_cast<int>(joinStartOptions_.size());
-        joinStartOptions_.push_back(sp);
-        startPosCombo_->addItem(QString::fromStdString(sp.label.empty() ? sp.id : sp.label), idx);
-    }
-}
-
 QString ClientWindow::activeRelayHost() const {
     const auto preset = ui::effectiveRelayPreset(relayPresetCombo_->currentData().toInt(), appVersion_.toStdString());
     if (preset == ui::RelayPreset::Development) return QString::fromStdString(ui::developmentRelayHost());
@@ -385,7 +361,6 @@ void ClientWindow::pickRobotFile() {
     robotFilePath_ = path;
     inputMap_ = core::match::ManualInputMap::defaultFor(robotConfig_);
     robotFileLabel_->setText(QStringLiteral("%1 (%2)").arg(QString::fromStdString(robotConfig_.name), path));
-    refreshJoinStartPositions();
 }
 
 void ClientWindow::editControls() {
@@ -429,19 +404,9 @@ void ClientWindow::joinMatch() {
     const QString name = displayNameEdit_->text().trimmed().isEmpty() ? tr("Driver") : displayNameEdit_->text().trimmed();
     const auto role = static_cast<sdk::net::ClientRole>(roleCombo_->currentData().toInt());
     const auto alliance = static_cast<sdk::Alliance>(allianceCombo_->currentData().toInt());
-    std::optional<sdk::RobotStartPose> preferredStart;
     selectedStartOptionId_.clear();
-    if (role != sdk::net::ClientRole::Spectator && startPosCombo_ != nullptr) {
-        const int spIdx = startPosCombo_->currentData().toInt();
-        if (spIdx >= 0 && static_cast<std::size_t>(spIdx) < joinStartOptions_.size()) {
-            const auto& sp = joinStartOptions_[static_cast<std::size_t>(spIdx)];
-            preferredStart = sp.pose;
-            selectedStartOptionId_ = QString::fromStdString(sp.id);
-        }
-    }
 
-    const auto st =
-        host_.connectMatch(link.value(), name, role, alliance, robotConfig_, inputMap_, std::nullopt, preferredStart);
+    const auto st = host_.connectMatch(link.value(), name, role, alliance, robotConfig_, inputMap_);
     if (!st) {
         joinErrorLabel_->setText(QString::fromStdString(st.error().message));
         return;

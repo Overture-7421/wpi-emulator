@@ -51,7 +51,6 @@ private:
     void loadSettings();
     void saveSettings() const;
     void updateServerFields();
-    void refreshJoinStartPositions();
     QString activeRelayHost() const;
     std::uint16_t activeRelayPort() const;
     void pickRobotFile();
@@ -74,8 +73,6 @@ private:
     QLineEdit* displayNameEdit_ = nullptr;
     QComboBox* roleCombo_ = nullptr;
     QComboBox* allianceCombo_ = nullptr;
-    QComboBox* startPosCombo_ = nullptr;
-    std::vector<sdk::StartPosition> joinStartOptions_;
     QString selectedStartOptionId_;
     QLineEdit* inviteEdit_ = nullptr;
     QFormLayout* serverForm_ = nullptr;

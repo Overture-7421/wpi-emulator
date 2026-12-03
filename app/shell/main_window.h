@@ -20,6 +20,7 @@
 
 namespace wpiemu::app {
 
+class MatchLobbyDialog;
 class MultiplayerDialog;
 class WizardDialog;
 
@@ -36,6 +37,7 @@ public:
     void showSettings();
     void showAbout();
     void showMultiplayerDialog();
+    void showMatchLobbyDialog();
 
     // Replaceable dialogs: the defaults are the real modal dialogs; tests inject non-blocking ones.
     using WizardRunner = std::function<int(WizardDialog&)>;
@@ -57,6 +59,7 @@ public:
     enum class PageId { Welcome = 0, Editor = 1, Run = 2 };
     PageId currentPage() const { return static_cast<PageId>(stack_->currentIndex()); }
     MultiplayerDialog* multiplayerDialog() const;
+    MatchLobbyDialog* matchLobbyDialog() const;
     WelcomePage* welcomePage() const { return welcome_; }
     ModeSwitcher* modeSwitcher() const { return modeSwitcher_; }
     QAction* openAction() const { return openAction_; }
@@ -119,6 +122,7 @@ private:
     UpdateButton* updateButton_ = nullptr;
     QMenu* recentMenu_ = nullptr;
     QPointer<MultiplayerDialog> multiplayerDialog_;
+    QPointer<MatchLobbyDialog> matchLobbyDialog_;
 
 };
 
