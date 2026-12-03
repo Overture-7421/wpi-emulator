@@ -214,11 +214,11 @@ depends on the installed package and platform; development builds and `--demo` d
 Disable the startup check in **File > Settings… > General**. For download verification,
 installation, and platform details, see [Updates](reference/app.md#updates).
 
-## Multiplayer matches (experimental)
+## Remote matches
 
-Enable **Enable experimental 3v3 multiplayer (Host / Join)** in **File > Settings… > General** to
-host or join 3v3 practice matches with other `wpiemu_app` instances or the standalone simplified
-client (`wpiemu_client`), over direct LAN IP or the Azure UDP relay. See the
+Use **File > Start remote match…** to host or join 3v3 practice or untimed matches with other
+`wpiemu_app` instances or the standalone simplified client (`wpiemu_client`), over the official
+Azure UDP relay (default) or direct LAN / VPN IP. See the
 [Multiplayer guide](guides/multiplayer.md).
 
 ## Troubleshooting and limits

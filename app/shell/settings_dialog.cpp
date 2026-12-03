@@ -35,7 +35,6 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
       reopen_(new QCheckBox(tr("Reopen the last project when the app starts"))),
       sound_(new QCheckBox(tr("Play match sound effects during Practice"))),
       updates_(new QCheckBox(tr("Check for updates when the app starts"))),
-      multiplayer_(new QCheckBox(tr("Enable experimental remote matches (Host / Join)"))),
       relayPreset_(ui::quietWheel(new QComboBox)),
       customRelayHost_(new QLineEdit),
       volume_(ui::quietWheel(new QSlider(Qt::Horizontal))),
@@ -120,8 +119,7 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
     generalLayout->addLayout(volumeRow);
     generalLayout->addWidget(makeLabel(tr("A Practice match plays the field's start, end and warning sounds, and the foghorn when you E-Stop."), "muted", nullptr, true));
     generalLayout->addSpacing(12);
-    generalLayout->addWidget(makeLabel(tr("Experimental"), "section"));
-    generalLayout->addWidget(multiplayer_);
+    generalLayout->addWidget(makeLabel(tr("Remote Matches"), "section"));
     const bool devBuild = ui::isDevBuild(appVersion_.toStdString());
     relayPreset_->addItem(devBuild ? tr("Official (Production)") : tr("Official (Automatic)"),
                           static_cast<int>(ui::RelayPreset::Production));
@@ -194,7 +192,6 @@ void SettingsDialog::load(const AppSettingsData& d) {
     updates_->setChecked(d.checkForUpdates);
     volume_->setValue(d.soundVolumePercent);
     volume_->setEnabled(d.soundEffects);
-    multiplayer_->setChecked(d.experimentalMultiplayer);
     const auto effectivePreset = ui::effectiveRelayPreset(d.relayPreset, appVersion_.toStdString());
     relayPreset_->setCurrentIndex(std::max(0, relayPreset_->findData(static_cast<int>(effectivePreset))));
     customRelayHost_->setText(d.customRelayHost);
@@ -213,7 +210,6 @@ AppSettingsData SettingsDialog::collect() const {
     d.soundEffects = sound_->isChecked();
     d.checkForUpdates = updates_->isChecked();
     d.soundVolumePercent = volume_->value();
-    d.experimentalMultiplayer = multiplayer_->isChecked();
     d.relayPreset = relayPreset_->currentData().toInt();
     d.customRelayHost = customRelayHost_->text().trimmed();
     return d;

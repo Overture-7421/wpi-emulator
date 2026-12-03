@@ -5,16 +5,19 @@ code, or join with the standalone simplified client (`wpiemu_client`). For proto
 [Match protocol reference](../reference/match-protocol.md); for relay infrastructure, see
 [Azure relay guide](relay-azure.md).
 
-## Enabling multiplayer in the main emulator
+## Relay server configuration
 
-Multiplayer UI in `wpiemu_app` is behind an **Experimental** toggle (off by default):
+Remote matches are enabled by default in `wpiemu_app` (**File > Start remote match…**) and connect
+to the **Official (Production)** relay server automatically.
+
+To switch servers:
 
 1. Open **File > Settings… > General**.
-2. Tick **Enable experimental remote matches (Host / Join)**.
-3. Release builds automatically use the **Official** relay (or **Direct IP (LAN / VPN)** /
-   **Custom server**). Development builds also expose a **Development (Testing)** relay preset.
+2. Under **Remote Matches**, release builds use **Official (Automatic)** or **Custom server** (and
+   direct LAN / VPN connections are also available directly from the Remote Match dialog).
+   Development builds also expose a **Development (Testing)** relay preset.
    The custom server address field only appears when **Custom server** is chosen.
-4. Click **OK**. **File > Start remote match…** now appears.
+3. Click **OK**.
 
 ## Hosting a match
 

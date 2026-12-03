@@ -41,9 +41,8 @@ struct AppSettingsData {
     int soundVolumePercent = kDefaultSoundVolumePercent;
     bool checkForUpdates = true;   // look for a newer release on every start
     QString language;     // UI locale override, empty = system
-    bool experimentalMultiplayer = false;  // gates 3v3 multiplayer UI until enabled by user
-    int relayPreset = 0;                   // 0 = Production, 1 = Development, 2 = Custom
-    QString customRelayHost;               // custom relay hostname/IP when relayPreset == 2
+    int relayPreset = 0;  // 0 = Production, 1 = Development, 2 = Custom
+    QString customRelayHost;  // custom relay hostname/IP when relayPreset == 2
 
     bool operator==(const AppSettingsData&) const = default;
 };

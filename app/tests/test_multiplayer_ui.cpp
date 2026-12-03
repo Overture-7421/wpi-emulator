@@ -25,18 +25,19 @@ using namespace wpiemu;
 using namespace wpiemu::app;
 using namespace wpiemu::app::testing;
 
-TEST_CASE("Multiplayer UI is hidden behind the Experimental setting by default and reveals when enabled") {
+TEST_CASE("Remote match UI is enabled by default on the production relay server without an Experimental toggle") {
     GuiEnvironment env;
-    CHECK_FALSE(env.services->settings().data().experimentalMultiplayer);
+    CHECK(env.services->settings().data().relayPreset == static_cast<int>(ui::RelayPreset::Production));
+    CHECK(env.services->multiplayer().configuredRelayPreset() == static_cast<int>(ui::RelayPreset::Production));
 
     ShellController controller(*env.services);
     MainWindow win(*env.services, controller, env.ui, createShellPages(*env.services, env.ui, &controller));
-    CHECK_FALSE(win.multiplayerAction()->isVisible());
-
-    AppSettingsData next = env.services->settings().data();
-    next.experimentalMultiplayer = true;
-    env.services->settings().update(next);
     CHECK(win.multiplayerAction()->isVisible());
+
+    SettingsDialog settingsDlg(env.services->settings(), env.services->probe(), env.ui);
+    for (const QCheckBox* cb : settingsDlg.findChildren<QCheckBox*>()) {
+        CHECK_FALSE(cb->text().contains(QStringLiteral("experimental"), Qt::CaseInsensitive));
+    }
 }
 
 TEST_CASE("MultiplayerPanelModel hosts a direct match and simplified ClientWindow joins over UDP loopback") {

@@ -195,11 +195,7 @@ void MainWindow::buildActions() {
     connect(updateAction_, &QAction::triggered, this, [this] { services_.updates().install(); });
 
     multiplayerAction_ = new QAction(tr("Start &remote match…"), this);
-    multiplayerAction_->setVisible(services_.settings().data().experimentalMultiplayer);
     connect(multiplayerAction_, &QAction::triggered, this, &MainWindow::showMultiplayerDialog);
-    connect(&services_.settings(), &AppSettings::changed, this, [this](const AppSettingsData& d) {
-        multiplayerAction_->setVisible(d.experimentalMultiplayer);
-    });
 }
 
 void MainWindow::buildMenus() {
