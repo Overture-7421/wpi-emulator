@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "wpiemu/core/runtime/device_hub.h"
+#include "wpiemu/core/runtime/robot_simulation.h"
 #include "wpiemu/core/runtime/sim_clock.h"
 #include "wpiemu/core/runtime/sensor_system.h"
 #include "wpiemu/core/runtime/vision_system.h"
@@ -27,41 +28,9 @@ namespace wpiemu::core::runtime {
 
 // ---- seams the composition root can replace -----------------------------------------------------------------
 
-// The runtime-side half of IMechanismPhysicsCoupling (ARCHITECTURE 4.2): `service()` is what mechanisms see via
-// SimContext::coupling(); the runtime calls beforeStep/afterStep around IPhysicsWorld::step. The physics
-// module owns the real implementation; tests adapt sdk::testing::FakeMechanismPhysicsCoupling.
-class ICouplingDriver {
-    WPIEMU_INTERFACE(ICouplingDriver)
-public:
-    // Called once by the session right after the chassis body exists (before any mechanism is built).
-    virtual void bind(sdk::IPhysicsWorld& world, sdk::BodyId chassis, const sdk::MassProperties& baseMass) = 0;
-    // Called once after the drivetrain was created (null when the config has no wheels): lets an implementation keep it
-    // informed about the composed chassis mass.
-    virtual void attachDrivetrain(sdk::IDrivetrain* /*drivetrain*/) {}
-    // What mechanisms see through SimContext::coupling(); valid from bind() on, for the lifetime of the driver.
-    virtual sdk::IMechanismPhysicsCoupling& service() = 0;
-    // Compose payloads into the chassis mass (base = chassis alone), apply submitted wrenches, (re)create constraints.
-    virtual void beforeStep(sdk::IPhysicsWorld& world, sdk::BodyId chassis, const sdk::MassProperties& baseMass) = 0;
-    // The step completed: constraint loads become readable, one-step wrenches are dropped.
-    virtual void afterStep() = 0;
-    // Session reset: drop every constraint and payload.
-    virtual void reset() = 0;
-};
-
-struct ChassisInfo {
-    sdk::BodyId body;
-    sdk::MassProperties baseMass;   // chassis alone, before payload composition
-    sdk::Pose3 spawnPose;           // where reset() puts the chassis
-};
-using ChassisBuilder = std::function<sdk::Result<ChassisInfo>(sdk::IPhysicsWorld&, const sdk::ChassisSpec&, const sdk::DrivetrainSpec&)>;
 // Builds the static field of a session without a game plugin (for example sdk::createDefaultField). The session owns
 // the result and destroys it before the world.
 using FieldFactory = std::function<sdk::Result<std::unique_ptr<sdk::IField>>(sdk::IPhysicsWorld&)>;
-
-// Reference builder used when none is injected (docs/reference/physics.md chassis model): one dynamic body whose origin is the COM, a
-// hull box, collidable primitives, one frictionless pad sphere per wheel, explicit mass properties.
-// WheelSpec::positionM.z is the hub height above the floor (<= 0 means one radius).
-sdk::Result<ChassisInfo> buildReferenceChassis(sdk::IPhysicsWorld& world, const sdk::ChassisSpec& chassis, const sdk::DrivetrainSpec& drivetrain);
 
 struct SessionOptions {
     double baselineCurrentA = 2.0;            // roboRIO + radio + PDH idle draw
@@ -106,28 +75,28 @@ public:
 
     // The chassis pose reset() restores: this x, y and yaw on the built spawn height. nullopt = the configured pose.
     void setStartPlacement(const std::optional<sdk::RobotStartPose>& pose) { startOverride_ = pose; }
-    void setDriverStation(const sdk::proto::DsState& ds) { ds_ = ds; }
-    const sdk::proto::DsState& driverStation() const { return ds_; }
+    void setDriverStation(const sdk::proto::DsState& ds) { robot_->setDriverStation(ds); }
+    const sdk::proto::DsState& driverStation() const { return robot_->driverStation(); }
     // FMS game data the loaded game plugin currently wants the robot to see (nullopt: none). Overlaid on
     // DsState::gameSpecificMessage by SessionRunner.
     std::optional<std::string> gameSpecificMessage() const { return gameState_ ? gameState_->gameSpecificMessage() : std::nullopt; }
 
-    DeviceHub& hub() { return hub_; }
-    const DeviceHub& hub() const { return hub_; }
+    DeviceHub& hub() { return robot_->hub(); }
+    const DeviceHub& hub() const { return robot_->hub(); }
     const sdk::ISimClock& clock() const { return clock_; }
-    const BatteryModel& battery() const { return battery_; }
-    const sdk::RobotConfig& config() const { return config_; }
-    sdk::Status bindSlot(const sdk::SlotAddress& slot, const sdk::DeviceKey& device);
+    const BatteryModel& battery() const { return robot_->battery(); }
+    const sdk::RobotConfig& config() const { return robot_->config(); }
+    sdk::Status bindSlot(const sdk::SlotAddress& slot, const sdk::DeviceKey& device) { return robot_->bindSlot(slot, device); }
     sdk::IPhysicsWorld& world() { return *world_; }
-    sdk::BodyId chassisBody() const { return chassis_.body; }
-    sdk::IDrivetrain* drivetrain() { return drivetrain_.get(); }
-    sdk::IMechanismDirectory& mechanisms();
+    sdk::BodyId chassisBody() const { return robot_->chassisBody(); }
+    sdk::IDrivetrain* drivetrain() { return robot_->drivetrain(); }
+    sdk::IMechanismDirectory& mechanisms() { return robot_->mechanisms(); }
     sdk::IGameModule* gameModule() const { return module_; }
     // Simulated cameras (empty when the config declares none).
-    VisionSystem& vision() { return *vision_; }
-    const VisionSystem& vision() const { return *vision_; }
+    VisionSystem& vision() { return *robot_->vision(); }
+    const VisionSystem& vision() const { return *robot_->vision(); }
     // Warnings the session raises itself (brownout, unresolved attachments), next to hub().warnings().
-    const std::vector<sdk::HubWarning>& sessionWarnings() const { return sessionWarnings_; }
+    const std::vector<sdk::HubWarning>& sessionWarnings() const { return robot_->warnings(); }
 
     // Immutable view for the UI (what the runner hands to the snapshot sink).
     std::shared_ptr<const sdk::ISimSnapshot> buildSnapshot(bool paused, bool robotConnected,
@@ -135,60 +104,24 @@ public:
 
 private:
     friend class SessionBuilder;
-    class Directory;
     SimulationSession(SessionParts& parts, sdk::SimTimeUs stepUs);
 
     sdk::Status build(SessionParts& parts);
-    void stepDrivetrain(double dt, double& currentA);
-    void writeImu(double dt);
-    void updateBrownoutWarning();
 
-    sdk::RobotConfig config_;
     SessionOptions options_;
     sdk::NullLogger nullLogger_;
     sdk::ILogger* logger_;
     SimClock clock_;
     sdk::Rng rng_;
-    DeviceHub hub_;
-    BatteryModel battery_;
-    sdk::proto::DsState ds_;
-    std::vector<sdk::HubWarning> sessionWarnings_;
+    std::uint64_t seed_ = 1;
 
-    // construction order == reverse destruction order
+    // construction order == reverse destruction order (gameState_ -> robot_ -> field_ -> world_)
     std::unique_ptr<sdk::IPhysicsWorld> world_;
-    std::unique_ptr<ICouplingDriver> coupling_;
     sdk::IGameModule* module_ = nullptr;
     std::unique_ptr<sdk::IField> field_;
-    ChassisInfo chassis_;
     std::optional<sdk::RobotStartPose> startOverride_;
-    std::unique_ptr<sdk::ITireModel> tire_;
-    std::unique_ptr<sdk::IDrivetrain> drivetrain_;
-    std::vector<std::unique_ptr<sdk::IMechanism>> mechanismInstances_;
-    std::unique_ptr<Directory> directory_;
-    std::unique_ptr<sdk::SimContext> ctx_;
+    std::unique_ptr<RobotSimulation> robot_;
     std::unique_ptr<sdk::IGameState> gameState_;
-    std::unique_ptr<VisionSystem> vision_;
-    std::unique_ptr<SensorSystem> sensors_;
-
-    std::vector<sdk::WheelCommand> wheelCommands_;
-    sdk::Vec3 lastVelocity_;
-    sdk::Vec3 imuFilteredAccelMps2_{};
-    bool imuAccelFilterInit_ = false;
-    sdk::Vec3 imuAccelBiasMps2_{};
-    double imuAccelNoiseMps2_ = 0.0;
-    double imuGyroNoiseRadPerSec_ = 0.0;
-    double imuAccelLpfHz_ = 0.0;
-    double lastDrivetrainCurrentA_ = 0.0;
-    double lastMechanismCurrentA_ = 0.0;
-    bool brownoutWarned_ = false;
-    const sdk::MechanismFactory* factory_ = nullptr;
-    std::vector<sdk::MotionAxisBinding> motionAxes_;
-    std::vector<sdk::PlantState> motionStarts_;
-    std::vector<std::optional<std::size_t>> motionSources_;
-    std::vector<double> motionRatios_;
-    std::vector<std::size_t> motionOrder_;
-    std::vector<bool> motionMechanisms_;
-    bool motionDrivetrain_ = false;
 };
 
 class SessionBuilder {

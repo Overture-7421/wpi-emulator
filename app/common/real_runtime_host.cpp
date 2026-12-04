@@ -6,10 +6,10 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "host/robot_process_host.h"
 #include "ui/qt_text.h"
 #include "wpiemu/core/launcher/extension_locator.h"
 #include "wpiemu/sdk/core/environment.h"
-#include "wpiemu/sdk/core/strings.h"
 
 #ifndef WPIEMU_BUILD_EXTENSION_PATH
 #define WPIEMU_BUILD_EXTENSION_PATH ""
@@ -23,10 +23,6 @@ namespace wpiemu::app {
 namespace {
 
 using ui::qs;
-
-std::string envString(const char* name) { return sdk::readEnvironment(name).value_or(std::string()); }
-
-bool envFlag(const char* name) { return sdk::parseBool(envString(name)).value_or(false); }
 
 }  // namespace
 
@@ -147,12 +143,9 @@ void RealRuntimeHost::launch() {
                                            : options_.appDir;
     o.extensionSearch.buildTreeLibrary = std::filesystem::path(WPIEMU_BUILD_EXTENSION_PATH);
     o.extensionSearch.buildTreeSeason = WPIEMU_BUILD_EXTENSION_YEAR;
-    o.allowWpilibYearMismatch = !options_.extensionPath.empty() || !envString("WPIEMU_EXTENSION").empty();
     o.scratchDir = options_.scratchDir;
     o.handshakeTimeout = options_.handshakeTimeout;
-    o.launchMode = envString("WPIEMU_LAUNCH_MODE") == "direct" ? core::launcher::LaunchMode::ExternalDirect : core::launcher::LaunchMode::GradleInitScript;
-    o.gradleOffline = envFlag("WPIEMU_GRADLE_OFFLINE");
-    o.preStartPolling = envFlag("WPIEMU_PRESTART_POLLING");
+    host::applyEnvironmentLaunchOptions(o);
     o.driverStation = ds_;
     o.startPose = resolveStartPlacement();
     o.timeScale = timeScale_;

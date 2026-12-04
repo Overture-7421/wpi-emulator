@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "wpiemu/core/runtime/robot_link.h"
+#include "wpiemu/core/runtime/robot_lockstep_channel.h"
 #include "wpiemu/core/runtime/simulation_session.h"
 #include "wpiemu/sdk/core/stoppable_thread.h"
 #include "wpiemu/sdk/ipc/lockstep.h"
@@ -109,21 +110,14 @@ private:
     void applyCommands(std::vector<Command>& batch);
     void applyControl(const sdk::proto::SimControl& command);
     void handle(InboundEvent& event);
-    void handleMessage(sdk::proto::Message& message);
-    void handleHello(const sdk::proto::Hello& hello);
-    void handleActuator(const sdk::proto::ActuatorFrame& frame);
-    void handleDisconnect(const std::string& why);
     void checkWatchdog();
     bool shouldTick(std::chrono::steady_clock::time_point now) const;
     std::chrono::milliseconds waitHint(std::chrono::milliseconds maxWait, std::chrono::steady_clock::time_point now) const;
     void doTick(std::chrono::steady_clock::time_point now);
-    void beginEpoch();
+    void resetForNewEpoch(bool advanceChannelEpoch);
     void sendDriverStation();
-    void sendVisionSetup();
-    void sendLoopbackIfChanged(bool force);
     void sendPauseState();
-    void sendToRobot(const sdk::proto::Message& message);
-    void closeLink();
+    void syncObservationFromChannel();
     void refreshState();
     void finish();
     void publishSnapshot(std::chrono::steady_clock::time_point now, bool force);
@@ -136,38 +130,26 @@ private:
     RunnerOptions options_;
     SteadyWallClock defaultClock_;
     const IWallClock& clock_;
+    RobotLockstepChannel channel_;
 
     // command queue (UI thread -> sim thread)
     std::mutex commandMutex_;
     std::vector<Command> commands_;
 
     // sim-thread state
-    std::shared_ptr<IRobotLink> link_;
-    std::uint64_t linkId_ = 0;
-    bool helloDone_ = false;
-    bool peerSupportsArmed_ = false;
     bool paused_ = false;
     bool finished_ = false;
     bool awaitingResetAck_ = false;
     bool stopping_ = false;
-    bool needFull_ = true;
-    bool firstActuator_ = true;
     bool brownoutSent_ = false;
     bool snapshotDirty_ = true;
     std::uint64_t stepCredits_ = 0;
     double timeScale_ = 1.0;
-    sdk::proto::LockstepWindow window_;
-    std::uint64_t sessionCounter_ = 0;
-    std::uint64_t epochCounter_ = 0;
-    std::uint64_t commandCounter_ = 0;
     std::uint64_t resetCommandId_ = 0;
     std::uint64_t stopCommandId_ = 0;
     std::uint64_t pauseCommandId_ = 0;  // last Pause/Resume forwarded; the extension disarms its watchdog while paused
-    std::uint32_t watchdogMs_ = sdk::proto::kDefaultWatchdogTimeoutMs;
-    std::uint64_t sentLoopbackRevision_ = ~std::uint64_t{0};
     sdk::proto::DsState requestedDs_;
     std::optional<std::string> gameMessageSent_;  // the game's FMS message as of the last DsState sent
-    std::chrono::steady_clock::time_point tickDeadline_{};
     std::chrono::steady_clock::time_point ackDeadline_{};
     std::chrono::steady_clock::time_point nextTickAt_{};
     std::chrono::steady_clock::time_point lastPublish_{};

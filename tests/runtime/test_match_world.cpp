@@ -11,6 +11,7 @@
 #include "wpiemu/core/mechanisms/mechanism_templates.h"
 #include "wpiemu/core/physics/box3d_world.h"
 #include "wpiemu/core/physics/chassis_simulator.h"
+#include "wpiemu/core/runtime/physics_wiring.h"
 #include "wpiemu/sdk/game/builtin_plugins.h"
 #include "wpiemu/sdk/game/default_field.h"
 
@@ -558,4 +559,72 @@ TEST_CASE("M1 offline verification: uneven 2v3 full Practice timeline on 2026 RE
     CHECK_FALSE(snap->robots()[4].connected);
     CHECK(snap->entityGroups().size() == 1);
     CHECK(snap->entityGroups()[0].entityIds.size() == snap->entityGroups()[0].positions.size());
+}
+
+TEST_CASE("RobotSimulation parity: SimulationSession and 1-robot MatchWorld produce identical physics and feedback") {
+    TestRegistries reg;
+    const sdk::RobotConfig cfg = makeSwerveRobot(true);
+    const sdk::RobotStartPose start{4.0f, 3.0f, 0.25f};
+
+    // Build solo SimulationSession
+    core::runtime::SessionParts soloParts;
+    soloParts.config = cfg;
+    soloParts.world = core::physics::createBox3dWorld();
+    soloParts.mechanisms = &reg.mechanisms;
+    soloParts.drivetrains = &reg.drivetrains;
+    soloParts.tireModels = &reg.tireModels;
+    soloParts.fallbackField = [](sdk::IPhysicsWorld& w) { return sdk::createDefaultField(w); };
+    soloParts.coupling = std::make_unique<core::runtime::PhysicsCouplingDriver>();
+    auto solo = core::runtime::SessionBuilder::build(std::move(soloParts)).value();
+    solo->setStartPlacement(start);
+    solo->reset();
+
+    // Build 1-robot MatchWorld with identical config, field, coupling, and start pose
+    core::match::MatchWorldParts matchParts;
+    matchParts.world = core::physics::createBox3dWorld();
+    matchParts.mechanisms = &reg.mechanisms;
+    matchParts.drivetrains = &reg.drivetrains;
+    matchParts.tireModels = &reg.tireModels;
+    matchParts.fallbackField = [](sdk::IPhysicsWorld& w) { return sdk::createDefaultField(w); };
+    matchParts.couplingFactory = []() { return std::make_unique<core::runtime::PhysicsCouplingDriver>(); };
+    matchParts.seed = cfg.sim.seed;
+    auto mw = core::match::MatchWorld::build(std::move(matchParts)).value();
+
+    core::match::RobotSpawnSpec spec;
+    spec.displayName = "ParityBot";
+    spec.station = sdk::proto::AllianceStation::Blue1;
+    spec.config = cfg;
+    spec.startPose = start;
+    spec.isLocal = true;
+    const auto rid = mw->addRobot(std::move(spec)).value();
+
+    sdk::proto::DsState ds;
+    ds.enabled = true;
+    ds.station = sdk::proto::AllianceStation::Blue1;
+    solo->setDriverStation(ds);
+    mw->setRobotDriverStation(rid, ds);
+
+    // Drive the same wheel voltage through DeviceHub on both paths
+    for (const auto& w : cfg.drivetrain.spec.wheels) {
+        const sdk::SlotAddress driveSlot{sdk::slot_owner::kDrivetrain, sdk::driveSlotName(w.name, 0)};
+        solo->hub().setDirectSlotVoltage(driveSlot, 6.0);
+        mw->hubOf(rid)->setDirectSlotVoltage(driveSlot, 6.0);
+    }
+
+    sdk::proto::SensorFrame soloFrame, matchFrame;
+    for (int t = 0; t < 100; ++t) {
+        solo->tick(soloFrame, t == 99);
+        mw->tick();
+        if (t == 99) CHECK(mw->buildSensorFrameFor(rid, matchFrame, true));
+    }
+
+    const sdk::Pose3 soloPose = solo->world().pose(solo->chassisBody());
+    const sdk::Pose3 matchPose = mw->poseOf(rid);
+    CHECK(soloPose.position.x == doctest::Approx(matchPose.position.x).epsilon(1e-5));
+    CHECK(soloPose.position.y == doctest::Approx(matchPose.position.y).epsilon(1e-5));
+    CHECK(soloPose.rotation.yaw() == doctest::Approx(matchPose.rotation.yaw()).epsilon(1e-5));
+    CHECK(soloFrame.batteryVoltageV == doctest::Approx(matchFrame.batteryVoltageV).epsilon(1e-5));
+    CHECK(soloFrame.batteryCurrentA == doctest::Approx(matchFrame.batteryCurrentA).epsilon(1e-5));
+    CHECK(soloFrame.tick == matchFrame.tick);
+    CHECK(soloFrame.simTimeUs == matchFrame.simTimeUs);
 }

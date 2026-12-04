@@ -8,6 +8,7 @@
 
 #include "common/real_runtime_host.h"
 #include "gui_support.h"
+#include "match_ui/match_runtime_adapter.h"
 #include "runtime_host_contract.h"
 #include "scoped_env.h"
 #include "shell/shell_controller.h"
@@ -72,4 +73,36 @@ struct RealHostContractRig {
 
 TEST_CASE("real host contract: RealRuntimeHost satisfies shared IRuntimeHost invariants") {
     wpiemu::test_support::verifyRuntimeHostContract([] { return std::make_unique<RealHostContractRig>(); });
+}
+
+TEST_CASE("match runtime adapter: real-time policy, default field scene, and stop callback") {
+    GuiEnvironment env{true, true};
+    bool stopped = false;
+    match_ui::MatchRuntimeAdapter::Config cfg;
+    cfg.plugins = &env.services->plugins();
+    cfg.registrar = &env.services->pluginRegistrar();
+    cfg.onStop = [&]() { stopped = true; };
+
+    match_ui::MatchRuntimeAdapter adapter(std::move(cfg));
+    CHECK(adapter.scene().field != nullptr);
+    CHECK_FALSE(adapter.active());
+    CHECK(adapter.latestSnapshot() == nullptr);
+    CHECK(adapter.startPosition().isEmpty());
+
+    // Real-time match controls are safe no-ops and never crash or mutate status while idle.
+    adapter.setPaused(true);
+    adapter.stepTicks(5);
+    adapter.setTimeScale(0.25);
+    adapter.resetSimulation();
+    CHECK(adapter.status().process == sdk::ProcessState::Idle);
+
+    // Rebuilding scene with an unknown game id falls back to the default FRC field.
+    int sceneSignals = 0;
+    QObject::connect(&adapter, &IRuntimeHost::sceneChanged, [&]() { ++sceneSignals; });
+    adapter.rebuildScene("nonexistent_plugin", nullptr, sdk::proto::AllianceStation::Blue1);
+    CHECK(sceneSignals == 1);
+    CHECK(adapter.scene().field != nullptr);
+
+    adapter.stop();
+    CHECK(stopped);
 }

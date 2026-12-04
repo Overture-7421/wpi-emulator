@@ -1,38 +1,22 @@
 #include "host/robot_session.h"
 
 #include <algorithm>
-#include <cstdlib>
-#include <deque>
 #include <sstream>
 
+#include "host/robot_process_host.h"
 #include "wpiemu/core/config/config_validator.h"
-#include "wpiemu/core/launcher/extension_locator.h"
 #include "wpiemu/core/launcher/launch_diagnosis.h"
-#include "wpiemu/core/launcher/output_level.h"
-#include "wpiemu/core/launcher/project_inspector.h"
 #include "wpiemu/core/physics/box3d_world.h"
 #include "wpiemu/core/runtime/physics_wiring.h"
-#include "wpiemu/ipc/binary_codec.h"
-#include "wpiemu/ipc/endpoint.h"
-#include "wpiemu/ipc/local_ipc.h"
 #include "wpiemu/sdk/game/default_field.h"
 
 namespace wpiemu::app::host {
 
 using namespace wpiemu::sdk;
-namespace fs = std::filesystem;
 namespace launcher = core::launcher;
 namespace runtime = core::runtime;
 
 namespace {
-
-constexpr bool kWindows = fs::path::preferred_separator == '\\';
-constexpr std::size_t kMaxQueuedLogs = 50000;
-constexpr std::size_t kTailLines = 40;
-
-std::int64_t wallMs() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-}
 
 std::string describeIssues(const std::vector<Issue>& issues, std::size_t limit) {
     std::ostringstream out;
@@ -48,132 +32,7 @@ std::string describeIssues(const std::vector<Issue>& issues, std::size_t limit) 
     return out.str();
 }
 
-std::string detectLanguage(const fs::path& dir, const std::string& configured) {
-    if (configured == "java" || configured == "cpp") return configured;
-    std::error_code ec;
-    if (fs::exists(dir / "src" / "main" / "cpp", ec) && !fs::exists(dir / "src" / "main" / "java", ec)) return "cpp";
-    return "java";
-}
-
-// The JDK Gradle runs with: the first of launcher::kJdkSources that is present. Empty means `java` on PATH.
-fs::path pickJdkHome(const Options& options, int wpilibYear, std::string_view installFolder) {
-    std::optional<launcher::WpilibInstall> install;
-    if (!options.wpilibHome.empty()) install = launcher::wpilibInstallAt(options.wpilibHome, wpilibYear);
-    else if (wpilibYear > 0) install = launcher::findWpilibInstall(wpilibYear, {}, installFolder);
-    const std::optional<std::string> javaHomeEnv = sdk::readEnvironment("JAVA_HOME");
-    for (const launcher::JdkSource source : launcher::kJdkSources) {
-        switch (source) {
-            case launcher::JdkSource::Setting:
-                if (!options.javaHome.empty()) return options.javaHome;
-                break;
-            case launcher::JdkSource::WpilibInstall:
-                if (install && !install->jdkHome.empty()) return install->jdkHome;
-                break;
-            case launcher::JdkSource::JavaHome:
-                if (javaHomeEnv && !javaHomeEnv->empty()) {
-                    std::error_code ec;
-                    const fs::path candidate(*javaHomeEnv);
-                    if (fs::is_regular_file(candidate / "bin" / (kWindows ? "java.exe" : "java"), ec) ||
-                        fs::is_regular_file(candidate / "bin" / (kWindows ? "java" : "java.exe"), ec))
-                        return candidate;
-                }
-                break;
-            case launcher::JdkSource::Path: break;
-            // Validated sources: the app's toolchain resolver picks them and passes the result as options.javaHome.
-            case launcher::JdkSource::WpilibOtherSeason: break;
-            case launcher::JdkSource::Managed: break;
-        }
-    }
-    return {};
-}
-
 }  // namespace
-
-// ---- log plumbing ----------------------------------------------------------------------------------------------------------------
-
-class RobotSession::LogQueue {
-public:
-    void add(SessionLogEntry entry) {
-        std::lock_guard lock(mutex_);
-        if (entry.stream != LogStream::Emulator) {
-            tail_.push_back(entry.text);
-            if (tail_.size() > kTailLines) tail_.pop_front();
-        }
-        queue_.push_back(std::move(entry));
-        if (queue_.size() > kMaxQueuedLogs) {
-            queue_.pop_front();
-            ++dropped_;
-        }
-    }
-    std::vector<SessionLogEntry> take(std::size_t max) {
-        std::lock_guard lock(mutex_);
-        std::vector<SessionLogEntry> out;
-        const std::size_t n = std::min(max, queue_.size());
-        out.reserve(n + 1);
-        if (dropped_ > 0) {
-            SessionLogEntry note;
-            note.timestampMs = wallMs();
-            note.level = LogLevel::Warn;
-            note.stream = LogStream::Emulator;
-            note.source = "log";
-            note.text = std::to_string(dropped_) + " console line(s) were dropped (the robot logs faster than the UI reads)";
-            out.push_back(std::move(note));
-            dropped_ = 0;
-        }
-        for (std::size_t i = 0; i < n; ++i) {
-            out.push_back(std::move(queue_.front()));
-            queue_.pop_front();
-        }
-        return out;
-    }
-    std::string tail() const {
-        std::lock_guard lock(mutex_);
-        std::string out;
-        for (const std::string& l : tail_) out += "\n  " + l;
-        return out;
-    }
-
-private:
-    mutable std::mutex mutex_;
-    std::deque<SessionLogEntry> queue_;
-    std::deque<std::string> tail_;
-    std::size_t dropped_ = 0;
-};
-
-class RobotSession::OutputSink final : public launcher::ILogSink {
-public:
-    explicit OutputSink(LogQueue& queue) : queue_(queue) {}
-    void line(launcher::OutputStream stream, std::string_view text) override {
-        SessionLogEntry e;
-        e.timestampMs = wallMs();
-        e.stream = stream == launcher::OutputStream::Stderr ? LogStream::Stderr : LogStream::Stdout;
-        e.level = launcher::classifyOutputLine(stream, text);
-        e.source = stream == launcher::OutputStream::Stderr ? "robot.stderr" : "robot";
-        e.text = std::string(text);
-        queue_.add(std::move(e));
-    }
-
-private:
-    LogQueue& queue_;
-};
-
-class RobotSession::QueueLogger final : public ILogger {
-public:
-    explicit QueueLogger(LogQueue& queue) : queue_(queue) {}
-    void log(LogLevel level, std::string_view category, std::string_view message) override {
-        if (level == LogLevel::Trace) return;
-        SessionLogEntry e;
-        e.timestampMs = wallMs();
-        e.level = level;
-        e.stream = LogStream::Emulator;
-        e.source = std::string(category);
-        e.text = std::string(message);
-        queue_.add(std::move(e));
-    }
-
-private:
-    LogQueue& queue_;
-};
 
 // ---- field -----------------------------------------------------------------------------------------------------------------------
 
@@ -196,11 +55,9 @@ StartPlacement startPlacementFor(const FieldDescription* field,
 
 // ---- construction -----------------------------------------------------------------------------------------------------------------
 
-RobotSession::RobotSession() {
-    logs_ = std::make_unique<LogQueue>();
-    logger_ = std::make_unique<QueueLogger>(*logs_);
-    sink_ = std::make_unique<OutputSink>(*logs_);
-}
+RobotSession::RobotSession() : process_(std::make_unique<RobotProcessHost>()) {}
+
+const std::string& RobotSession::endpoint() const { return process_->endpoint(); }
 
 namespace {
 
@@ -235,58 +92,23 @@ Result<std::unique_ptr<RobotSession>> RobotSession::start(const Registries& reg,
         return makeError(ErrorCode::InvalidArgument, "incomplete registries");
 
     std::unique_ptr<RobotSession> self(new RobotSession());
-    ILogger& log = *self->logger_;
+    ILogger& log = self->process_->logger();
     self->options_ = options;
     self->status_.mode = options.mode;
 
     // ---- project, toolchain and extension: cheap checks first, with actionable messages ----
-    std::error_code ec;
-    if (options.projectDir.empty() || !fs::is_directory(options.projectDir, ec))
-        return makeError(ErrorCode::NotFound, "The robot project folder does not exist: " + options.projectDir.string());
-    const fs::path wrapper = launcher::gradleWrapperPath(options.projectDir, kWindows);
-    if (!fs::exists(wrapper, ec))
-        return makeError(ErrorCode::NotFound, "This project has no Gradle wrapper (" + wrapper.filename().string() +
-                                                 "), so the emulator cannot launch it. Use a standard WPILib project (it contains gradlew and gradlew.bat).");
-    const auto projectReport = launcher::ProjectInspector(*reg.json).inspect(options.projectDir);
-    const int expectedWpilibYear = projectReport ? projectReport.value().wpilibYear : 0;
-    // The season pack of the project's year; an unknown year launches like the default season (its extension is the one tried).
-    const sdk::SeasonProfile* season = reg.seasons != nullptr ? reg.seasons->find(expectedWpilibYear) : nullptr;
-    if (season == nullptr && reg.seasons != nullptr) {
-        season = reg.seasons->defaultSeason();
-        if (expectedWpilibYear > 0 && season != nullptr)
-            log.warn("session", "WPILib " + std::to_string(expectedWpilibYear) + " has no season pack; launching like the default season " +
-                                    std::to_string(season->year));
-        else if (expectedWpilibYear == 0 && season != nullptr)
-            log.warn("session", "The WPILib year could not be determined from the project; trying the default season " +
-                                    std::to_string(season->year));
-    }
-
-    fs::path resolvedExtension = options.extensionLibrary;
-    if (!resolvedExtension.empty()) {
-        if (!fs::exists(resolvedExtension, ec))
-            return makeError(ErrorCode::NotFound, "The HALSim extension (" + resolvedExtension.string() +
-                                                     ") was not found. Reinstall the emulator, build the halsim_wpiemu target, or set WPIEMU_EXTENSION.");
-    } else {
-        const int extensionYear = season != nullptr ? season->year : (expectedWpilibYear > 0 ? expectedWpilibYear : config.project.wpilibYear);
-        const fs::path buildTree = (extensionYear > 0 && extensionYear == options.extensionSearch.buildTreeSeason)
-                                       ? options.extensionSearch.buildTreeLibrary
-                                       : fs::path();
-        resolvedExtension = launcher::locateHalsimExtension(options.extensionSearch.applicationDir, &sdk::readEnvironment,
-                                                            extensionYear, buildTree);
-        if (resolvedExtension.empty())
-            return makeError(ErrorCode::NotFound,
-                             "No HALSim extension for WPILib " + std::to_string(extensionYear) +
-                                 " is installed. Reinstall the emulator or set WPIEMU_EXTENSION.");
-    }
-    self->options_.extensionLibrary = resolvedExtension;
+    auto prepRes = RobotProcessHost::prepareProject(reg, config, options, log);
+    if (!prepRes) return prepRes.error();
+    PreparedProjectLaunch prep = std::move(prepRes).value();
+    self->options_.extensionLibrary = prep.resolvedExtension;
 
     // ---- config: defaults, validation ----
-    if (expectedWpilibYear > 0) config.project.wpilibYear = expectedWpilibYear;
+    if (prep.expectedWpilibYear > 0) config.project.wpilibYear = prep.expectedWpilibYear;
     auto loaded = reg.pipeline->process(std::move(config));
     if (!loaded) return makeError(loaded.error().code, "The robot configuration cannot be used: " + loaded.error().message);
     self->issues_ = loaded.value().issues;
     RobotConfig cfg = std::move(loaded.value().config);
-    self->wpilibYear_ = cfg.project.wpilibYear > 0 ? cfg.project.wpilibYear : (season != nullptr ? season->year : 0);
+    self->wpilibYear_ = cfg.project.wpilibYear > 0 ? cfg.project.wpilibYear : (prep.season != nullptr ? prep.season->year : 0);
     cfg.sim.physics.workerCount = std::max(1, options.physicsWorkers);   // the machine's choice, not a model property
     log.info("session", "physics worker threads: " + std::to_string(cfg.sim.physics.workerCount));
     if (!loaded.value().valid()) {
@@ -327,12 +149,7 @@ Result<std::unique_ptr<RobotSession>> RobotSession::start(const Registries& reg,
     self->session_->setDriverStation(options.driverStation);
 
     // ---- IPC server + sim thread ----
-    const ipc::ConnectionEndpoint endpoint = ipc::ConnectionEndpoint::generate();
-    auto server = ipc::makeLocalServer(endpoint);
-    if (!server) return makeError(server.error().code, "cannot open the IPC endpoint: " + server.error().message);
-    self->acceptor_ = std::make_unique<runtime::RobotLinkAcceptor>(std::move(server).value(), std::make_shared<ipc::BinaryMessageCodec>(), self->inbox_, &log);
-    if (Status s = self->acceptor_->start(); !s) return makeError(s.error().code, "cannot listen for the robot: " + s.error().message);
-    self->endpoint_ = self->acceptor_->endpoint();
+    if (Status s = self->process_->startAcceptor(); !s) return s.error();
 
     runtime::RunnerOptions ro;
     ro.timeScale = options.timeScale;
@@ -340,40 +157,19 @@ Result<std::unique_ptr<RobotSession>> RobotSession::start(const Registries& reg,
     ro.discoveryOnly = options.mode == SessionMode::Armed;
     ro.awaitProgramStart = true;
     ro.preferredWatchdogMs = options.watchdogMs;
-    ro.expectedWpilibYear = expectedWpilibYear;
+    ro.expectedWpilibYear = prep.expectedWpilibYear;
     ro.allowWpilibYearMismatch = options.allowWpilibYearMismatch;
-    if (projectReport) ro.expectedWpilibVersion = projectReport.value().gradleRioVersion;
-    // The inspection is read-only and optional: without it PhotonVision cameras use the extension's default version.
-    if (projectReport) ro.photonVersion = projectReport.value().photonLibVersion();
-    self->runner_ = std::make_unique<runtime::SessionRunner>(*self->session_, self->inbox_, self->slot_, log, ro);
+    ro.expectedWpilibVersion = prep.expectedWpilibVersion;
+    ro.photonVersion = prep.photonVersion;
+    self->runner_ = std::make_unique<runtime::SessionRunner>(*self->session_, self->process_->inbox(), self->slot_, log, ro);
     self->runner_->setDriverStation(options.driverStation);
     self->runner_->start();
 
     // ---- robot launch ----
-    launcher::LaunchRequest req;
-    req.projectDir = options.projectDir;
-    req.language = detectLanguage(options.projectDir, cfg.project.language);
-    req.wpilibYear = projectReport ? projectReport.value().wpilibYear : cfg.project.wpilibYear;
-    if (season != nullptr) req.launchProfile = season->launchProfile;
-    req.mode = options.launchMode;
-    req.release = options.release;
-    req.extensionLibrary = resolvedExtension;
-    req.ipcEndpoint = self->endpoint_;
-    req.scratchDir = options.scratchDir.empty() ? fs::temp_directory_path() / "wpiemu" : options.scratchDir;
-    req.javaHome = pickJdkHome(options, req.wpilibYear, season != nullptr ? std::string_view(season->installFolder) : std::string_view());
-    req.gradleOffline = options.gradleOffline;
-    req.extraGradleArgs = options.extraGradleArgs;
-    req.extraEnv[sdk::env_names::kLiveDiscovery] = options.preStartPolling ? "1" : "0";
-    for (const auto& [k, v] : options.extraEnv) req.extraEnv[k] = v;
-    fs::create_directories(req.scratchDir, ec);
-
-    self->launcher_ = std::make_unique<launcher::RobotLauncher>(launcher::systemProcessFactory(), *reg.json, log);
-    self->startedAt_ = std::chrono::steady_clock::now();
-    if (Status s = self->launcher_->launch(req, *self->sink_); !s) return makeError(s.error().code, "The robot could not be launched: " + s.error().message);
-    log.info("session", std::string(options.mode == SessionMode::Armed ? "launching the robot (armed)" : "starting the robot") + " (" + req.language + ", " +
-                            (req.mode == launcher::LaunchMode::GradleInitScript ? std::string("gradle ") + launcher::gradleTaskName(req)
-                                                                               : std::string("simulateExternal direct launch")) +
-                            ")");
+    if (prep.expectedWpilibYear <= 0) prep.expectedWpilibYear = cfg.project.wpilibYear;
+    if (Status s = self->process_->launchProcess(reg, options, prep); !s) return s.error();
+    log.info("session", std::string(options.mode == SessionMode::Armed ? "launching the robot (armed)" : "starting the robot") +
+                            " (" + prep.language + ")");
     self->status_.process = ProcessState::Starting;
     self->status_.link = LinkState::Connecting;
     self->status_.detail = "Building and starting the robot project...";
@@ -382,9 +178,9 @@ Result<std::unique_ptr<RobotSession>> RobotSession::start(const Registries& reg,
 
 // ---- state --------------------------------------------------------------------------------------------------------------------
 
-std::string RobotSession::outputTail() const { return logs_->tail(); }
+std::string RobotSession::outputTail() const { return process_->outputTail(); }
 
-std::vector<sdk::SessionLogEntry> RobotSession::takeLogs(std::size_t maxEntries) { return logs_->take(maxEntries); }
+std::vector<sdk::SessionLogEntry> RobotSession::takeLogs(std::size_t maxEntries) { return process_->takeLogs(maxEntries); }
 std::vector<sdk::SoundCue> RobotSession::takeSoundCues(std::size_t maxCues) { return cues_.take(maxCues); }
 
 void RobotSession::fail(ProcessState process, LinkState link, std::string detail) {
@@ -397,7 +193,7 @@ void RobotSession::fail(ProcessState process, LinkState link, std::string detail
                                  {"runtimePath", problem.runtimePath}, {"line", problem.detail}};
     }
     failed_ = true;
-    logger_->error("session", status_.detail);
+    process_->logger().error("session", status_.detail);
     beginTeardown(false);
 }
 
@@ -434,7 +230,7 @@ SessionStatus RobotSession::status() {
         return s;
     }
 
-    const launcher::LaunchStatus launch = launcher_->status();
+    const launcher::LaunchStatus launch = process_->launcher()->status();
     const bool processEnded = launch.phase == launcher::LaunchPhase::Failed || launch.phase == launcher::LaunchPhase::Exited ||
                               launch.phase == launcher::LaunchPhase::Stopped;
     if (processEnded) {
@@ -477,7 +273,7 @@ SessionStatus RobotSession::status() {
         return s;
     }
 
-    const auto waited = std::chrono::steady_clock::now() - startedAt_;
+    const auto waited = std::chrono::steady_clock::now() - process_->startedAt();
     if (waited > options_.handshakeTimeout) {
         fail(ProcessState::FailedToStart, LinkState::HandshakeTimeout,
              "The robot project is running but the HALSim extension did not connect within " +
@@ -514,11 +310,10 @@ void RobotSession::teardown() {
     while (runner_ && std::chrono::steady_clock::now() < deadline && runner_->state() != runtime::RunnerState::Stopped)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     // 2. The robot keeps running in real time after the extension left: end the whole process tree.
-    if (launcher_) launcher_->stop(std::chrono::milliseconds(200));
+    process_->stopProcess(std::chrono::milliseconds(200));
     // Stop accepting and join IPC producers before disposing of their consumer / pending owners.
-    if (acceptor_) acceptor_->stop();
+    process_->stopAcceptorAndInbox();
     if (runner_) runner_->stop();
-    inbox_.close();
     teardownDone_ = true;
 }
 
@@ -530,10 +325,8 @@ RobotSession::~RobotSession() {
     stopRequested_ = true;
     beginTeardown(runner_ != nullptr);
     waitUntilFinished();
-    // Members then die in reverse order: launcher (kills any leftover tree), runner, acceptor, inbox, session.
-    launcher_.reset();
     runner_.reset();
-    acceptor_.reset();
+    process_.reset();
 }
 
 }  // namespace wpiemu::app::host

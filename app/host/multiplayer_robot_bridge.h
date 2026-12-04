@@ -16,12 +16,12 @@
 #include <vector>
 
 #include "host/multiplayer_host.h"
+#include "host/robot_process_host.h"
 #include "host/robot_session.h"
-#include "wpiemu/core/launcher/robot_launcher.h"
 #include "wpiemu/core/match/match_world.h"
 #include "wpiemu/core/runtime/robot_link.h"
+#include "wpiemu/core/runtime/robot_lockstep_channel.h"
 #include "wpiemu/sdk/core/clock.h"
-#include "wpiemu/sdk/ipc/lockstep.h"
 #include "wpiemu/sdk/telemetry/session_status.h"
 
 namespace wpiemu::app::host {
@@ -65,73 +65,29 @@ public:
 
     MultiplayerRobotStatus status() const;
     std::vector<sdk::SessionLogEntry> takeLogs(std::size_t maxEntries = 500);
-    const std::string& endpoint() const { return endpoint_; }
+    const std::string& endpoint() const;
 
 private:
-    class LogQueue;
-    class OutputSink;
-    class QueueLogger;
+    explicit MultiplayerRobotBridge(const sdk::IWallClock* clock, core::runtime::LockstepChannelOptions channelOpts);
 
-    explicit MultiplayerRobotBridge(const sdk::IWallClock* clock);
-
-    void handleEvent(core::runtime::InboundEvent& ev, core::match::MatchWorld& world, sdk::RobotId localRobotId,
-                     const sdk::proto::DsState& ds);
-    void handleMessage(sdk::proto::Message& msg, core::match::MatchWorld& world, sdk::RobotId localRobotId,
-                       const sdk::proto::DsState& ds);
-    void handleHello(const sdk::proto::Hello& hello, core::match::MatchWorld& world, sdk::RobotId localRobotId,
-                     const sdk::proto::DsState& ds);
-    void handleActuator(const sdk::proto::ActuatorFrame& frame, core::match::MatchWorld& world,
-                        sdk::RobotId localRobotId);
-    void handleDisconnect(const std::string& why, core::match::MatchWorld& world, sdk::RobotId localRobotId);
-    void sendToRobot(const sdk::proto::Message& msg, core::match::MatchWorld& world, sdk::RobotId localRobotId);
+    core::runtime::MessageInbox& activeInbox();
     void sendDriverStation(const sdk::proto::DsState& baseDs, core::match::MatchWorld& world,
                            sdk::RobotId localRobotId);
-    void sendLoopbackIfChanged(core::match::MatchWorld& world, sdk::RobotId localRobotId, bool force);
-    void sendVisionSetup(core::match::MatchWorld& world, sdk::RobotId localRobotId);
-    void closeLink();
     void refreshStatusLocked();
 
     sdk::SteadyWallClock defaultClock_;
     const sdk::IWallClock& clock_;
 
-    std::unique_ptr<LogQueue> logs_;
-    std::unique_ptr<QueueLogger> logger_;
-    std::unique_ptr<OutputSink> sink_;
-
-    std::unique_ptr<core::runtime::MessageInbox> inbox_;
-    std::unique_ptr<core::runtime::RobotLinkAcceptor> acceptor_;
-    std::unique_ptr<core::launcher::RobotLauncher> launcher_;
-    std::string endpoint_;
-
-    int expectedWpilibYear_ = 0;
-    bool allowWpilibYearMismatch_ = false;
-    std::string expectedWpilibVersion_;
-    std::string photonVersion_;
-    std::uint32_t preferredWatchdogMs_ = 0;
-    bool awaitProgramStart_ = true;
+    std::unique_ptr<RobotProcessHost> process_;
+    std::unique_ptr<core::runtime::MessageInbox> externalInbox_;
     std::chrono::milliseconds stopGrace_{500};
 
-    // IPC lockstep state (owned by MatchWorld thread during onTick)
-    std::shared_ptr<core::runtime::IRobotLink> link_;
-    std::uint64_t linkId_ = 0;
-    bool helloDone_ = false;
-    bool programStarted_ = false;
-    bool firstActuator_ = true;
-    bool needFull_ = true;
-    std::uint64_t sessionCounter_ = 0;
-    std::uint64_t epochCounter_ = 0;
-    std::uint64_t commandCounter_ = 0;
-    std::uint64_t sentLoopbackRevision_ = ~std::uint64_t{0};
-    std::uint32_t watchdogMs_ = sdk::proto::kDefaultWatchdogTimeoutMs;
-    sdk::proto::LockstepWindow window_;
+    core::runtime::RobotLockstepChannel channel_;
     std::uint64_t pendingStepUs_ = 0;
-    std::chrono::steady_clock::time_point tickDeadline_{};
     std::chrono::steady_clock::time_point lastDsSent_{};
     sdk::proto::DsState lastDs_{};
     bool hasLastDs_ = false;
     bool useEventWait_ = true;
-    std::uint64_t robotLoops_ = 0;
-    std::string refusal_;
 
     std::atomic<bool> stopped_{false};
     mutable std::mutex statusMutex_;

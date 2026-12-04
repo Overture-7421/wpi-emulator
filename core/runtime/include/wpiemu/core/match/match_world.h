@@ -171,7 +171,6 @@ public:
     sdk::FieldFrame fieldFrame() const { return fieldFrame_; }
 
 private:
-    class MechanismDirectory;
     struct RobotSlot;
 
     MatchWorld(MatchWorldParts& parts);
@@ -182,7 +181,6 @@ private:
     RobotSlot* findSlot(sdk::RobotId id);
     const RobotSlot* findSlot(sdk::RobotId id) const;
     void stepRobotPrePhysics(RobotSlot& r, double dt);
-    void stepRobotPostPhysics(RobotSlot& r, double dt);
     sdk::Pose3 spawnPoseFor(const RobotSlot& r) const;
 
     sdk::NullLogger nullLogger_;
