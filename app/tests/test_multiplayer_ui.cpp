@@ -343,7 +343,7 @@ TEST_CASE("MainWindow reuses the single RunPage for multiplayer, starts matches 
 }
 
 #ifdef WPIEMU_APP_HAS_RUNVIEW
-TEST_CASE("DriverStationPanel buttons and stats never clip or overlap across Solo and Multiplayer presentations") {
+TEST_CASE("DriverStationPanel single-row bar keeps constant height and non-overlapping children across presentations") {
     GuiEnvironment env;
     ShellController controller(*env.services);
     MainWindow win(*env.services, controller, env.ui, createShellPages(*env.services, env.ui, &controller));
@@ -351,20 +351,21 @@ TEST_CASE("DriverStationPanel buttons and stats never clip or overlap across Sol
     REQUIRE(runPages.size() == 1);
     auto* runPage = runPages.front();
     auto* ds = runPage->driverStationPanel();
-    auto* stats = ds->findChild<QWidget*>(QStringLiteral("runview.dsStats"));
+    auto* stats = runPage->findChild<QWidget*>(QStringLiteral("runview.dsStats"));
     REQUIRE(stats != nullptr);
+    // Shell multiplayer bar is folded into RunPage; no separate shell.multiplayerBar widget exists.
+    CHECK(win.findChild<QWidget*>(QStringLiteral("shell.multiplayerBar")) == nullptr);
 
-    // Switch MainWindow onto the Run page and force full layout at standard window size (1280x760).
     if (auto* sw = win.findChild<QStackedWidget*>()) {
         sw->setCurrentIndex(static_cast<int>(MainWindow::PageId::Run));
     }
-    win.resize(1280, 760);
+    win.resize(1280, 720);
     win.show();
     QCoreApplication::processEvents();
     REQUIRE(runPage->isVisible());
-    REQUIRE(ds->height() >= 100);
+    const int expectedBarHeight = runview::metricsFor(runPage->effectiveDensity()).barHeight;
 
-    auto checkNoClipping = [&](runview::DriverStationPresentation mode, std::string label) {
+    auto checkBarInvariants = [&](runview::DriverStationPresentation mode, std::string label) {
         CAPTURE(label);
         runPage->setMultiplayerPresentation(mode);
         runview::RemoteDriverStationState rs;
@@ -373,42 +374,35 @@ TEST_CASE("DriverStationPanel buttons and stats never clip or overlap across Sol
         rs.allPlayersReady = true;
         runPage->setRemoteDriverStationState(rs);
         QCoreApplication::processEvents();
-        if (ds->layout() != nullptr) ds->layout()->activate();
-        QCoreApplication::processEvents();
 
-        auto* enableBtn = ds->enableButton();
-        auto* eStopBtn = ds->eStopButton();
-        auto* banner = ds->remoteBannerLabel();
-
+        CHECK(ds->height() == expectedBarHeight);
         const QRect dsRect = ds->rect();
         if (mode != runview::DriverStationPresentation::SimplifiedClient) {
+            auto* enableBtn = ds->enableButton();
+            auto* eStopBtn = ds->eStopButton();
             const QRect enableInDs(enableBtn->mapTo(ds, QPoint(0, 0)), enableBtn->size());
             const QRect eStopInDs(eStopBtn->mapTo(ds, QPoint(0, 0)), eStopBtn->size());
-            const QRect statsInDs(stats->mapTo(ds, QPoint(0, 0)), stats->size());
-
-            CHECK(enableBtn->height() >= enableBtn->minimumHeight());
-            CHECK(eStopBtn->height() >= eStopBtn->minimumHeight());
-            CHECK(enableInDs.bottom() < statsInDs.top());
-            CHECK(eStopInDs.bottom() < statsInDs.top());
-            CHECK(statsInDs.bottom() <= dsRect.bottom());
+            CHECK(dsRect.contains(enableInDs));
+            CHECK(dsRect.contains(eStopInDs));
+            CHECK_FALSE(enableInDs.intersects(eStopInDs));
         }
         if (mode != runview::DriverStationPresentation::Solo) {
+            auto* banner = ds->remoteBannerLabel();
             const QRect bannerInDs(banner->mapTo(ds, QPoint(0, 0)), banner->size());
-            CHECK(bannerInDs.bottom() <= dsRect.bottom());
+            CHECK(dsRect.contains(bannerInDs));
         }
         if (mode == runview::DriverStationPresentation::MultiplayerEmulator ||
             mode == runview::DriverStationPresentation::SimplifiedClient) {
             auto* readyBtn = ds->readyButton();
             const QRect readyInDs(readyBtn->mapTo(ds, QPoint(0, 0)), readyBtn->size());
-            CHECK(readyBtn->height() >= readyBtn->minimumHeight());
-            CHECK(readyInDs.bottom() <= dsRect.bottom());
+            CHECK(dsRect.contains(readyInDs));
         }
     };
 
-    checkNoClipping(runview::DriverStationPresentation::Solo, "Solo");
-    checkNoClipping(runview::DriverStationPresentation::MultiplayerHost, "MultiplayerHost");
-    checkNoClipping(runview::DriverStationPresentation::MultiplayerEmulator, "MultiplayerEmulator");
-    checkNoClipping(runview::DriverStationPresentation::SimplifiedClient, "SimplifiedClient");
+    checkBarInvariants(runview::DriverStationPresentation::Solo, "Solo");
+    checkBarInvariants(runview::DriverStationPresentation::MultiplayerHost, "MultiplayerHost");
+    checkBarInvariants(runview::DriverStationPresentation::MultiplayerEmulator, "MultiplayerEmulator");
+    checkBarInvariants(runview::DriverStationPresentation::SimplifiedClient, "SimplifiedClient");
 }
 
 TEST_CASE("RunPage exposes Alliance and legal Start Position controls in multiplayer lobby and locks them during match") {

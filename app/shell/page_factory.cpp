@@ -154,50 +154,22 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
         MultiplayerPanelModel& mp = services.multiplayer();
         auto* hostBridge = new RunViewHostBridge(services.runtime(), mp, backendParent);
 
-        auto* runContainer = new QWidget;
-        auto* runLayout = new QVBoxLayout(runContainer);
-        runLayout->setContentsMargins(0, 0, 0, 0);
-        runLayout->setSpacing(0);
-
-        // Compact multiplayer header bar — completely hidden during solo runs, shown only when hosting/joined.
-        auto* mpBar = new QWidget(runContainer);
-        mpBar->setObjectName(QStringLiteral("shell.multiplayerBar"));
-        auto* barLayout = new QHBoxLayout(mpBar);
-        barLayout->setContentsMargins(10, 5, 10, 5);
-        barLayout->setSpacing(8);
-
-        auto* roleScoreLabel = new QLabel(mpBar);
-        QFont boldFont = roleScoreLabel->font();
-        boldFont.setBold(true);
-        roleScoreLabel->setFont(boldFont);
-        auto* codeEdit = new QLineEdit(mpBar);
-        codeEdit->setReadOnly(true);
-        codeEdit->setMaximumWidth(270);
-        QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-        mono.setBold(true);
-        codeEdit->setFont(mono);
-        auto* copyBtn = new QPushButton(QObject::tr("Copy Code"), mpBar);
-        auto* statusLabel = ui::mutedLabel(QString(), mpBar);
-        auto* lobbyBtn = new QPushButton(QObject::tr("Lobby & Roster…"), mpBar);
-        auto* leaveBtn = new QPushButton(QObject::tr("Leave Match"), mpBar);
-
-        barLayout->addWidget(roleScoreLabel);
-        barLayout->addWidget(codeEdit);
-        barLayout->addWidget(copyBtn);
-        barLayout->addWidget(statusLabel, 1);
-        barLayout->addWidget(lobbyBtn);
-        barLayout->addWidget(leaveBtn);
-        mpBar->hide();
-        runLayout->addWidget(mpBar);
-
-        auto* runPage = new runview::RunPage(*hostBridge, runContainer);
-        // Sound preferences live in File > Settings; the run view only receives them.
-        const auto applySound = [runPage, &settings = services.settings()] {
-            runPage->setSoundEffects(settings.data().soundEffects, settings.data().soundVolumePercent);
+        auto* runPage = new runview::RunPage(*hostBridge);
+        const auto mapDensity = [](RunViewDensityMode mode) {
+            switch (mode) {
+                case RunViewDensityMode::Comfortable: return runview::DensityMode::Comfortable;
+                case RunViewDensityMode::Compact: return runview::DensityMode::Compact;
+                case RunViewDensityMode::Auto: break;
+            }
+            return runview::DensityMode::Auto;
         };
-        applySound();
-        QObject::connect(&services.settings(), &AppSettings::changed, runPage, applySound);
-        runLayout->addWidget(runPage, 1);
+        // Sound and density preferences live in File > Settings; the run view only receives them.
+        const auto applyPrefs = [runPage, mapDensity, &settings = services.settings()] {
+            runPage->setSoundEffects(settings.data().soundEffects, settings.data().soundVolumePercent);
+            runPage->setDensityMode(mapDensity(settings.data().runViewDensity));
+        };
+        applyPrefs();
+        QObject::connect(&services.settings(), &AppSettings::changed, runPage, applyPrefs);
 
         // Wire the single RunPage's Driver Station to MultiplayerPanelModel so the host starts/E-Stops
         // directly from the Run view and connected clients see server-controlled DS feedback + Ready.
@@ -228,15 +200,18 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
                                                       QString::fromStdString(st.error().message));
                              }
                          });
+        QObject::connect(runPage, &runview::RunPage::matchCopyRequested, runPage, [&mp]() {
+            if (QClipboard* cb = QApplication::clipboard()) cb->setText(mp.shareCode());
+        });
+        QObject::connect(runPage, &runview::RunPage::matchLeaveRequested, &mp, &MultiplayerPanelModel::stopAll);
 
-        const auto syncMultiplayerRunUi = [&mp, mpBar, roleScoreLabel, codeEdit, copyBtn, statusLabel, leaveBtn,
-                                           runPage]() {
+        const auto syncMultiplayerRunUi = [&mp, runPage]() {
             const bool active = mp.active();
-            mpBar->setVisible(active);
             if (!active) {
                 if (runPage->multiplayerPresentation() != runview::DriverStationPresentation::Solo) {
                     runPage->setMultiplayerPresentation(runview::DriverStationPresentation::Solo);
                 }
+                runPage->setMatchPanel(runview::MatchPanelState{});
                 return;
             }
             const bool isHost = mp.hosting();
@@ -275,7 +250,6 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
             setup.validatePose = [&mp](sdk::Alliance a, const sdk::RobotStartPose& p) {
                 return mp.validateActiveStartPose(a, p);
             };
-            // Only query presets & validate poses while in the editable Lobby so live matches never touch sim locks.
             if (setup.editable) {
                 for (const sdk::StartPosition& sp : mp.activeLegalStartPresets()) {
                     setup.options.push_back({QString::fromStdString(sp.id),
@@ -296,27 +270,33 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
             const auto entries = mp.roster();
             int players = 0;
             int readyPlayers = 0;
+            runview::MatchPanelState mpState;
+            mpState.visible = true;
+            mpState.isHost = isHost;
+            mpState.roleText = isHost ? QObject::tr("HOST") : QObject::tr("REMOTE MATCH");
+            mpState.scoreText = QObject::tr("Red %1 - %2 Blue").arg(mp.redScore()).arg(mp.blueScore());
+            mpState.shareCode = isHost ? mp.shareCode() : QString();
+            mpState.copyLabel =
+                mp.hostingWithBuiltInRelay() ? QObject::tr("Copy Code") : QObject::tr("Copy Invite");
+            mpState.showLobbyButton = true;
+            mpState.leaveLabel = isHost ? QObject::tr("Close Room") : QObject::tr("Leave Match");
             for (const auto& m : entries) {
                 if (m.role != sdk::net::ClientRole::Spectator) {
                     ++players;
                     if (m.ready && m.connected) ++readyPlayers;
                 }
-            }
-
-            roleScoreLabel->setText(
-                QStringLiteral("%1 • Red %2 - %3 Blue")
-                    .arg(isHost ? QObject::tr("HOST") : QObject::tr("REMOTE MATCH"))
-                    .arg(mp.redScore())
-                    .arg(mp.blueScore()));
-            codeEdit->setVisible(isHost);
-            copyBtn->setVisible(isHost);
-            if (isHost) {
-                const QString share = mp.shareCode();
-                if (codeEdit->text() != share) codeEdit->setText(share);
-                if (copyBtn->text() != QObject::tr("Copied!")) {
-                    copyBtn->setText(mp.hostingWithBuiltInRelay() ? QObject::tr("Copy Code")
-                                                                  : QObject::tr("Copy Invite"));
-                }
+                runview::MatchRosterRow row;
+                row.name = m.displayName;
+                row.role = m.role == sdk::net::ClientRole::Spectator
+                               ? QObject::tr("Spectator")
+                               : (m.role == sdk::net::ClientRole::EmulatorPlayer ? QObject::tr("Emulator")
+                                                                                 : QObject::tr("Client"));
+                row.station = m.role == sdk::net::ClientRole::Spectator ? QObject::tr("Spec")
+                                                                        : formatStationText(m.station);
+                row.ready = m.ready;
+                row.connected = m.connected;
+                row.rttMs = m.rttMs;
+                mpState.roster.push_back(std::move(row));
             }
             QString statusText =
                 isHost ? QObject::tr("Players: %1/6 (%2 ready) • %3")
@@ -325,29 +305,21 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
                              .arg(mp.localRobotStatusText())
                        : QObject::tr("%1 • %2").arg(mp.clientStatusText(), mp.localRobotStatusText());
             if (!setup.notice.isEmpty()) statusText += QStringLiteral(" • %1").arg(setup.notice);
-            statusLabel->setText(statusText);
-            leaveBtn->setText(isHost ? QObject::tr("Close Room") : QObject::tr("Leave Match"));
+            mpState.statusText = statusText;
+            runPage->setMatchPanel(mpState);
         };
         syncMultiplayerRunUi();
-        QObject::connect(&mp, &MultiplayerPanelModel::changed, runContainer, syncMultiplayerRunUi);
-        QObject::connect(&mp, &MultiplayerPanelModel::activeChanged, runContainer,
+        QObject::connect(&mp, &MultiplayerPanelModel::changed, runPage, syncMultiplayerRunUi);
+        QObject::connect(&mp, &MultiplayerPanelModel::activeChanged, runPage,
                          [syncMultiplayerRunUi](bool) { syncMultiplayerRunUi(); });
-        QObject::connect(copyBtn, &QPushButton::clicked, mpBar, [codeEdit, copyBtn, &mp]() {
-            if (QClipboard* cb = QApplication::clipboard()) cb->setText(codeEdit->text());
-            copyBtn->setText(QObject::tr("Copied!"));
-            QTimer::singleShot(1500, copyBtn, [copyBtn, &mp]() {
-                copyBtn->setText(mp.hostingWithBuiltInRelay() ? QObject::tr("Copy Code") : QObject::tr("Copy Invite"));
-            });
-        });
-        QObject::connect(leaveBtn, &QPushButton::clicked, &mp, &MultiplayerPanelModel::stopAll);
 
-        pages.run = runContainer;
+        pages.run = runPage;
         pages.runViewActions = runPage->viewActions();
         pages.onProblemAction = [runPage](QObject* receiver, std::function<void(int)> handler) {
             QObject::connect(runPage, &runview::RunPage::problemActionRequested, receiver, std::move(handler));
         };
-        pages.onOpenMultiplayerLobby = [lobbyBtn](QObject* receiver, std::function<void()> handler) {
-            QObject::connect(lobbyBtn, &QPushButton::clicked, receiver, std::move(handler));
+        pages.onOpenMultiplayerLobby = [runPage](QObject* receiver, std::function<void()> handler) {
+            QObject::connect(runPage, &runview::RunPage::matchLobbyRequested, receiver, std::move(handler));
         };
         pages.runIsReal = true;
     }

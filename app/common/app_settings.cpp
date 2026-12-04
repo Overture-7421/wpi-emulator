@@ -7,6 +7,7 @@ namespace wpiemu::app {
 namespace {
 constexpr auto kTheme = "settings/theme";
 constexpr auto kUnits = "settings/units";
+constexpr auto kRunViewDensity = "settings/runViewDensity";
 constexpr auto kRate = "settings/physicsRateHz";
 constexpr auto kThreads = "settings/physicsThreads";
 constexpr auto kWpilib = "settings/wpilibHome";
@@ -36,6 +37,22 @@ ThemeMode themeModeFromKey(const QString& key, ThemeMode fallback) {
     return fallback;
 }
 
+QString runViewDensityModeKey(RunViewDensityMode mode) {
+    switch (mode) {
+        case RunViewDensityMode::Comfortable: return QStringLiteral("comfortable");
+        case RunViewDensityMode::Compact: return QStringLiteral("compact");
+        case RunViewDensityMode::Auto: break;
+    }
+    return QStringLiteral("auto");
+}
+
+RunViewDensityMode runViewDensityModeFromKey(const QString& key, RunViewDensityMode fallback) {
+    if (key == QLatin1String("comfortable")) return RunViewDensityMode::Comfortable;
+    if (key == QLatin1String("compact")) return RunViewDensityMode::Compact;
+    if (key == QLatin1String("auto")) return RunViewDensityMode::Auto;
+    return fallback;
+}
+
 int sanitizePhysicsRateHz(int hz) {
     for (const int allowed : kPhysicsRatesHz)
         if (allowed == hz) return hz;
@@ -55,6 +72,7 @@ int sanitizePhysicsThreads(int threads) {
 void AppSettings::load() {
     data_.theme = themeModeFromKey(store_.value(kTheme).toString());
     data_.units = unitSystemFromKey(store_.value(kUnits).toString());
+    data_.runViewDensity = runViewDensityModeFromKey(store_.value(kRunViewDensity).toString());
     data_.physicsRateHz = sanitizePhysicsRateHz(store_.value(kRate, kDefaultPhysicsRateHz).toInt());
     data_.physicsThreads = sanitizePhysicsThreads(store_.value(kThreads, kDefaultPhysicsThreads).toInt());
     data_.wpilibHome = store_.value(kWpilib).toString();
@@ -71,6 +89,7 @@ void AppSettings::load() {
 void AppSettings::save() const {
     store_.setValue(kTheme, themeModeKey(data_.theme));
     store_.setValue(kUnits, unitSystemKey(data_.units));
+    store_.setValue(kRunViewDensity, runViewDensityModeKey(data_.runViewDensity));
     store_.setValue(kRate, data_.physicsRateHz);
     store_.setValue(kThreads, data_.physicsThreads);
     store_.setValue(kWpilib, data_.wpilibHome);

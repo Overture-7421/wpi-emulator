@@ -29,6 +29,7 @@ public:
     QStringList problems() const;
 
     QComboBox* themeCombo() const { return theme_; }
+    QComboBox* runViewDensityCombo() const { return runViewDensity_; }
     QComboBox* rateCombo() const { return rate_; }
     QComboBox* threadsCombo() const { return threads_; }
     QLineEdit* jdkEdit() const { return jdk_; }
@@ -57,6 +58,7 @@ private:
     QPushButton* removeJava_ = nullptr;
     QComboBox* theme_;
     QComboBox* units_;
+    QComboBox* runViewDensity_;
     QComboBox* rate_;
     QComboBox* threads_;
     QLineEdit* wpilib_;

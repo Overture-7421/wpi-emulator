@@ -15,6 +15,12 @@ enum class ThemeMode { System, Light, Dark };
 QString themeModeKey(ThemeMode mode);
 ThemeMode themeModeFromKey(const QString& key, ThemeMode fallback = ThemeMode::System);
 
+enum class RunViewDensityMode { Auto, Comfortable, Compact };
+
+QString runViewDensityModeKey(RunViewDensityMode mode);
+RunViewDensityMode runViewDensityModeFromKey(const QString& key,
+                                             RunViewDensityMode fallback = RunViewDensityMode::Auto);
+
 // Physics step rates offered in the UI; the step is 1e6 / rate microseconds (always an integer).
 inline constexpr int kPhysicsRatesHz[] = {100, 200, 250, 500, 1000};
 inline constexpr int kDefaultPhysicsRateHz = 200;
@@ -32,6 +38,7 @@ int sanitizeSoundVolume(int percent);
 struct AppSettingsData {
     ThemeMode theme = ThemeMode::System;
     UnitSystem units = UnitSystem::Imperial;
+    RunViewDensityMode runViewDensity = RunViewDensityMode::Auto;
     int physicsRateHz = kDefaultPhysicsRateHz;
     int physicsThreads = kDefaultPhysicsThreads;
     QString wpilibHome;   // override of the WPILib install dir (empty = auto-detect)

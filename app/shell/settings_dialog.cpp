@@ -28,6 +28,7 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
                       : std::move(appVersion)),
       theme_(ui::quietWheel(new QComboBox)),
       units_(ui::quietWheel(new QComboBox)),
+      runViewDensity_(ui::quietWheel(new QComboBox)),
       rate_(ui::quietWheel(new QComboBox)),
       threads_(ui::quietWheel(new QComboBox)),
       wpilib_(new QLineEdit),
@@ -49,6 +50,9 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
     theme_->addItem(tr("Dark"), static_cast<int>(ThemeMode::Dark));
     units_->addItem(tr("Imperial (in, lb)"), static_cast<int>(UnitSystem::Imperial));
     units_->addItem(tr("Metric (cm, kg)"), static_cast<int>(UnitSystem::Metric));
+    runViewDensity_->addItem(tr("Automatic"), static_cast<int>(RunViewDensityMode::Auto));
+    runViewDensity_->addItem(tr("Comfortable"), static_cast<int>(RunViewDensityMode::Comfortable));
+    runViewDensity_->addItem(tr("Compact"), static_cast<int>(RunViewDensityMode::Compact));
     for (const int hz : kPhysicsRatesHz)
         rate_->addItem(hz == kDefaultPhysicsRateHz ? tr("%1 Hz (default)").arg(hz) : tr("%1 Hz").arg(hz), hz);
     for (const int n : kPhysicsThreadChoices)
@@ -62,6 +66,10 @@ SettingsDialog::SettingsDialog(AppSettings& settings, const ISystemProbe& probe,
     appearanceForm->setVerticalSpacing(12);
     appearanceForm->addRow(tr("Theme"), theme_);
     appearanceForm->addRow(tr("Units in dialogs"), units_);
+    appearanceForm->addRow(tr("Run view density"), runViewDensity_);
+    appearanceForm->addRow(makeLabel(
+        tr("Automatic switches the Run view to Compact on smaller laptop displays and Comfortable on larger screens."),
+        "muted", nullptr, true));
     tabs->addTab(appearance, ui.icon(QStringLiteral("sun")), tr("Appearance"));
 
     auto* paths = new QWidget;
@@ -183,6 +191,7 @@ QWidget* SettingsDialog::pathRow(QLineEdit* edit, const QString& dialogTitle) {
 void SettingsDialog::load(const AppSettingsData& d) {
     theme_->setCurrentIndex(theme_->findData(static_cast<int>(d.theme)));
     units_->setCurrentIndex(units_->findData(static_cast<int>(d.units)));
+    runViewDensity_->setCurrentIndex(std::max(0, runViewDensity_->findData(static_cast<int>(d.runViewDensity))));
     rate_->setCurrentIndex(rate_->findData(d.physicsRateHz));
     threads_->setCurrentIndex(threads_->findData(d.physicsThreads));
     wpilib_->setText(d.wpilibHome);
@@ -202,6 +211,7 @@ AppSettingsData SettingsDialog::collect() const {
     AppSettingsData d = settings_.data();
     d.theme = static_cast<ThemeMode>(theme_->currentData().toInt());
     d.units = static_cast<UnitSystem>(units_->currentData().toInt());
+    d.runViewDensity = static_cast<RunViewDensityMode>(runViewDensity_->currentData().toInt());
     d.physicsRateHz = rate_->currentData().toInt();
     d.physicsThreads = threads_->currentData().toInt();
     d.wpilibHome = wpilib_->text().trimmed();

@@ -69,7 +69,7 @@ TEST_CASE("run page: the 3D scene loads and the idle state invites the user to s
     CHECK_FALSE(f.page.speedCombo()->isEnabled());
     CHECK_FALSE(f.page.driverStationPanel()->enableButton()->isEnabled());   // no robot to enable
     CHECK(f.page.driverStationPanel()->modeButton(DsMode::Teleop)->isChecked());   // Teleop is selected from the start
-    CHECK(f.page.viewActions().size() == 7);   // overlays, camera presets and console live in the shell's View menu
+    CHECK(f.page.viewActions().size() == 8);   // overlays, camera presets and console live in the shell's View menu
 }
 
 TEST_CASE("run page: camera presets follow the Driver Station, expose fixed stations and persist") {
@@ -185,11 +185,11 @@ TEST_CASE("run page: the Robot state window lists mechanisms and sensors and fol
     CHECK_FALSE(f.page.stateWindow()->isVisible());
 }
 
-TEST_CASE("run page: simulation stats live in a framed group of the Driver Station panel") {
+TEST_CASE("run page: simulation stats live in the Stats drawer tab") {
     Fixture f;
     f.connectRobot();
     f.page.pollNow();
-    auto* frame = f.page.driverStationPanel()->findChild<QFrame*>(QStringLiteral("runview.dsStats"));
+    auto* frame = f.page.findChild<QFrame*>(QStringLiteral("runview.dsStats"));
     REQUIRE(frame != nullptr);
     bool sawHz = false;
     for (QLabel* l : frame->findChildren<QLabel*>()) sawHz = sawHz || l->text().contains(QStringLiteral(" Hz"));

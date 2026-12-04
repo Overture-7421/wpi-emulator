@@ -36,6 +36,7 @@ TEST_CASE("settings persist, sanitise and notify") {
     {
         AppSettings settings(store);
         CHECK(settings.data().theme == ThemeMode::System);
+        CHECK(settings.data().runViewDensity == RunViewDensityMode::Auto);
         CHECK(settings.data().physicsRateHz == kDefaultPhysicsRateHz);
         CHECK(settings.data().physicsThreads == kDefaultPhysicsThreads);
         CHECK(kDefaultPhysicsThreads == 0);   // Auto
@@ -49,6 +50,7 @@ TEST_CASE("settings persist, sanitise and notify") {
         AppSettingsData next = settings.data();
         next.theme = ThemeMode::Dark;
         next.units = UnitSystem::Metric;
+        next.runViewDensity = RunViewDensityMode::Compact;
         next.physicsRateHz = 1234;   // not an offered rate -> falls back to the default
         next.physicsThreads = 3;     // not an offered count -> falls back to Auto
         next.wpilibHome = QStringLiteral("/opt/wpilib");
@@ -71,6 +73,8 @@ TEST_CASE("settings persist, sanitise and notify") {
     AppSettings reloaded(store);
     CHECK(reloaded.data().theme == ThemeMode::Dark);
     CHECK(reloaded.data().units == UnitSystem::Metric);
+    CHECK(reloaded.data().runViewDensity == RunViewDensityMode::Compact);
+    CHECK(runViewDensityModeFromKey(QStringLiteral("invalid"), RunViewDensityMode::Auto) == RunViewDensityMode::Auto);
     CHECK(reloaded.data().physicsRateHz == 1000);
     CHECK(reloaded.data().physicsThreads == 4);
     CHECK(reloaded.data().wpilibHome == QStringLiteral("/opt/wpilib"));
