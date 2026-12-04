@@ -87,12 +87,6 @@ private:
     QLabel* joinErrorLabel_ = nullptr;
 
     // Match page widgets
-    QLabel* matchPhaseLabel_ = nullptr;
-    QLabel* matchScoreLabel_ = nullptr;
-    QLabel* connectionLabel_ = nullptr;
-    QPushButton* rejoinBtn_ = nullptr;
-    QListWidget* rosterList_ = nullptr;
-    QStringList lastRosterLines_;
     runview::RunPage* runPage_ = nullptr;
 };
 

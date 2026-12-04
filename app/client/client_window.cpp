@@ -203,48 +203,14 @@ void ClientWindow::buildJoinPage() {
 void ClientWindow::buildMatchPage() {
     auto* page = new QWidget(this);
     auto* root = new QVBoxLayout(page);
-    root->setContentsMargins(6, 6, 6, 6);
-    root->setSpacing(6);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
 
-    auto* topBar = new QHBoxLayout();
-    matchPhaseLabel_ = new QLabel(tr("Lobby"), page);
-    QFont barBold = matchPhaseLabel_->font();
-    barBold.setBold(true);
-    matchPhaseLabel_->setFont(barBold);
-    matchScoreLabel_ = new QLabel(tr("Red 0 - 0 Blue"), page);
-    matchScoreLabel_->setFont(barBold);
-    connectionLabel_ = ui::mutedLabel(tr("Connecting..."), page);
-    rejoinBtn_ = new QPushButton(tr("Rejoin"), page);
-    rejoinBtn_->setVisible(false);
-    auto* leaveBtn = new QPushButton(tr("Leave Match"), page);
-
-    topBar->addWidget(matchPhaseLabel_);
-    topBar->addSpacing(12);
-    topBar->addWidget(matchScoreLabel_);
-    topBar->addSpacing(12);
-    topBar->addWidget(connectionLabel_, 1);
-    topBar->addWidget(rejoinBtn_);
-    topBar->addWidget(leaveBtn);
-    root->addLayout(topBar);
-
-    auto* split = new QSplitter(Qt::Horizontal, page);
     runview::RunPageOptions rpOpts;
     rpOpts.settings = settings_.get();
-    runPage_ = new runview::RunPage(host_, rpOpts, split);
+    runPage_ = new runview::RunPage(host_, rpOpts, page);
     runPage_->setMultiplayerPresentation(runview::DriverStationPresentation::SimplifiedClient);
-    split->addWidget(runPage_);
-
-    auto* side = new QWidget(split);
-    auto* sideLayout = new QVBoxLayout(side);
-    sideLayout->setContentsMargins(4, 4, 4, 4);
-    sideLayout->addWidget(ui::headingLabel(tr("Match Roster"), side));
-    rosterList_ = new QListWidget(side);
-    sideLayout->addWidget(rosterList_, 1);
-    split->addWidget(side);
-    split->setStretchFactor(0, 4);
-    split->setStretchFactor(1, 1);
-
-    root->addWidget(split, 1);
+    root->addWidget(runPage_, 1);
 
     connect(runPage_->driverStationPanel(), &runview::DriverStationPanel::clientReadyToggled, this,
             [this](bool on) { host_.setReady(on); });
@@ -267,8 +233,8 @@ void ClientWindow::buildMatchPage() {
                     selectedStartOptionId_ = useDefault ? QString() : optionId;
                 }
             });
-    connect(rejoinBtn_, &QPushButton::clicked, this, [this]() { (void)host_.rejoinLastMatch(); });
-    connect(leaveBtn, &QPushButton::clicked, this, &ClientWindow::leaveMatch);
+    connect(runPage_, &runview::RunPage::matchRejoinRequested, this, [this]() { (void)host_.rejoinLastMatch(); });
+    connect(runPage_, &runview::RunPage::matchLeaveRequested, this, &ClientWindow::leaveMatch);
 
     pages_->addWidget(page);
 }
@@ -404,8 +370,6 @@ void ClientWindow::joinMatch() {
         joinErrorLabel_->setText(QString::fromStdString(st.error().message));
         return;
     }
-    rejoinBtn_->setVisible(false);
-    lastRosterLines_.clear();
     pages_->setCurrentIndex(1);
     refreshMatchUi();
     saveSettings();
@@ -413,7 +377,7 @@ void ClientWindow::joinMatch() {
 
 void ClientWindow::leaveMatch() {
     host_.disconnectMatch();
-    lastRosterLines_.clear();
+    if (runPage_ != nullptr) runPage_->setMatchPanel(runview::MatchPanelState{});
     pages_->setCurrentIndex(0);
 }
 
@@ -421,27 +385,26 @@ void ClientWindow::refreshMatchUi() {
     const auto st = host_.sessionState();
     const auto phase = host_.matchPhase();
     const QString phaseText = QString::fromLatin1(core::match::matchPhaseName(phase));
-    matchPhaseLabel_->setText(phaseText);
 
     double phaseRemainingS = 0.0;
+    QString scoreText = tr("Red 0 - 0 Blue");
     if (const auto snap = host_.latestSnapshot()) {
         const auto& mi = snap->matchInfo();
         phaseRemainingS = mi.phaseRemainingS;
-        matchScoreLabel_->setText(tr("Red %1 - %2 Blue").arg(mi.redScore).arg(mi.blueScore));
+        scoreText = tr("Red %1 - %2 Blue").arg(mi.redScore).arg(mi.blueScore);
     }
 
     const QString setupNotice = host_.lastSetupNotice();
+    QString connText;
+    bool canRejoin = false;
     if (st == host::ClientSessionState::Joined) {
-        QString connText = tr("Connected (%1 ms RTT)").arg(host_.rttMs(), 0, 'f', 0);
+        connText = tr("Connected (%1 ms RTT)").arg(host_.rttMs(), 0, 'f', 0);
         if (!setupNotice.isEmpty()) connText += QStringLiteral(" • %1").arg(setupNotice);
-        connectionLabel_->setText(connText);
-        rejoinBtn_->setVisible(false);
     } else if (st == host::ClientSessionState::Connecting) {
-        connectionLabel_->setText(host_.statusDetail());
-        rejoinBtn_->setVisible(false);
+        connText = host_.statusDetail();
     } else {
-        connectionLabel_->setText(host_.statusDetail());
-        rejoinBtn_->setVisible(host_.canRejoin());
+        connText = host_.statusDetail();
+        canRejoin = host_.canRejoin();
     }
 
     if (runPage_ != nullptr) {
@@ -488,23 +451,33 @@ void ClientWindow::refreshMatchUi() {
             }
         }
         runPage_->setMultiplayerLobbySetup(setup);
-    }
 
-    QStringList lines;
-    for (const auto& m : host_.roster()) {
-        const QString roleTag =
-            m.role == sdk::net::ClientRole::Spectator
-                ? tr("Spec")
-                : QStringLiteral("%1%2")
-                      .arg(sdk::proto::allianceOf(m.station) == sdk::Alliance::Red ? QStringLiteral("R") : QStringLiteral("B"))
-                      .arg(sdk::proto::stationNumberOf(m.station));
-        const QString stateTag = !m.connected ? tr("Offline") : (m.ready ? tr("Ready") : tr("Not Ready"));
-        lines.push_back(QStringLiteral("[%1] %2 — %3").arg(roleTag, QString::fromStdString(m.displayName), stateTag));
-    }
-    if (lines != lastRosterLines_) {
-        lastRosterLines_ = lines;
-        rosterList_->clear();
-        rosterList_->addItems(lines);
+        runview::MatchPanelState mpState;
+        mpState.visible = (pages_->currentIndex() == 1);
+        mpState.isHost = false;
+        mpState.roleText = phaseText;
+        mpState.scoreText = scoreText;
+        mpState.statusText = connText;
+        mpState.canRejoin = canRejoin;
+        mpState.showLobbyButton = false;
+        mpState.leaveLabel = tr("Leave Match");
+        for (const auto& m : host_.roster()) {
+            runview::MatchRosterRow row;
+            row.name = QString::fromStdString(m.displayName);
+            row.role = m.role == sdk::net::ClientRole::Spectator ? tr("Spectator") : QString();
+            row.station =
+                m.role == sdk::net::ClientRole::Spectator
+                    ? tr("Spec")
+                    : QStringLiteral("%1%2")
+                          .arg(sdk::proto::allianceOf(m.station) == sdk::Alliance::Red ? QStringLiteral("R")
+                                                                                       : QStringLiteral("B"))
+                          .arg(sdk::proto::stationNumberOf(m.station));
+            row.ready = m.ready;
+            row.connected = m.connected;
+            row.rttMs = m.rttMs;
+            mpState.roster.push_back(std::move(row));
+        }
+        runPage_->setMatchPanel(mpState);
     }
 }
 
