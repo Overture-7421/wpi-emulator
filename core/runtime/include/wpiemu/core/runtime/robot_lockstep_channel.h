@@ -33,15 +33,15 @@ struct LockstepChannelOptions {
 struct LockstepChannelCallbacks {
     // Called after Hello is accepted and sessionId/watchdogMs are set, before HelloAck is sent.
     // Callers that manage a SimulationSession reset it here before the first tick of the new session.
-    std::function<void(const sdk::proto::Hello&)> onHelloAccepted;
+    std::function<void(const sdk::proto::Hello&)> onHelloAccepted{};
     // Called after HelloAck, VisionSetup, and initial LoopbackSet have been transmitted.
-    std::function<void(const sdk::proto::Hello&)> onHandshakeComplete;
-    std::function<void()> onProgramStarted;
-    std::function<void(const sdk::proto::ActuatorFrame&)> onActuatorCompleted;
-    std::function<void(const sdk::proto::SimControlAck&)> onControlAck;
-    std::function<void()> onStalled;
-    std::function<void()> onRobotStopped;
-    std::function<void(const std::string&)> onDisconnected;
+    std::function<void(const sdk::proto::Hello&)> onHandshakeComplete{};
+    std::function<void()> onProgramStarted{};
+    std::function<void(const sdk::proto::ActuatorFrame&)> onActuatorCompleted{};
+    std::function<void(const sdk::proto::SimControlAck&)> onControlAck{};
+    std::function<void()> onStalled{};
+    std::function<void()> onRobotStopped{};
+    std::function<void(const std::string&)> onDisconnected{};
 };
 
 // Pure, thread-free HALSim lock-step protocol state machine shared by solo SessionRunner and

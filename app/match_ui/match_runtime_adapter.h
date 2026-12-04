@@ -36,12 +36,12 @@ public:
     struct Config {
         const sdk::GamePluginRegistry* plugins = nullptr;
         core::config::PluginRegistrar* registrar = nullptr;
-        std::function<void()> onStop;
-        std::function<void()> onPollExtras;      // e.g. drain local robot bridge logs
-        std::function<QString()> hostDetailText; // optional override for host status detail
-        std::function<QString()> clientDetailText;
-        int pollIntervalMs = 16;                 // ~60 Hz UI refresh
-        int steadyEmitDivider = 10;              // ~6 Hz steady-state matchStateChanged()
+        std::function<void()> onStop{};
+        std::function<void()> onPollExtras{};      // e.g. drain local robot bridge logs
+        std::function<QString()> hostDetailText{}; // optional override for host status detail
+        std::function<QString()> clientDetailText{};
+        int pollIntervalMs = 16;                   // ~60 Hz UI refresh
+        int steadyEmitDivider = 10;                // ~6 Hz steady-state matchStateChanged()
     };
 
     explicit MatchRuntimeAdapter(Config config, QObject* parent = nullptr);

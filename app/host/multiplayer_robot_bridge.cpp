@@ -32,19 +32,17 @@ bool dsChangedSignificantly(const proto::DsState& a, const proto::DsState& b) {
 MultiplayerRobotBridge::MultiplayerRobotBridge(const sdk::IWallClock* clock, runtime::LockstepChannelOptions channelOpts)
     : clock_(clock != nullptr ? *clock : defaultClock_),
       process_(std::make_unique<RobotProcessHost>()),
-      channel_(process_->logger(), std::move(channelOpts),
-               runtime::LockstepChannelCallbacks{
-                   .onHelloAccepted =
-                       [this](const proto::Hello&) {
-                           pendingStepUs_ = 0;
-                           hasLastDs_ = false;
-                       },
-                   .onStalled =
-                       [this]() {
-                           process_->logger().warn(
-                               "multiplayer", "local robot stalled; match continues without blocking peers");
-                       },
-               }) {}
+      channel_(process_->logger(), std::move(channelOpts), [this]() {
+          runtime::LockstepChannelCallbacks cb;
+          cb.onHelloAccepted = [this](const proto::Hello&) {
+              pendingStepUs_ = 0;
+              hasLastDs_ = false;
+          };
+          cb.onStalled = [this]() {
+              process_->logger().warn("multiplayer", "local robot stalled; match continues without blocking peers");
+          };
+          return cb;
+      }()) {}
 
 MultiplayerRobotBridge::~MultiplayerRobotBridge() { stop(); }
 

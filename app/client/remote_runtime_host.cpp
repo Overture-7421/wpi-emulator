@@ -11,17 +11,18 @@ RemoteRuntimeHost::RemoteRuntimeHost(host::HostMatchRegistries registries, QStri
       reg_(registries),
       appVersion_(std::move(appVersion)),
       adapter_(
-          match_ui::MatchRuntimeAdapter::Config{
-              .plugins = registries.plugins,
-              .onStop = [this]() { disconnectMatch(); },
-              .onPollExtras =
-                  [this]() {
-                      if (client_ && client_->sessionState() == host::ClientSessionState::Joined) {
-                          savedRejoinToken_ = client_->rejoinToken();
-                      }
-                  },
-              .steadyEmitDivider = 12,
-          },
+          [this, registries]() {
+              match_ui::MatchRuntimeAdapter::Config cfg;
+              cfg.plugins = registries.plugins;
+              cfg.onStop = [this]() { disconnectMatch(); };
+              cfg.onPollExtras = [this]() {
+                  if (client_ && client_->sessionState() == host::ClientSessionState::Joined) {
+                      savedRejoinToken_ = client_->rejoinToken();
+                  }
+              };
+              cfg.steadyEmitDivider = 12;
+              return cfg;
+          }(),
           this) {
     connect(&adapter_, &IRuntimeHost::statusChanged, this, &IRuntimeHost::statusChanged);
     connect(&adapter_, &IRuntimeHost::sceneChanged, this, &IRuntimeHost::sceneChanged);
