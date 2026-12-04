@@ -92,7 +92,8 @@ SimDeviceRule canCoderRule() {
 
 SimDeviceRule pigeon2Rule() {
     const CapabilitySet caps = Capability::Imu | Capability::SupplyVoltage;
-    SimDeviceRule r = base("ctre.pigeon2", kFamilyPhoenix6, kTypePigeon2, caps, R"(CANGyro:Pigeon 2 \(v6\)\[(\d+)\])", 0);
+    SimDeviceRule r = base("ctre.pigeon2", kFamilyPhoenix6, kTypePigeon2, caps,
+                           R"(CANGyro:Pigeon 2 \(v6\)\[(\d+)\](?:/(Accel))?)", 2);
     namespace sg = sdk::signal;
     r.bindings = {
         binding("", "supplyVoltage", sg::kSupplyVoltage, "V"),
@@ -103,6 +104,9 @@ SimDeviceRule pigeon2Rule() {
         binding("", "angularVelY", sg::kAngularVelY, "rad/s", sdk::kDegToRad),
         binding("", "angularVelZ", sg::kAngularVelZ, "rad/s", sdk::kDegToRad),
         binding("", "yaw", vsignal::kYawReported, "rad", sdk::kDegToRad),
+        binding("Accel", "accelX", sg::kAccelX, "m/s^2"),
+        binding("Accel", "accelY", sg::kAccelY, "m/s^2"),
+        binding("Accel", "accelZ", sg::kAccelZ, "m/s^2"),
     };
     return r;
 }

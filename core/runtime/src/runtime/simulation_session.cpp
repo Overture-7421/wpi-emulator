@@ -5,6 +5,7 @@
 
 #include "wpiemu/core/config/config_validator.h"
 #include "wpiemu/core/runtime/motion_link_graph.h"
+#include "wpiemu/sdk/core/environment.h"
 #include "wpiemu/sdk/mechanisms/attachment.h"
 
 namespace wpiemu::core::runtime {
@@ -129,6 +130,27 @@ SimulationSession::SimulationSession(SessionParts& parts, SimTimeUs stepUs)
       hub_(logger_),
       battery_(config_.battery) {
     hub_.setBatteryVoltage(battery_.voltageV());
+    auto envDouble = [](const char* name) -> double {
+        if (const auto v = readEnvironment(name); v && !v->empty()) {
+            try {
+                const double d = std::stod(*v);
+                return std::isfinite(d) && d > 0.0 ? d : 0.0;
+            } catch (...) {}
+        }
+        return 0.0;
+    };
+    imuAccelNoiseMps2_ = envDouble("WPIEMU_IMU_ACCEL_NOISE_MPS2");
+    imuGyroNoiseRadPerSec_ = envDouble("WPIEMU_IMU_GYRO_NOISE_RADS");
+    imuAccelLpfHz_ = envDouble("WPIEMU_IMU_ACCEL_LPF_HZ");
+    const double biasSigma = envDouble("WPIEMU_IMU_ACCEL_BIAS_MPS2");
+    if (biasSigma > 0.0) {
+        auto g = [&]() {
+            const double u1 = 1.0 - rng_.nextDouble();
+            const double u2 = rng_.nextDouble();
+            return static_cast<float>(biasSigma * std::sqrt(-2.0 * std::log(u1)) * std::cos(kTwoPi * u2));
+        };
+        imuAccelBiasMps2_ = {g(), g(), g()};
+    }
 }
 
 SimulationSession::~SimulationSession() = default;
@@ -319,7 +341,34 @@ void SimulationSession::writeImu(double dt) {
     const Vec3 v = world_->linearVelocity(chassis_.body);
     const Vec3 accelWorld = dt > 0.0 ? (v - lastVelocity_) / static_cast<float>(dt) : Vec3{};
     lastVelocity_ = v;
-    imu.accelerationMps2 = toBody.rotate(accelWorld - config_.sim.physics.gravity);  // proper acceleration (reads +g at rest)
+    Vec3 properAccel = toBody.rotate(accelWorld - config_.sim.physics.gravity);  // proper acceleration (reads +g at rest)
+    if (imuAccelLpfHz_ > 0.0 && dt > 0.0) {
+        const float alpha = static_cast<float>(std::clamp(1.0 - std::exp(-kTwoPi * imuAccelLpfHz_ * dt), 0.0, 1.0));
+        if (!imuAccelFilterInit_) {
+            imuFilteredAccelMps2_ = properAccel;
+            imuAccelFilterInit_ = true;
+        } else {
+            imuFilteredAccelMps2_ = imuFilteredAccelMps2_ + (properAccel - imuFilteredAccelMps2_) * alpha;
+        }
+        properAccel = imuFilteredAccelMps2_;
+    }
+    auto gaussian = [&]() -> double {
+        const double u1 = 1.0 - rng_.nextDouble();
+        const double u2 = rng_.nextDouble();
+        return std::sqrt(-2.0 * std::log(u1)) * std::cos(kTwoPi * u2);
+    };
+    if (imuAccelNoiseMps2_ > 0.0) {
+        properAccel.x += static_cast<float>(imuAccelNoiseMps2_ * gaussian());
+        properAccel.y += static_cast<float>(imuAccelNoiseMps2_ * gaussian());
+        properAccel.z += static_cast<float>(imuAccelNoiseMps2_ * gaussian());
+    }
+    properAccel = properAccel + imuAccelBiasMps2_;
+    if (imuGyroNoiseRadPerSec_ > 0.0) {
+        imu.angularVelocityRadPerSec.x += static_cast<float>(imuGyroNoiseRadPerSec_ * gaussian());
+        imu.angularVelocityRadPerSec.y += static_cast<float>(imuGyroNoiseRadPerSec_ * gaussian());
+        imu.angularVelocityRadPerSec.z += static_cast<float>(imuGyroNoiseRadPerSec_ * gaussian());
+    }
+    imu.accelerationMps2 = properAccel;
     hub_.writeImu({slot_owner::kRobot, slot_owner::kRobotImuSlot}, imu);
 }
 

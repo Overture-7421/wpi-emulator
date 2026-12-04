@@ -284,6 +284,30 @@ TEST_CASE("vendor rules: Pigeon 2 converts degrees to canonical radians and back
     CHECK(outputOf(out, rig.host, id, ctre::vsignal::kYawReported) == doctest::Approx(pi / 4));
 }
 
+TEST_CASE("vendor rules: Pigeon 2 optional Accel companion SimDevice binds canonical accelX/Y/Z onto same device") {
+    Rig rig(ctre::phoenix6Rules());
+    const SimDeviceHandle pg = addPigeon2(rig.backend, 13);
+    const SimDeviceHandle acc = rig.backend.addDevice("CANGyro:Pigeon 2 (v6)[13]/Accel",
+                                                      {{"accelX", kIn}, {"accelY", kIn}, {"accelZ", kIn}});
+    rig.start();
+    rig.bridge->poll();
+    const DeviceId id = rig.host.idOf("pigeon2", 13);
+    REQUIRE(id.valid());
+    REQUIRE(rig.host.signalSpec(id, sg::kAccelX) != nullptr);
+    REQUIRE(rig.host.signalSpec(id, sg::kAccelY) != nullptr);
+    REQUIRE(rig.host.signalSpec(id, sg::kAccelZ) != nullptr);
+
+    std::vector<SignalSample> in{{id, rig.host.signalIndex(id, sg::kYaw), wpiemu::sdk::kPi / 4},
+                                 {id, rig.host.signalIndex(id, sg::kAccelX), 2.5},
+                                 {id, rig.host.signalIndex(id, sg::kAccelY), -1.25},
+                                 {id, rig.host.signalIndex(id, sg::kAccelZ), 9.80665}};
+    rig.bridge->applyInputs(in);
+    CHECK(rig.backend.get(pg, "rawYawInput") == doctest::Approx(45.0));
+    CHECK(rig.backend.get(acc, "accelX") == doctest::Approx(2.5));
+    CHECK(rig.backend.get(acc, "accelY") == doctest::Approx(-1.25));
+    CHECK(rig.backend.get(acc, "accelZ") == doctest::Approx(9.80665));
+}
+
 TEST_CASE("vendor rules: CANdle is observed: supply/5V/current/temperature in, vbat modulation out") {
     Rig rig(ctre::phoenix6Rules());
     const SimDeviceHandle cd = addCanDle(rig.backend, 3);
