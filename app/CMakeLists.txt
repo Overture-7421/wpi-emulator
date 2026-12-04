@@ -19,6 +19,7 @@ endforeach()
 # ui_*.h headers as generated uic output. Set after the page libraries so their settings are untouched.
 set(CMAKE_AUTOUIC OFF)
 add_subdirectory(host)
+add_subdirectory(match_ui)
 add_subdirectory(common)
 if(WPIEMU_BUILD_CLIENT)
     add_subdirectory(client)

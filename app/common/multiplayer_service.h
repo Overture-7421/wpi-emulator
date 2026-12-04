@@ -7,7 +7,6 @@
 
 #include <QObject>
 #include <QString>
-#include <QTimer>
 
 #include <cstdint>
 #include <memory>
@@ -16,6 +15,7 @@
 
 #include "common/app_services.h"
 #include "contract/runtime_host.h"
+#include "match_ui/match_runtime_adapter.h"
 #include "wpiemu/core/match/match_controller.h"
 #include "wpiemu/sdk/net/match_messages.h"
 
@@ -36,47 +36,6 @@ struct MultiplayerRosterRow {
     bool ready = false;
     bool connected = true;
     double rttMs = 0.0;
-};
-
-class MultiplayerPanelModel;
-
-// IRuntimeHost view over the active multiplayer session (host or emulator client).
-// Enforces real-time match rules (pause, step, time-scale, reset are no-ops) and routes
-// keyboard/gamepad joysticks from RunPage directly to the active match session.
-class MultiplayerRuntimeHost final : public IRuntimeHost {
-    Q_OBJECT
-public:
-    explicit MultiplayerRuntimeHost(MultiplayerPanelModel& owner, QObject* parent = nullptr);
-
-    HostStatus status() const override { return status_; }
-    HostScene scene() const override { return scene_; }
-    std::shared_ptr<const sdk::ISimSnapshot> latestSnapshot() const override;
-    QString startPosition() const override { return {}; }
-
-public slots:
-    void launch() override {}
-    void startSimulation() override {}
-    void stopSimulation() override {}
-    void stop() override;
-    void restart() override {}
-    void resetSimulation() override {}
-    void setStartPosition(const QString&) override {}
-    void setPaused(bool) override {}
-    void stepTicks(int) override {}
-    void setTimeScale(double) override {}
-    void setDriverStation(const wpiemu::sdk::proto::DsState& state) override;
-
-private:
-    friend class MultiplayerPanelModel;
-    void setScene(HostScene scene);
-    void setStatus(const HostStatus& status);
-    void emitSnapshot() { emit snapshotPublished(); }
-    void emitLog(const HostLogLine& line) { emit logLine(line); }
-    void emitSound(const QString& cueId) { emit soundCue(cueId); }
-
-    MultiplayerPanelModel& owner_;
-    HostStatus status_;
-    HostScene scene_;
 };
 
 class MultiplayerPanelModel : public QObject {
@@ -145,7 +104,7 @@ public:
     sdk::RobotStartPose localStartPose() const;
     QString selectedStartOptionId() const { return selectedStartOptionId_; }
     QString setupNotice() const;
-    QString activeGamePluginId() const { return QString::fromStdString(activeGamePluginId_); }
+    QString activeGamePluginId() const { return QString::fromStdString(runtimeHost_->activeGamePluginId()); }
 
     // ---- shared observation --------------------------------------------------------------
     std::vector<MultiplayerRosterRow> roster() const;
@@ -164,34 +123,22 @@ signals:
     void activeChanged(bool active);
 
 private:
-    friend class MultiplayerRuntimeHost;
     QString appVersion() const;
     std::shared_ptr<const sdk::ISimSnapshot> latestSnapshot() const;
-    void setLocalJoysticks(const std::array<sdk::proto::JoystickState, 6>& joysticks);
     sdk::Result<std::unique_ptr<host::MultiplayerRobotBridge>> startLocalRobotBridge(const sdk::RobotConfig& cfg);
-    void rebuildSceneFor(const std::string& gamePluginId, const std::shared_ptr<const sdk::RobotConfig>& localCfg,
-                         sdk::proto::AllianceStation station);
-    void pumpRuntime();
     void teardownRobotBridge();
 
     AppServices& services_;
-    std::unique_ptr<MultiplayerRuntimeHost> runtimeHost_;
+    std::unique_ptr<match_ui::MatchRuntimeAdapter> runtimeHost_;
     std::unique_ptr<host::MultiplayerHost> host_;
     std::unique_ptr<host::MultiplayerClient> client_;
     std::unique_ptr<host::MultiplayerRobotBridge> robotBridge_;
     std::shared_ptr<const sdk::RobotConfig> activeLocalConfig_;
-    std::string activeGamePluginId_;
     QString selectedStartOptionId_;
     QString lastSetupNotice_;
-    bool clientSceneBuilt_ = false;
     bool hostUsesBuiltInRelay_ = false;
     bool clientReady_ = false;
     bool wasActive_ = false;
-    bool lastAllReady_ = false;
-    core::match::MatchPhase lastEmittedPhase_ = core::match::MatchPhase::Lobby;
-    const sdk::ISimSnapshot* lastPublishedSnap_ = nullptr;
-    int uiEmitDivider_ = 0;
-    QTimer pollTimer_;
 };
 
 }  // namespace wpiemu::app

@@ -44,9 +44,10 @@ These are the production dependency rules. Tests may combine modules to verify t
 | `app` | SDK, core, IPC, net, season and plugin aggregators, Qt | Desktop composition, host, editor, run view, and standalone simplified client |
 | `app/contract` | SDK and Qt | Host interface shared by editor, run view, and remote match client |
 | `app/ui` | SDK and Qt | Shared Qt support, including 3D scene helpers and relay address presets |
+| `app/match_ui` | SDK, core, net, `app/host` (`wpiemu_match_runtime`), `app/contract`, `app/ui`, Qt | Shared multiplayer `IRuntimeHost` adapter and match scene derivation |
 | `app/editor` | SDK, Qt, `app/ui` | Editor page |
 | `app/runview` | SDK, Qt, `app/ui`, `app/contract` | Run page and multi-robot 3D scene |
-| `app/client` | SDK, core, net, `app/host` (`wpiemu_match_runtime`), `app/ui`, `app/runview`, `app/contract`, plugin aggregator, Qt | Standalone simplified desktop client (`wpiemu_client`, no robot process or WPILib) |
+| `app/client` | SDK, core, net, `app/host` (`wpiemu_match_runtime`), `app/match_ui`, `app/ui`, `app/runview`, `app/contract`, plugin aggregator, Qt | Standalone simplified desktop client (`wpiemu_client`, no robot process or WPILib) |
 | `relay/` | .NET 9 BCL only | Opaque UDP packet relay, UDP probe CLI, tests, and container image |
 | `infra/relay/` | Azure Bicep | Azure Container Instances templates, parameter files, and drift checks |
 

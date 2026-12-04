@@ -47,7 +47,7 @@ IGNORED_PARTS = {"_deps", ".fetchcontent-cache", ".git", ".github", ".vs", ".ide
 # app/ is split by directory so its internal layering is enforced too (see docs/reference/app.md): the host contract,
 # the shared scene support (ui) and the page libraries link only the SDK (plus Qt and, for pages, ui and the contract);
 # common/host/wizard/shell compose them.
-APP_DIRS = ("common", "host", "shell", "wizard", "editor", "runview", "contract", "ui", "client")
+APP_DIRS = ("common", "host", "match_ui", "shell", "wizard", "editor", "runview", "contract", "ui", "client")
 APP_ALL = {f"app/{d}" for d in APP_DIRS}
 # Qt-free header-only helpers that live in app/common but are shared with the page libraries; they are checked as
 # their own owner (SDK only) and every app layer may include them.
@@ -74,11 +74,12 @@ ALLOWED: dict[str, set[str]] = {
     "app/editor": {"sdk", "app/ui", SHARED_APP},
     "app/runview": {"sdk", "app/contract", "app/ui", SHARED_APP},
     "app/host": {"sdk", "core", "ipc", "net", "plugins"},
-    "app/common": {"sdk", "core", "ipc", "net", "plugins", "app/host", "app/contract", "app/ui", SHARED_APP},
+    "app/match_ui": {"sdk", "core", "net", "app/host", "app/contract", "app/ui"},
+    "app/common": {"sdk", "core", "ipc", "net", "plugins", "app/host", "app/match_ui", "app/contract", "app/ui", SHARED_APP},
     "app/wizard": {"sdk", "core", "ipc", "app/common", "app/contract", "app/ui", SHARED_APP},
-    "app/shell": {"sdk", "core", "ipc", "net", "app/common", "app/contract", "app/editor", "app/runview", "app/ui",
+    "app/shell": {"sdk", "core", "ipc", "net", "app/common", "app/match_ui", "app/contract", "app/editor", "app/runview", "app/ui",
                   "app/wizard", SHARED_APP},
-    "app/client": {"sdk", "core", "net", "plugins", "app/host", "app/ui", "app/runview", "app/contract", SHARED_APP},
+    "app/client": {"sdk", "core", "net", "plugins", "app/host", "app/match_ui", "app/ui", "app/runview", "app/contract", SHARED_APP},
 }
 # Any plugin ("plugins/<name>") may reference only these (plus itself).
 PLUGIN_ALLOWED = {"sdk"}
@@ -135,6 +136,7 @@ TARGET_OWNERS = {
     "wpiemu_app_common": "app/common",
     "wpiemu_app_ui": "app/ui",
     "wpiemu_app_host": "app/host",
+    "wpiemu_app_match_ui": "app/match_ui",
     "wpiemu_match_runtime": "app/host",
     "wpiemu_matchrunner": "app/host",
     "wpiemu_app_editor": "app/editor",

@@ -85,6 +85,8 @@ struct StartPlacement {
 StartPlacement startPlacementFor(const sdk::FieldDescription* field,
                                  const std::optional<sdk::RobotStartPose>& configured = {});
 
+class RobotProcessHost;
+
 class RobotSession {
 public:
     // Validates the config (Run: errors refuse the start; Discovery: reported as warnings), builds the session and
@@ -106,7 +108,7 @@ public:
     sdk::ISimController& controller() { return *runner_; }
     core::runtime::SessionRunner& runner() { return *runner_; }
     const sdk::IGameModule* gameModule() const { return module_; }
-    const std::string& endpoint() const { return endpoint_; }
+    const std::string& endpoint() const;
     int wpilibYear() const { return wpilibYear_; }
     bool coreOnly() const { return module_ == nullptr; }
     const std::vector<sdk::Issue>& configIssues() const { return issues_; }
@@ -118,10 +120,6 @@ public:
     void waitUntilFinished();   // joins the teardown worker
 
 private:
-    class LogQueue;
-    class OutputSink;
-    class QueueLogger;
-
     RobotSession();
     void beginTeardown(bool protocolStop);
     void teardown();
@@ -129,23 +127,15 @@ private:
     void fail(sdk::ProcessState process, sdk::LinkState link, std::string detail);
 
     Options options_;
-    std::unique_ptr<LogQueue> logs_;
-    std::unique_ptr<QueueLogger> logger_;
-    std::unique_ptr<OutputSink> sink_;
+    std::unique_ptr<RobotProcessHost> process_;
     sdk::LatestSnapshotSlot slot_;
     sdk::SoundCueQueue cues_;   // outlives session_: the game state posts into it from the sim thread
     std::unique_ptr<core::runtime::SimulationSession> session_;
     const sdk::IGameModule* module_ = nullptr;
     int wpilibYear_ = 0;
     std::vector<sdk::Issue> issues_;
-    std::string endpoint_;
-
-    core::runtime::MessageInbox inbox_;
-    std::unique_ptr<core::runtime::RobotLinkAcceptor> acceptor_;
     std::unique_ptr<core::runtime::SessionRunner> runner_;
-    std::unique_ptr<core::launcher::RobotLauncher> launcher_;
 
-    std::chrono::steady_clock::time_point startedAt_;
     std::atomic<bool> stopRequested_{false};
     std::atomic<bool> teardownStarted_{false};
     std::atomic<bool> teardownDone_{false};

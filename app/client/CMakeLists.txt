@@ -10,6 +10,7 @@ qt_add_library(wpiemu_app_client STATIC
     client_window.cpp)
 target_include_directories(wpiemu_app_client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(wpiemu_app_client PUBLIC
+    wpiemu_app_match_ui
     wpiemu_match_runtime
     wpiemu_app_runview
     wpiemu_app_ui

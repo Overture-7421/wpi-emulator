@@ -1,11 +1,11 @@
 #pragma once
 
-// IRuntimeHost implementation backed by MultiplayerClient so RunPage renders a live networked
-// 3v3 match (either driving a custom robot.json via local predictive replica, or spectating).
+// IRuntimeHost implementation backed by MultiplayerClient + shared MatchRuntimeAdapter so RunPage
+// renders a live networked 3v3 match (either driving a custom robot.json via local predictive
+// replica, or spectating).
 
 #include <QObject>
 #include <QString>
-#include <QTimer>
 
 #include <array>
 #include <memory>
@@ -14,6 +14,7 @@
 
 #include "contract/runtime_host.h"
 #include "host/multiplayer_client.h"
+#include "match_ui/match_runtime_adapter.h"
 #include "wpiemu/core/match/manual_brain.h"
 #include "wpiemu/sdk/config/robot_config.h"
 #include "wpiemu/sdk/game/plugin_registry.h"
@@ -58,10 +59,10 @@ public:
     std::vector<host::RosterMemberInfo> roster() const;
 
     // ---- IRuntimeHost --------------------------------------------------------------------
-    HostStatus status() const override { return status_; }
-    HostScene scene() const override { return scene_; }
-    std::shared_ptr<const sdk::ISimSnapshot> latestSnapshot() const override;
-    QString startPosition() const override { return {}; }
+    HostStatus status() const override { return adapter_.status(); }
+    HostScene scene() const override { return adapter_.scene(); }
+    std::shared_ptr<const sdk::ISimSnapshot> latestSnapshot() const override { return adapter_.latestSnapshot(); }
+    QString startPosition() const override { return adapter_.startPosition(); }
 
 public slots:
     void launch() override {}
@@ -75,29 +76,17 @@ public slots:
     void setPaused(bool) override {}
     void stepTicks(int) override {}
     void setTimeScale(double) override {}
-    void setDriverStation(const wpiemu::sdk::proto::DsState& state) override;
+    void setDriverStation(const wpiemu::sdk::proto::DsState& state) override { adapter_.setDriverStation(state); }
 
 signals:
     void matchStateChanged();
 
 private:
-    void pollClient();
-    void rebuildSceneForGame(const std::string& gamePluginId);
-
     host::HostMatchRegistries reg_;
     QString appVersion_;
+    match_ui::MatchRuntimeAdapter adapter_;
     std::unique_ptr<host::MultiplayerClient> client_;
-    HostStatus status_;
-    HostScene scene_;
-    std::shared_ptr<const sdk::RobotConfig> localConfig_;
-    std::string activeGamePluginId_;
-    bool sceneBuiltForJoin_ = false;
     bool localReady_ = false;
-    const sdk::ISimSnapshot* lastPublishedSnap_ = nullptr;
-    host::ClientSessionState lastEmittedState_ = host::ClientSessionState::Disconnected;
-    core::match::MatchPhase lastEmittedPhase_ = core::match::MatchPhase::Lobby;
-    int uiEmitDivider_ = 0;
-    QTimer pollTimer_;
 
     // Saved parameters for one-click mid-match rejoin
     bool hasLastJoin_ = false;

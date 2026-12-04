@@ -56,42 +56,27 @@ sdk::RobotConfig makeDefaultSwerveRobot() {
 
 }  // namespace
 
-// ---- MultiplayerRuntimeHost -----------------------------------------------------------------
-
-MultiplayerRuntimeHost::MultiplayerRuntimeHost(MultiplayerPanelModel& owner, QObject* parent)
-    : IRuntimeHost(parent), owner_(owner) {
-    scene_.field = std::make_shared<const sdk::FieldDescription>(sdk::defaultFieldDescription());
-}
-
-std::shared_ptr<const sdk::ISimSnapshot> MultiplayerRuntimeHost::latestSnapshot() const {
-    return owner_.latestSnapshot();
-}
-
-void MultiplayerRuntimeHost::stop() { owner_.stopAll(); }
-
-void MultiplayerRuntimeHost::setDriverStation(const sdk::proto::DsState& state) {
-    owner_.setLocalJoysticks(state.joysticks);
-}
-
-void MultiplayerRuntimeHost::setScene(HostScene scene) {
-    scene_ = std::move(scene);
-    emit sceneChanged();
-}
-
-void MultiplayerRuntimeHost::setStatus(const HostStatus& status) {
-    if (status == status_) return;
-    status_ = status;
-    emit statusChanged();
-}
-
 // ---- MultiplayerPanelModel ------------------------------------------------------------------
 
 MultiplayerPanelModel::MultiplayerPanelModel(AppServices& services, QObject* parent)
-    : QObject(parent),
-      services_(services),
-      runtimeHost_(std::make_unique<MultiplayerRuntimeHost>(*this, this)) {
-    pollTimer_.setInterval(16);  // ~60 Hz live 3D refresh
-    connect(&pollTimer_, &QTimer::timeout, this, &MultiplayerPanelModel::pumpRuntime);
+    : QObject(parent), services_(services) {
+    match_ui::MatchRuntimeAdapter::Config cfg;
+    cfg.plugins = &services_.plugins();
+    cfg.registrar = &services_.pluginRegistrar();
+    cfg.onStop = [this]() { stopAll(); };
+    cfg.onPollExtras = [this]() {
+        if (robotBridge_) {
+            for (const sdk::SessionLogEntry& e : robotBridge_->takeLogs(250)) {
+                runtimeHost_->emitLog(toHostLogLine(e));
+            }
+        }
+    };
+    cfg.hostDetailText = [this]() { return hostStatusText(); };
+    cfg.clientDetailText = [this]() { return clientStatusText(); };
+    cfg.steadyEmitDivider = 10;
+    runtimeHost_ = std::make_unique<match_ui::MatchRuntimeAdapter>(std::move(cfg), this);
+    connect(runtimeHost_.get(), &match_ui::MatchRuntimeAdapter::matchStateChanged, this,
+            &MultiplayerPanelModel::changed);
 }
 
 MultiplayerPanelModel::~MultiplayerPanelModel() { stopAll(); }
@@ -175,28 +160,6 @@ sdk::Result<std::unique_ptr<host::MultiplayerRobotBridge>> MultiplayerPanelModel
     return host::MultiplayerRobotBridge::launchProject(reg, cfg, std::move(opts));
 }
 
-void MultiplayerPanelModel::rebuildSceneFor(const std::string& gamePluginId,
-                                            const std::shared_ptr<const sdk::RobotConfig>& localCfg,
-                                            sdk::proto::AllianceStation station) {
-    sdk::IGameModule* mod = !gamePluginId.empty() ? services_.plugins().find(gamePluginId) : nullptr;
-    if (mod != nullptr) (void)services_.pluginRegistrar().ensureRegistered(*mod);
-
-    HostProject proj;
-    proj.config = localCfg;
-    proj.game = mod;
-    proj.defaultStation = station;
-    HostScene next = makeHostScene(proj);
-    if (mod != nullptr) {
-        auto tmpWorld = core::physics::createBox3dWorld();
-        if (auto f = mod->createField(*tmpWorld); f) {
-            next.field = std::make_shared<const sdk::FieldDescription>(f.value()->description());
-        }
-    }
-    if (!next.field) next.field = std::make_shared<const sdk::FieldDescription>(sdk::defaultFieldDescription());
-    activeGamePluginId_ = gamePluginId;
-    runtimeHost_->setScene(std::move(next));
-}
-
 void MultiplayerPanelModel::teardownRobotBridge() {
     if (host_) host_->setLocalRobotHook({});
     if (client_) client_->setLocalRobotHook({});
@@ -263,10 +226,9 @@ sdk::Status MultiplayerPanelModel::startHosting(const QString& displayName, bool
     robotBridge_ = std::move(bridge);
     if (robotBridge_) host_->setLocalRobotHook(robotBridge_->makeHook());
 
-    rebuildSceneFor(gamePluginId.toStdString(), activeLocalConfig_, sdk::proto::stationOf(hostAlliance, 1));
     host_->startLoop();
-    pollTimer_.start();
-    pumpRuntime();
+    runtimeHost_->bindHost(host_.get(), gamePluginId.toStdString(), activeLocalConfig_,
+                           sdk::proto::stationOf(hostAlliance, 1));
 
     if (!wasActive_) {
         wasActive_ = true;
@@ -278,6 +240,7 @@ sdk::Status MultiplayerPanelModel::startHosting(const QString& displayName, bool
 
 void MultiplayerPanelModel::stopHosting() {
     if (!host_) return;
+    if (!client_) runtimeHost_->clearSession();
     host_->stopLoop();
     teardownRobotBridge();
     host_.reset();
@@ -286,8 +249,6 @@ void MultiplayerPanelModel::stopHosting() {
         activeLocalConfig_.reset();
         selectedStartOptionId_.clear();
         lastSetupNotice_.clear();
-        pollTimer_.stop();
-        runtimeHost_->setStatus(HostStatus{});
         if (wasActive_) {
             wasActive_ = false;
             emit activeChanged(false);
@@ -429,7 +390,6 @@ sdk::Status MultiplayerPanelModel::joinAsEmulator(const QString& roomCodeOrUri, 
     }
 
     clientReady_ = false;
-    clientSceneBuilt_ = false;
     activeLocalConfig_ = std::make_shared<const sdk::RobotConfig>(robotConfig);
     selectedStartOptionId_ = preferredStartPose ? startOptionId : QString();
     lastSetupNotice_.clear();
@@ -437,10 +397,8 @@ sdk::Status MultiplayerPanelModel::joinAsEmulator(const QString& roomCodeOrUri, 
     robotBridge_ = std::move(bridge);
     if (robotBridge_) client_->setLocalRobotHook(robotBridge_->makeHook());
 
-    rebuildSceneFor({}, activeLocalConfig_, sdk::proto::stationOf(preferredAlliance, 1));
     client_->startLoop();
-    pollTimer_.start();
-    pumpRuntime();
+    runtimeHost_->bindClient(client_.get(), activeLocalConfig_, sdk::proto::stationOf(preferredAlliance, 1), true);
 
     if (!wasActive_) {
         wasActive_ = true;
@@ -452,17 +410,15 @@ sdk::Status MultiplayerPanelModel::joinAsEmulator(const QString& roomCodeOrUri, 
 
 void MultiplayerPanelModel::leaveMatch() {
     if (!client_) return;
+    if (!host_) runtimeHost_->clearSession();
     client_->stopLoop();
     teardownRobotBridge();
     client_.reset();
     clientReady_ = false;
-    clientSceneBuilt_ = false;
     if (!host_) {
         activeLocalConfig_.reset();
         selectedStartOptionId_.clear();
         lastSetupNotice_.clear();
-        pollTimer_.stop();
-        runtimeHost_->setStatus(HostStatus{});
         if (wasActive_) {
             wasActive_ = false;
             emit activeChanged(false);
@@ -642,79 +598,7 @@ QString MultiplayerPanelModel::localRobotStatusText() const {
 }
 
 std::shared_ptr<const sdk::ISimSnapshot> MultiplayerPanelModel::latestSnapshot() const {
-    if (host_) return host_->latestSnapshot();
-    if (client_) return client_->latestSnapshot();
-    return nullptr;
-}
-
-void MultiplayerPanelModel::setLocalJoysticks(const std::array<sdk::proto::JoystickState, 6>& joysticks) {
-    if (host_) host_->setHostJoysticks(joysticks);
-    if (client_) client_->setJoysticks(joysticks);
-}
-
-void MultiplayerPanelModel::pumpRuntime() {
-    if (robotBridge_) {
-        for (const sdk::SessionLogEntry& e : robotBridge_->takeLogs(250)) {
-            runtimeHost_->emitLog(toHostLogLine(e));
-        }
-    }
-
-    if (host_) {
-        for (const sdk::SoundCue& cue : host_->takeSoundCues()) {
-            runtimeHost_->emitSound(QString::fromStdString(cue.id));
-        }
-        HostStatus st;
-        st.process = sdk::ProcessState::Running;
-        st.link = host_->linkState() == net::LinkState::Ready ? sdk::LinkState::Connected : sdk::LinkState::Connecting;
-        st.programStarted = true;
-        st.simulating = true;
-        st.detail = hostStatusText();
-        runtimeHost_->setStatus(st);
-        const auto snap = host_->latestSnapshot();
-        if (snap && snap.get() != lastPublishedSnap_) {
-            lastPublishedSnap_ = snap.get();
-            runtimeHost_->emitSnapshot();
-        }
-    } else if (client_) {
-        for (const sdk::SoundCue& cue : client_->takeSoundCues()) {
-            runtimeHost_->emitSound(QString::fromStdString(cue.id));
-        }
-        const auto cstate = client_->sessionState();
-        HostStatus st;
-        st.process = sdk::ProcessState::Running;
-        st.programStarted = true;
-        st.simulating = true;
-        if (cstate == host::ClientSessionState::Joined) {
-            st.link = sdk::LinkState::Connected;
-            st.detail = clientStatusText();
-            if (!clientSceneBuilt_ || client_->gamePluginId() != activeGamePluginId_) {
-                clientSceneBuilt_ = true;
-                rebuildSceneFor(client_->gamePluginId(), activeLocalConfig_, client_->assignedStation());
-            }
-        } else if (cstate == host::ClientSessionState::Rejected || cstate == host::ClientSessionState::Disconnected) {
-            st.link = sdk::LinkState::Disconnected;
-            st.detail = clientStatusText();
-        } else {
-            st.link = sdk::LinkState::Connecting;
-            st.detail = clientStatusText();
-        }
-        runtimeHost_->setStatus(st);
-        const auto snap = client_->latestSnapshot();
-        if (snap && snap.get() != lastPublishedSnap_) {
-            lastPublishedSnap_ = snap.get();
-            runtimeHost_->emitSnapshot();
-        }
-    }
-
-    const bool curReady = allPlayersReady();
-    const auto curPhase = matchPhase();
-    const bool stateChanged = (curReady != lastAllReady_) || (curPhase != lastEmittedPhase_);
-    if (stateChanged || ++uiEmitDivider_ >= 10) {  // immediate on ready/phase change, ~6 Hz steady-state refresh
-        lastAllReady_ = curReady;
-        lastEmittedPhase_ = curPhase;
-        uiEmitDivider_ = 0;
-        emit changed();
-    }
+    return runtimeHost_->latestSnapshot();
 }
 
 }  // namespace wpiemu::app

@@ -10,6 +10,7 @@ wpiemu_target_defaults(wpiemu_match_runtime)
 # Qt-free orchestration of one robot run (config -> session -> IPC -> launcher). Linked by the Qt shell
 # (RealRuntimeHost) and by the opt-in end-to-end test; contains no widgets and no season knowledge.
 add_library(wpiemu_app_host STATIC
+    robot_process_host.cpp
     robot_session.cpp
     multiplayer_robot_bridge.cpp)
 target_include_directories(wpiemu_app_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
