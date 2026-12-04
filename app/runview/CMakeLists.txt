@@ -26,6 +26,8 @@ set(WPIEMU_RUNVIEW_SOURCES
     sdl_gamepad_provider.cpp
     joystick_manager.cpp
     driver_station_model.cpp
+    enable_switch.cpp
+    ui_density.cpp
     status_chip.cpp
     console_panel.cpp
     joystick_editor.cpp

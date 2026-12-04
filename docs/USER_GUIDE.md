@@ -151,8 +151,8 @@ Switch between **Editor** and **Run** with the page tabs (`Ctrl+1` / `Ctrl+2`). 
 starts simulation when the robot is ready. Use the built-in **Driver Station**, not the real
 Driver Station application:
 
-- Select **Auto**, **Teleop**, or **Test** while disabled; click the large toggle, captioned
-  **Enabled** even while disabled, to run that mode. **Practice** runs autonomous,
+- Select **Auto**, **Teleop**, or **Test** while disabled; flip the **DISABLED / ENABLED**
+  switch to run that mode. **Practice** runs autonomous,
   a disabled gap, then teleop on a match clock.
   Practice defaults are 20 seconds autonomous, 3 seconds gap, and 140 seconds teleop; adjust
   them in **Driver Station settings > Setup**.

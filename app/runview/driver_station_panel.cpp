@@ -98,10 +98,8 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
         " border-radius: 6px; padding: 4px 8px; font-weight: 600; }"));
     remoteBanner_->hide();
 
-    enable_ = new QPushButton(tr("Enable"), this);
-    enable_->setCheckable(true);
-    enable_->setMinimumHeight(56);
-    enable_->setStyleSheet(bigButtonStyle(toneColor(Tone::Success)));
+    enable_ = new EnableSwitch(this);
+    enable_->setMinimumHeight(48);
     eStop_ = new QPushButton(tr("EMERGENCY STOP"), this);
     eStop_->setMinimumHeight(34);
     eStop_->setStyleSheet(QStringLiteral("QPushButton { background: #b3261e; color: white; font-weight: bold; border-radius: 6px; }"
@@ -304,7 +302,7 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
     addAction(eStopAction_);
 
     // ---- wiring (widgets -> model) ----
-    connect(enable_, &QPushButton::clicked, this, [this] {
+    connect(enable_, &QAbstractButton::clicked, this, [this] {
         if (presentation_ == DriverStationPresentation::MultiplayerHost) {
             if (remoteState_.phaseName == QLatin1String("Ended")) {
                 emit hostReturnToLobbyRequested();
@@ -465,8 +463,10 @@ void DriverStationPanel::refresh() {
 
     if (presentation_ == DriverStationPresentation::Solo) {
         const bool enabled = model_.enabled();
+        enable_->setKind(EnableSwitch::Kind::Switch);
+        enable_->setLocked(model_.eStopped());
         enable_->setChecked(enabled);
-        enable_->setText(tr("Enabled"));
+        enable_->setText(enabled ? tr("ENABLED") : tr("DISABLED"));
         enable_->setToolTip(enabled ? tr("Disable the robot immediately") : tr("Enable the robot in the selected mode"));
         enable_->setEnabled(model_.canEnable() || enabled);
         eStop_->setText(model_.eStopped() ? tr("E-STOPPED") : tr("EMERGENCY STOP"));
@@ -494,7 +494,7 @@ void DriverStationPanel::refresh() {
                 : (phase == QLatin1String("Ended")
                        ? tr("Hosting Remote Match • %1 • Match Ended").arg(station)
                        : (!isPractice
-                              ? tr("Hosting Remote Match • %1 • %2 mode — click Enable").arg(station, modeLabel(hostSelectedMode_))
+                              ? tr("Hosting Remote Match • %1 • %2 mode — toggle Enable").arg(station, modeLabel(hostSelectedMode_))
                               : (remoteState_.allPlayersReady
                                      ? tr("Hosting Remote Match • %1 • All players ready — click Start Match").arg(station)
                                      : tr("Hosting Remote Match • %1 • Waiting for all players to Ready up").arg(station)))));
@@ -502,22 +502,27 @@ void DriverStationPanel::refresh() {
         for (int i = 0; i < 4; ++i) modeButtons_[i]->setEnabled(canSwitchMode);
         modeButtons_[std::clamp(static_cast<int>(hostSelectedMode_), 0, 3)]->setChecked(true);
 
+        enable_->setLocked(false);
         if (remoteState_.isFreePlay) {
+            enable_->setKind(EnableSwitch::Kind::Switch);
             enable_->setChecked(true);
             enable_->setText(tr("Disable (%1)").arg(phase));
             enable_->setEnabled(true);
             enable_->setToolTip(tr("Disable all robots and return to the Lobby (Enter)."));
         } else if (remoteState_.matchActive) {
+            enable_->setKind(EnableSwitch::Kind::Action);
             enable_->setChecked(true);
             enable_->setText(tr("Match Running (%1)").arg(phase));
             enable_->setEnabled(false);
             enable_->setToolTip(tr("The remote Practice match is in progress. Use E-STOP MATCH to abort."));
         } else if (phase == QLatin1String("Ended")) {
+            enable_->setKind(EnableSwitch::Kind::Action);
             enable_->setChecked(false);
             enable_->setText(tr("Return to Lobby"));
             enable_->setEnabled(true);
             enable_->setToolTip(tr("Reset the field and return all players to the Lobby for another match."));
         } else if (isPractice) {
+            enable_->setKind(EnableSwitch::Kind::Action);
             enable_->setChecked(false);
             enable_->setText(tr("Start Match"));
             enable_->setEnabled(remoteState_.allPlayersReady);
@@ -525,6 +530,7 @@ void DriverStationPanel::refresh() {
                                     ? tr("Start the remote Practice match (Countdown → Auto → Teleop)")
                                     : tr("Waiting for all connected players to click Ready"));
         } else {
+            enable_->setKind(EnableSwitch::Kind::Switch);
             enable_->setChecked(false);
             enable_->setText(tr("Enable (%1)").arg(modeLabel(hostSelectedMode_)));
             enable_->setEnabled(true);
@@ -552,6 +558,8 @@ void DriverStationPanel::refresh() {
                 : DsMode::Practice;
         modeButtons_[static_cast<int>(shownMode)]->setChecked(true);
 
+        enable_->setKind(EnableSwitch::Kind::Switch);
+        enable_->setLocked(false);
         enable_->setChecked(remoteState_.robotEnabled);
         enable_->setText(remoteState_.robotEnabled ? tr("Enabled by Host (%1)").arg(phase)
                                                    : tr("Controlled by Host (%1)").arg(phase));

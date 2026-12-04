@@ -3,6 +3,7 @@
 #include <QWidget>
 
 #include "driver_station_model.h"
+#include "enable_switch.h"
 #include "joystick_manager.h"
 #include "sim_stats.h"
 
@@ -60,7 +61,8 @@ public:
     QAction* disableAction() const { return disableAction_; }
     QAction* eStopAction() const { return eStopAction_; }
     JoystickEditor* joystickEditor() const { return editor_; }
-    QPushButton* enableButton() const { return enable_; }
+    QAbstractButton* enableButton() const { return enable_; }
+    EnableSwitch* enableSwitch() const { return enable_; }
     QPushButton* eStopButton() const { return eStop_; }
     QPushButton* readyButton() const { return readyButton_; }
     QPushButton* controlsButton() const { return controlsButton_; }
@@ -109,7 +111,7 @@ private:
     QPushButton* controlsButton_ = nullptr;
     QFrame* statsFrame_ = nullptr;
 
-    QPushButton* enable_;
+    EnableSwitch* enable_;
     QPushButton* eStop_;
     QPushButton* modeButtons_[4];
     QRadioButton* redAlliance_;
