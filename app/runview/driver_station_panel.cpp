@@ -2,24 +2,17 @@
 
 #include <QAction>
 #include <QButtonGroup>
-#include <QCheckBox>
 #include <QDialog>
-#include <QComboBox>
-#include <QDoubleSpinBox>
-#include <QFontDatabase>
-#include <QFormLayout>
-#include <QFrame>
-#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLineEdit>
+#include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPushButton>
-#include <QRadioButton>
+#include <QResizeEvent>
+#include <QSignalBlocker>
 #include <QStyle>
-#include <QTabWidget>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -30,11 +23,44 @@
 #include "hud_model.h"
 #include "joystick_editor.h"
 #include "status_chip.h"
-#include "ui/widget_support.h"
 #include "wpiemu/sdk/core/units.h"
 
 namespace wpiemu::app::runview {
 namespace {
+
+constexpr int kHideChipsWidth = 880;
+constexpr int kHideBannerWidth = 740;
+
+// Single-line QLabel that keeps the full string in text() (for tooltips and tests)
+// while painting an elided string so it never expands or wraps the single-row bar.
+class ElidedBannerLabel final : public QLabel {
+public:
+    explicit ElidedBannerLabel(QWidget* parent = nullptr) : QLabel(parent) {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        setMinimumWidth(0);
+    }
+
+    QSize sizeHint() const override { return {120, QLabel::sizeHint().height()}; }
+    QSize minimumSizeHint() const override { return {0, QLabel::minimumSizeHint().height()}; }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRect r = rect().adjusted(0, 1, 0, -1);
+        p.setPen(QPen(QColor(79, 140, 255, 140), 1.0));
+        p.setBrush(QColor(59, 111, 182, 42));
+        p.drawRoundedRect(r, 6, 6);
+
+        QFont f = font();
+        f.setWeight(QFont::DemiBold);
+        p.setFont(f);
+        p.setPen(palette().color(QPalette::WindowText));
+        const QRect textRect = r.adjusted(8, 0, -8, 0);
+        const QString elided = p.fontMetrics().elidedText(text(), Qt::ElideRight, std::max(0, textRect.width()));
+        p.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, elided);
+    }
+};
 
 QIcon cogIcon(const QColor& color) {
     const qreal dpr = 2.0;
@@ -49,11 +75,11 @@ QIcon cogIcon(const QColor& color) {
     QPainterPath gear;
     constexpr int kTeeth = 8;
     for (int i = 0; i < kTeeth * 2; ++i) {
-        // Alternate outer/inner radius with a short flat on each tooth.
         const double r = (i % 2 == 0) ? 9.0 : 6.6;
         const double a0 = (i - 0.35) * sdk::kPi / kTeeth, a1 = (i + 0.35) * sdk::kPi / kTeeth;
         const QPointF p0(r * std::cos(a0), r * std::sin(a0)), p1(r * std::cos(a1), r * std::sin(a1));
-        if (i == 0) gear.moveTo(p0); else gear.lineTo(p0);
+        if (i == 0) gear.moveTo(p0);
+        else gear.lineTo(p0);
         gear.lineTo(p1);
     }
     gear.closeSubpath();
@@ -63,10 +89,39 @@ QIcon cogIcon(const QColor& color) {
     return QIcon(pm);
 }
 
-QString bigButtonStyle(const QColor& c) {
+QIcon chevronDownIcon(const QColor& color) {
+    const qreal dpr = 2.0;
+    QPixmap pm(QSize(18, 18) * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(color, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    QPainterPath path;
+    path.moveTo(4.0, 6.5);
+    path.lineTo(9.0, 11.5);
+    path.lineTo(14.0, 6.5);
+    p.drawPath(path);
+    return QIcon(pm);
+}
+
+QIcon drawerIcon(const QColor& color) {
+    const qreal dpr = 2.0;
+    QPixmap pm(QSize(18, 18) * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawRoundedRect(QRectF(2.5, 3.0, 13.0, 12.0), 2.0, 2.0);
+    p.drawLine(QPointF(2.5, 10.5), QPointF(15.5, 10.5));
+    return QIcon(pm);
+}
+
+QString readyButtonStyle(const QColor& c) {
     return QStringLiteral(
-               "QPushButton { background: rgba(%1,%2,%3,30); border: 2px solid rgb(%1,%2,%3); border-radius: 8px; font-weight: bold;"
-               " font-size: 15px; padding: 6px; }"
+               "QPushButton { background: rgba(%1,%2,%3,30); border: 2px solid rgb(%1,%2,%3); border-radius: 6px; font-weight: bold;"
+               " padding: 2px 10px; }"
                "QPushButton:hover { background: rgba(%1,%2,%3,70); }"
                "QPushButton:checked { background: rgb(%1,%2,%3); color: white; }"
                "QPushButton:disabled { border-color: rgba(%1,%2,%3,70); background: transparent; }")
@@ -80,33 +135,18 @@ QString bigButtonStyle(const QColor& c) {
 DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManager& joysticks, QWidget* parent)
     : QWidget(parent), model_(model), joysticks_(joysticks) {
     setObjectName(QStringLiteral("runview.driverStation"));
-
-    titleLabel_ = new QLabel(tr("Driver Station"), this);
-    QFont bold = titleLabel_->font();
-    bold.setBold(true);
-    bold.setPointSizeF(bold.pointSizeF() * 1.15);
-    titleLabel_->setFont(bold);
-    robotChip_ = new StatusChip(this);
-    joystickChip_ = new StatusChip(this);
-
-    remoteBanner_ = new QLabel(this);
-    remoteBanner_->setObjectName(QStringLiteral("runview.dsRemoteBanner"));
-    remoteBanner_->setWordWrap(true);
-    remoteBanner_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
-    remoteBanner_->setStyleSheet(QStringLiteral(
-        "QLabel { background: rgba(59,111,182,42); border: 1px solid rgba(79,140,255,140);"
-        " border-radius: 6px; padding: 4px 8px; font-weight: 600; }"));
-    remoteBanner_->hide();
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
     enable_ = new EnableSwitch(this);
-    enable_->setMinimumHeight(48);
-    eStop_ = new QPushButton(tr("EMERGENCY STOP"), this);
-    eStop_->setMinimumHeight(34);
-    eStop_->setStyleSheet(QStringLiteral("QPushButton { background: #b3261e; color: white; font-weight: bold; border-radius: 6px; }"
-                                         "QPushButton:hover { background: #d3342b; }"
-                                         "QPushButton:disabled { background: #5c2a27; color: #aaa; }"));
 
-    // Mode selector: Auto / Teleop / Practice / Test. Practice runs auto -> gap -> teleop on Enable.
+    eStop_ = new QPushButton(tr("E-STOP"), this);
+    eStop_->setObjectName(QStringLiteral("runview.eStopButton"));
+    eStop_->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+    eStop_->setStyleSheet(QStringLiteral(
+        "QPushButton { background: #b3261e; color: white; font-weight: bold; border-radius: 6px; padding: 2px 10px; }"
+        "QPushButton:hover { background: #d3342b; }"
+        "QPushButton:disabled { background: #5c2a27; color: #aaa; }"));
+
     auto* modeGroup = new QButtonGroup(this);
     modeGroup->setExclusive(true);
     struct ModeInfo {
@@ -121,176 +161,105 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
         {DsMode::Test, QT_TR_NOOP("Test"), QT_TR_NOOP("Test mode: Enable runs until you disable")},
     };
     modeRowWidget_ = new QWidget(this);
-    modeRowWidget_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    modeRowWidget_->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     auto* modeRow = new QHBoxLayout(modeRowWidget_);
     modeRow->setContentsMargins(0, 0, 0, 0);
-    modeRow->setSpacing(4);
+    modeRow->setSpacing(3);
     for (int i = 0; i < 4; ++i) {
         modeButtons_[i] = new QPushButton(tr(modes[i].name), modeRowWidget_);
         modeButtons_[i]->setCheckable(true);
-        modeButtons_[i]->setMinimumHeight(30);
-        // The app theme has no checked state for push buttons, so the selected mode needs its own highlight.
-        // During a Practice match the segment that is running right now is marked "live" (green).
-        modeButtons_[i]->setStyleSheet(QStringLiteral("QPushButton:checked { background: palette(highlight); color: palette(highlighted-text); font-weight: 600; }"
-                                                      "QPushButton[live=\"true\"] { background: #2e9e5b; color: white; font-weight: 600; border-color: #2e9e5b; }"));
+        modeButtons_[i]->setStyleSheet(QStringLiteral(
+            "QPushButton { padding: 2px 8px; }"
+            "QPushButton:checked { background: palette(highlight); color: palette(highlighted-text); font-weight: 600; }"
+            "QPushButton[live=\"true\"] { background: #2e9e5b; color: white; font-weight: 600; border-color: #2e9e5b; }"));
         modeButtons_[i]->setToolTip(tr(modes[i].tip));
         modeGroup->addButton(modeButtons_[i], static_cast<int>(modes[i].mode));
-        modeRow->addWidget(modeButtons_[i], 1);
+        modeRow->addWidget(modeButtons_[i]);
     }
 
-    settingsButton_ = new QToolButton(this);
-    settingsButton_->setObjectName(QStringLiteral("runview.dsSettingsButton"));
-    settingsButton_->setIcon(cogIcon(palette().color(QPalette::WindowText)));
-    settingsButton_->setIconSize(QSize(20, 20));
-    settingsButton_->setAutoRaise(true);
-    settingsButton_->setCursor(Qt::PointingHandCursor);
-    settingsButton_->setToolTip(tr("Driver Station settings: alliance, station, game message, Practice timings and joysticks"));
-    settingsButton_->setAccessibleName(tr("Driver Station settings"));
-
-    enable_->setMinimumHeight(48);
-    eStop_->setMinimumHeight(48);
-    bigRowWidget_ = new QWidget(this);
-    bigRowWidget_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    bigRowWidget_->setMinimumHeight(48);
-    auto* bigRow = new QHBoxLayout(bigRowWidget_);
-    bigRow->setContentsMargins(0, 0, 0, 0);
-    bigRow->addWidget(enable_, 3);
-    bigRow->addWidget(eStop_, 2);
-
-    // Multiplayer client row (Ready toggle + Joysticks/Controls shortcut)
     clientRowWidget_ = new QWidget(this);
-    clientRowWidget_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    clientRowWidget_->setMinimumHeight(36);
+    clientRowWidget_->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     auto* clientRow = new QHBoxLayout(clientRowWidget_);
     clientRow->setContentsMargins(0, 0, 0, 0);
-    clientRow->setSpacing(8);
+    clientRow->setSpacing(6);
     readyButton_ = new QPushButton(tr("Ready"), clientRowWidget_);
     readyButton_->setObjectName(QStringLiteral("runview.dsReadyButton"));
     readyButton_->setCheckable(true);
-    readyButton_->setMinimumHeight(36);
-    readyButton_->setStyleSheet(bigButtonStyle(toneColor(Tone::Success)));
-    controlsButton_ = new QPushButton(tr("Controls / Joysticks…"), clientRowWidget_);
+    readyButton_->setStyleSheet(readyButtonStyle(toneColor(Tone::Success)));
+    controlsButton_ = new QPushButton(tr("Controls…"), clientRowWidget_);
     controlsButton_->setObjectName(QStringLiteral("runview.dsControlsButton"));
-    controlsButton_->setMinimumHeight(36);
-    clientRow->addWidget(readyButton_, 2);
-    clientRow->addWidget(controlsButton_, 1);
+    clientRow->addWidget(readyButton_);
+    clientRow->addWidget(controlsButton_);
     clientRowWidget_->hide();
 
-    auto* head = new QHBoxLayout;
-    head->addWidget(titleLabel_);
-    head->addStretch(1);
-    head->setSpacing(6);
-    head->addWidget(robotChip_);
-    head->addWidget(joystickChip_);
-    head->addWidget(settingsButton_);
+    remoteBanner_ = new ElidedBannerLabel(this);
+    remoteBanner_->setObjectName(QStringLiteral("runview.dsRemoteBanner"));
+    remoteBanner_->hide();
 
-    // ---- Setup tab ----
-    redAlliance_ = new QRadioButton(tr("Red"), this);
-    blueAlliance_ = new QRadioButton(tr("Blue"), this);
-    redAlliance_->setStyleSheet(QStringLiteral("QRadioButton { color: #e5484d; font-weight: bold; }"));
-    blueAlliance_->setStyleSheet(QStringLiteral("QRadioButton { color: #4f8cff; font-weight: bold; }"));
-    station_ = ui::quietWheel(new QComboBox(this));
-    for (int s = 1; s <= 3; ++s) station_->addItem(tr("Station %1").arg(s), s);
-    auto* allianceRow = new QHBoxLayout;
-    allianceRow->addWidget(redAlliance_);
-    allianceRow->addWidget(blueAlliance_);
-    allianceRow->addWidget(station_, 1);
+    robotChip_ = new StatusChip(this);
+    joystickChip_ = new StatusChip(this);
 
-    message_ = new QLineEdit(this);
-    message_->setPlaceholderText(tr("Game-specific message (e.g. field data)"));
-    message_->setClearButtonEnabled(true);
-    message_->setMaxLength(64);
+    matchMenu_ = new QMenu(this);
+    matchMenu_->setObjectName(QStringLiteral("runview.matchMenu"));
+    matchMenuButton_ = new QToolButton(this);
+    matchMenuButton_->setObjectName(QStringLiteral("runview.matchMenuButton"));
+    matchMenuButton_->setText(tr("Match"));
+    matchMenuButton_->setPopupMode(QToolButton::InstantPopup);
+    matchMenuButton_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    matchMenuButton_->setMenu(matchMenu_);
+    matchMenuButton_->setCursor(Qt::PointingHandCursor);
+    matchMenuButton_->hide();
 
-    auto makeSeconds = [this](const SecondsRange& range) {
-        auto* box = ui::quietWheel(new QDoubleSpinBox(this));
-        box->setRange(range.min, range.max);
-        box->setDecimals(0);
-        box->setSuffix(tr(" s"));
-        return box;
-    };
-    autoSeconds_ = makeSeconds(kAutoSecondsRange);
-    gapSeconds_ = makeSeconds(kGapSecondsRange);
-    teleopSeconds_ = makeSeconds(kTeleopSecondsRange);
+    const QColor iconColor = palette().color(QPalette::WindowText);
+    drawerButton_ = new QToolButton(this);
+    drawerButton_->setObjectName(QStringLiteral("runview.drawerToggleButton"));
+    drawerButton_->setIcon(drawerIcon(iconColor));
+    drawerButton_->setIconSize(QSize(18, 18));
+    drawerButton_->setCheckable(true);
+    drawerButton_->setAutoRaise(true);
+    drawerButton_->setCursor(Qt::PointingHandCursor);
+    drawerButton_->setToolTip(tr("Show or hide the drawer (Console, Stats, Setup) (Ctrl+J)"));
+    drawerButton_->setAccessibleName(tr("Toggle drawer"));
 
-    auto* setupTab = new QWidget(this);
-    auto* form = new QFormLayout;
-    form->setLabelAlignment(Qt::AlignLeft);
-    form->addRow(tr("Alliance"), allianceRow);
-    form->addRow(tr("Game message"), message_);
+    settingsButton_ = new QToolButton(this);
+    settingsButton_->setObjectName(QStringLiteral("runview.dsSettingsButton"));
+    settingsButton_->setIcon(cogIcon(iconColor));
+    settingsButton_->setIconSize(QSize(18, 18));
+    settingsButton_->setAutoRaise(true);
+    settingsButton_->setCursor(Qt::PointingHandCursor);
+    settingsButton_->setToolTip(tr("Joysticks and keyboard bindings"));
+    settingsButton_->setAccessibleName(tr("Joysticks"));
 
-    auto* practiceBox = new QGroupBox(tr("Practice match"), this);
-    practiceBox->setObjectName(QStringLiteral("runview.dsPracticeGroup"));
-    auto* practiceForm = new QFormLayout(practiceBox);
-    practiceForm->setLabelAlignment(Qt::AlignLeft);
-    practiceForm->addRow(tr("Autonomous"), autoSeconds_);
-    practiceForm->addRow(tr("Gap"), gapSeconds_);
-    practiceForm->addRow(tr("Teleop"), teleopSeconds_);
-    auto* setupLayout = new QVBoxLayout(setupTab);
-    setupLayout->addLayout(form);
-    setupLayout->addWidget(practiceBox);
-    setupLayout->addStretch(1);
+    hideButton_ = new QToolButton(this);
+    hideButton_->setObjectName(QStringLiteral("runview.dsHideButton"));
+    hideButton_->setIcon(chevronDownIcon(iconColor));
+    hideButton_->setIconSize(QSize(16, 16));
+    hideButton_->setAutoRaise(true);
+    hideButton_->setCursor(Qt::PointingHandCursor);
+    hideButton_->setToolTip(tr("Hide Driver Station bar (Ctrl+D)"));
+    hideButton_->setAccessibleName(tr("Hide Driver Station bar"));
 
     editor_ = new JoystickEditor(joysticks_, this);
     settingsDialog_ = new QDialog(this);
     settingsDialog_->setObjectName(QStringLiteral("runview.dsSettings"));
-    settingsDialog_->setWindowTitle(tr("Driver Station settings"));
-    tabs_ = new QTabWidget(settingsDialog_);
-    tabs_->addTab(setupTab, tr("Setup"));
-    tabs_->addTab(editor_, tr("Joysticks"));
+    settingsDialog_->setWindowTitle(tr("Driver Station — Joysticks"));
     auto* dialogLayout = new QVBoxLayout(settingsDialog_);
-    dialogLayout->addWidget(tabs_);
-    settingsDialog_->resize(560, 600);
-    connect(settingsButton_, &QToolButton::clicked, this, [this] {
-        showSettings(presentation_ == DriverStationPresentation::Solo ? 0 : 1);
-    });
+    dialogLayout->addWidget(editor_);
+    settingsDialog_->resize(560, 560);
 
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(10, 6, 10, 6);
-    layout->setSpacing(6);
-    layout->addLayout(head);
-    layout->addWidget(remoteBanner_);
-    layout->addWidget(modeRowWidget_);
-    layout->addWidget(bigRowWidget_);
-    layout->addWidget(clientRowWidget_);
-
-    // Simulation stats: a distinct, framed group below the Enable / E-STOP row.
-    statsFrame_ = new QFrame(this);
-    auto* statsFrame = statsFrame_;
-    statsFrame->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    statsFrame->setObjectName(QStringLiteral("runview.dsStats"));
-    statsFrame->setProperty("statsGroup", true);
-    statsFrame->setStyleSheet(QStringLiteral("QFrame[statsGroup=\"true\"] { background: palette(base); border: 1px solid palette(mid); border-radius: 6px; }"
-                                             "QFrame[statsGroup=\"true\"] QLabel { border: none; background: transparent; }"));
-    auto* statsRow = new QHBoxLayout(statsFrame);
-    statsRow->setContentsMargins(10, 4, 10, 4);
-    statsRow->setSpacing(6);
-    struct StatInfo {
-        const char* caption;
-        const char* tip;
-    };
-    const StatInfo stats[6] = {
-        {QT_TR_NOOP("Sim time"), QT_TR_NOOP("Simulated time")},
-        {QT_TR_NOOP("Tick rate"), QT_TR_NOOP("Simulation ticks per second")},
-        {QT_TR_NOOP("Speed"), QT_TR_NOOP("Simulation speed relative to real time")},
-        {QT_TR_NOOP("Battery"), QT_TR_NOOP("Simulated battery voltage")},
-        {QT_TR_NOOP("Physics"), QT_TR_NOOP("Physics step time")},
-        {QT_TR_NOOP("Entities"), QT_TR_NOOP("Instanced entities (game pieces)")},
-    };
-    const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    for (int i = 0; i < 6; ++i) {
-        auto* cell = new QVBoxLayout;
-        cell->setSpacing(0);
-        auto* caption = ui::captionLabel(tr(stats[i].caption), statsFrame);
-        statValues_[i] = new QLabel(QStringLiteral("—"), statsFrame);
-        statValues_[i]->setFont(mono);
-        cell->addWidget(caption);
-        cell->addWidget(statValues_[i]);
-        statsRow->addLayout(cell, 1);
-        caption->setToolTip(tr(stats[i].tip));
-        statValues_[i]->setToolTip(tr(stats[i].tip));
-    }
-    layout->addWidget(statsFrame);
-    layout->addStretch(1);
+    barLayout_ = new QHBoxLayout(this);
+    barLayout_->addWidget(enable_);
+    barLayout_->addWidget(eStop_);
+    barLayout_->addWidget(modeRowWidget_);
+    barLayout_->addWidget(clientRowWidget_);
+    barLayout_->addWidget(remoteBanner_, 1);
+    barLayout_->addStretch(0);
+    barLayout_->addWidget(robotChip_);
+    barLayout_->addWidget(joystickChip_);
+    barLayout_->addWidget(matchMenuButton_);
+    barLayout_->addWidget(drawerButton_);
+    barLayout_->addWidget(settingsButton_);
+    barLayout_->addWidget(hideButton_);
 
     disableAction_ = new QAction(tr("Disable robot"), this);
     disableAction_->setShortcuts({QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter)});
@@ -298,10 +267,11 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
     eStopAction_ = new QAction(tr("Emergency stop"), this);
     eStopAction_->setShortcut(QKeySequence(Qt::Key_Space));
     eStopAction_->setShortcutContext(Qt::WindowShortcut);
-    addAction(disableAction_);
-    addAction(eStopAction_);
 
-    // ---- wiring (widgets -> model) ----
+    connect(settingsButton_, &QToolButton::clicked, this, [this] { showSettings(1); });
+    connect(drawerButton_, &QToolButton::toggled, this, [this](bool on) { emit drawerToggled(on); });
+    connect(hideButton_, &QToolButton::clicked, this, &DriverStationPanel::hideBarRequested);
+
     connect(enable_, &QAbstractButton::clicked, this, [this] {
         if (presentation_ == DriverStationPresentation::MultiplayerHost) {
             if (remoteState_.phaseName == QLatin1String("Ended")) {
@@ -373,25 +343,6 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
         }
         refresh();
     });
-    connect(redAlliance_, &QRadioButton::toggled, this, [this](bool on) {
-        if (on && !updating_) model_.setAlliance(sdk::Alliance::Red);
-    });
-    connect(blueAlliance_, &QRadioButton::toggled, this, [this](bool on) {
-        if (on && !updating_) model_.setAlliance(sdk::Alliance::Blue);
-    });
-    connect(station_, &QComboBox::activated, this, [this](int i) { model_.setStation(station_->itemData(i).toInt()); });
-    connect(message_, &QLineEdit::textEdited, this, [this](const QString& t) { model_.setGameMessage(t); });
-    auto matchSettingsChanged = [this] {
-        if (updating_) return;
-        MatchSettings s = model_.matchSettings();
-        s.autoSeconds = autoSeconds_->value();
-        s.gapSeconds = gapSeconds_->value();
-        s.teleopSeconds = teleopSeconds_->value();
-        model_.setMatchSettings(s);
-    };
-    connect(autoSeconds_, &QDoubleSpinBox::editingFinished, this, matchSettingsChanged);
-    connect(gapSeconds_, &QDoubleSpinBox::editingFinished, this, matchSettingsChanged);
-    connect(teleopSeconds_, &QDoubleSpinBox::editingFinished, this, matchSettingsChanged);
 
     connect(&model_, &DriverStationModel::changed, this, &DriverStationPanel::refresh);
     connect(&joysticks_, &JoystickManager::slotChanged, this, [this] { refresh(); });
@@ -402,32 +353,43 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
     connect(clockTimer_, &QTimer::timeout, this, &DriverStationPanel::refreshClock);
     clockTimer_->start();
 
+    applyDensity(metricsFor(Density::Comfortable));
+    applyPresentationVisibility();
     refresh();
 }
 
-void DriverStationPanel::setStats(const SimStatsValues& v) {
-    if (!v.hasData) {
-        statValues_[0]->setText(QStringLiteral("—"));
-        for (int i = 1; i < 6; ++i) statValues_[i]->clear();
-        return;
-    }
-    statValues_[0]->setText(v.paused ? tr("%1 (paused)").arg(formatSimTime(v.simTimeS)) : formatSimTime(v.simTimeS));
-    statValues_[1]->setText(tr("%1 Hz").arg(v.tickRateHz, 0, 'f', 0));
-    statValues_[2]->setText(tr("%1×").arg(v.realtimeFactor, 0, 'f', 2));
-    statValues_[3]->setText(tr("%1 V").arg(v.batteryV, 0, 'f', 1));
-    const QColor c = v.batteryV < 7.0 ? toneColor(Tone::Error) : (v.batteryV < 9.0 ? toneColor(Tone::Warning) : palette().color(QPalette::WindowText));
-    statValues_[3]->setStyleSheet(QStringLiteral("color: %1;").arg(c.name()));
-    statValues_[4]->setText(tr("%1 ms").arg(v.physicsStepMs, 0, 'f', 2));
-    const QString physicsTip = tr("Physics step time");
-    const QString threadsTip = v.physicsWorkers > 1 ? tr("%1 (%2 threads)").arg(physicsTip).arg(v.physicsWorkers) : physicsTip;
-    statValues_[4]->setToolTip(threadsTip);
-    statValues_[5]->setText(QString::number(v.entities));
+void DriverStationPanel::applyDensity(const DensityMetrics& metrics) {
+    metrics_ = metrics;
+    setFixedHeight(metrics.barHeight);
+    barLayout_->setContentsMargins(metrics.barMarginH, metrics.barMarginV, metrics.barMarginH, metrics.barMarginV);
+    barLayout_->setSpacing(metrics.barSpacing);
+
+    const int h = metrics.controlHeight;
+    enable_->setFixedHeight(h);
+    eStop_->setFixedHeight(h);
+    for (int i = 0; i < 4; ++i) modeButtons_[i]->setFixedHeight(h);
+    readyButton_->setFixedHeight(h);
+    controlsButton_->setFixedHeight(h);
+    remoteBanner_->setFixedHeight(h);
+    matchMenuButton_->setFixedHeight(h);
+    drawerButton_->setFixedSize(h, h);
+    settingsButton_->setFixedSize(h, h);
+    hideButton_->setFixedSize(std::max(24, h - 6), h);
+}
+
+void DriverStationPanel::setDrawerOpen(bool open) {
+    if (drawerButton_->isChecked() == open) return;
+    const QSignalBlocker block(drawerButton_);
+    drawerButton_->setChecked(open);
 }
 
 void DriverStationPanel::setRobotConnected(bool connected) {
-    robotChip_->setStatus(connected ? Tone::Success : Tone::Neutral,     connected ? tr("Simulating") : tr("No simulation"),
-                              connected ? tr("The robot program is running in the simulation") : tr("Waiting for the robot to connect"));
-    robotChip_->setVisible(!connected);
+    robotConnected_ = connected;
+    robotChip_->setStatus(connected ? Tone::Success : Tone::Neutral,
+                          connected ? tr("Simulating") : tr("No sim"),
+                          connected ? tr("The robot program is running in the simulation")
+                                    : tr("Waiting for the robot to connect"));
+    updateResponsiveVisibility();
     refresh();
 }
 
@@ -443,19 +405,64 @@ void DriverStationPanel::setRemoteState(const RemoteDriverStationState& state) {
     if (presentation_ != DriverStationPresentation::Solo) refresh();
 }
 
+void DriverStationPanel::setMatchPanelState(const MatchPanelState& state) {
+    matchState_ = state;
+    matchMenuButton_->setVisible(state.visible);
+    rebuildMatchMenu();
+}
+
+void DriverStationPanel::rebuildMatchMenu() {
+    matchMenu_->clear();
+    if (!matchState_.visible) return;
+    if (matchState_.isHost && !matchState_.shareCode.isEmpty()) {
+        const QString copyText = matchState_.copyLabel.isEmpty() ? tr("Copy Code") : matchState_.copyLabel;
+        connect(matchMenu_->addAction(copyText), &QAction::triggered, this, &DriverStationPanel::matchCopyRequested);
+    }
+    if (matchState_.showLobbyButton) {
+        connect(matchMenu_->addAction(tr("Lobby & Roster…")), &QAction::triggered, this,
+                &DriverStationPanel::matchLobbyRequested);
+    }
+    connect(matchMenu_->addAction(tr("Show Match Tab")), &QAction::triggered, this,
+            &DriverStationPanel::matchTabRequested);
+    if (matchState_.canRejoin) {
+        connect(matchMenu_->addAction(tr("Rejoin Match")), &QAction::triggered, this,
+                &DriverStationPanel::matchRejoinRequested);
+    }
+    matchMenu_->addSeparator();
+    const QString leaveText = matchState_.leaveLabel.isEmpty() ? tr("Leave Match") : matchState_.leaveLabel;
+    connect(matchMenu_->addAction(leaveText), &QAction::triggered, this, &DriverStationPanel::matchLeaveRequested);
+}
+
 void DriverStationPanel::applyPresentationVisibility() {
-    const bool isSolo = (presentation_ == DriverStationPresentation::Solo);
     const bool isSimple = (presentation_ == DriverStationPresentation::SimplifiedClient);
     const bool isClient = (presentation_ == DriverStationPresentation::MultiplayerEmulator || isSimple);
 
-    remoteBanner_->setVisible(!isSolo);
+    enable_->setVisible(!isSimple);
+    eStop_->setVisible(!isSimple);
     modeRowWidget_->setVisible(!isSimple);
-    bigRowWidget_->setVisible(!isSimple);
     clientRowWidget_->setVisible(isClient);
-    statsFrame_->setVisible(!isSimple);
     settingsButton_->setVisible(!isSimple);
-    tabs_->setTabEnabled(0, isSolo);
-    titleLabel_->setText(isSimple ? tr("Match Controls") : tr("Driver Station"));
+    updateResponsiveVisibility();
+}
+
+void DriverStationPanel::updateResponsiveVisibility() {
+    const int w = width();
+    const bool narrowChips = (w > 0 && w < kHideChipsWidth);
+    const bool narrowBanner = (w > 0 && w < kHideBannerWidth);
+    const bool isSolo = (presentation_ == DriverStationPresentation::Solo);
+    const bool isSimple = (presentation_ == DriverStationPresentation::SimplifiedClient);
+
+    remoteBanner_->setVisible(!isSolo && !narrowBanner);
+    // When banner is hidden (Solo or narrow), give the trailing spacer stretch so right-side icons stay right-aligned.
+    barLayout_->setStretch(4, remoteBanner_->isVisibleTo(this) ? 1 : 0);
+    barLayout_->setStretch(5, remoteBanner_->isVisibleTo(this) ? 0 : 1);
+    joystickChip_->setVisible(!narrowChips);
+    robotChip_->setVisible(!narrowChips && !isSimple && (!robotConnected_ || !model_.robotAvailable()));
+}
+
+void DriverStationPanel::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    updateResponsiveVisibility();
 }
 
 void DriverStationPanel::refresh() {
@@ -469,9 +476,10 @@ void DriverStationPanel::refresh() {
         enable_->setText(enabled ? tr("ENABLED") : tr("DISABLED"));
         enable_->setToolTip(enabled ? tr("Disable the robot immediately") : tr("Enable the robot in the selected mode"));
         enable_->setEnabled(model_.canEnable() || enabled);
-        eStop_->setText(model_.eStopped() ? tr("E-STOPPED") : tr("EMERGENCY STOP"));
-        eStop_->setToolTip(model_.eStopped() ? tr("Clear the emergency stop so the robot can be enabled again")
-                                             : tr("Latch an emergency stop (Space). Cleared by clearing it here or restarting the robot."));
+        eStop_->setText(model_.eStopped() ? tr("E-STOPPED") : tr("E-STOP"));
+        eStop_->setToolTip(model_.eStopped()
+                               ? tr("Clear the emergency stop so the robot can be enabled again")
+                               : tr("Latch an emergency stop (Space). Cleared by clearing it here or restarting the robot."));
         eStop_->setEnabled(model_.robotAvailable() || model_.eStopped());
         for (int i = 0; i < 4; ++i) modeButtons_[i]->setEnabled(true);
         modeButtons_[std::clamp(static_cast<int>(model_.dsMode()), 0, 3)]->setChecked(true);
@@ -488,16 +496,18 @@ void DriverStationPanel::refresh() {
             }
             return tr("Practice");
         };
-        remoteBanner_->setText(
+        const QString banner =
             remoteState_.matchActive
-                ? tr("Hosting Remote Match • %1 • %2 (Real-Time)").arg(station, phase)
+                ? tr("Hosting • %1 • %2").arg(station, phase)
                 : (phase == QLatin1String("Ended")
-                       ? tr("Hosting Remote Match • %1 • Match Ended").arg(station)
+                       ? tr("Hosting • %1 • Match Ended").arg(station)
                        : (!isPractice
-                              ? tr("Hosting Remote Match • %1 • %2 mode — toggle Enable").arg(station, modeLabel(hostSelectedMode_))
+                              ? tr("Hosting • %1 • %2").arg(station, modeLabel(hostSelectedMode_))
                               : (remoteState_.allPlayersReady
-                                     ? tr("Hosting Remote Match • %1 • All players ready — click Start Match").arg(station)
-                                     : tr("Hosting Remote Match • %1 • Waiting for all players to Ready up").arg(station)))));
+                                     ? tr("Hosting • %1 • All ready").arg(station)
+                                     : tr("Hosting • %1 • Waiting for Ready").arg(station))));
+        remoteBanner_->setText(banner);
+        remoteBanner_->setToolTip(banner);
         const bool canSwitchMode = !remoteState_.matchActive && phase != QLatin1String("Ended");
         for (int i = 0; i < 4; ++i) modeButtons_[i]->setEnabled(canSwitchMode);
         modeButtons_[std::clamp(static_cast<int>(hostSelectedMode_), 0, 3)]->setChecked(true);
@@ -512,7 +522,7 @@ void DriverStationPanel::refresh() {
         } else if (remoteState_.matchActive) {
             enable_->setKind(EnableSwitch::Kind::Action);
             enable_->setChecked(true);
-            enable_->setText(tr("Match Running (%1)").arg(phase));
+            enable_->setText(tr("Running (%1)").arg(phase));
             enable_->setEnabled(false);
             enable_->setToolTip(tr("The remote Practice match is in progress. Use E-STOP MATCH to abort."));
         } else if (phase == QLatin1String("Ended")) {
@@ -537,19 +547,20 @@ void DriverStationPanel::refresh() {
             enable_->setToolTip(tr("Enable all connected robots immediately in untimed %1 mode.")
                                     .arg(modeLabel(hostSelectedMode_)));
         }
-        eStop_->setText(tr("E-STOP MATCH"));
+        eStop_->setText(tr("E-STOP"));
         eStop_->setEnabled(remoteState_.matchActive);
         eStop_->setToolTip(tr("Immediately emergency-stop the remote match for all players (Space)."));
     } else {
-        // MultiplayerEmulator or SimplifiedClient: Driver Station is controlled by the match host (FMS).
         const QString phase = remoteState_.phaseName.isEmpty() ? tr("Lobby") : remoteState_.phaseName;
         const QString station = remoteState_.stationText.isEmpty()
                                     ? (remoteState_.isSpectator ? tr("Spectator") : tr("Assigned by host"))
                                     : remoteState_.stationText;
-        remoteBanner_->setText(
+        const QString banner =
             remoteState_.isSpectator
                 ? tr("Spectating • Match controlled by host (%1)").arg(phase)
-                : tr("Driver Station controlled by match host (FMS) • %1 • %2").arg(station, phase));
+                : tr("Driver Station controlled by match host (FMS) • %1 • %2").arg(station, phase);
+        remoteBanner_->setText(banner);
+        remoteBanner_->setToolTip(banner);
 
         for (int i = 0; i < 4; ++i) modeButtons_[i]->setEnabled(false);
         const DsMode shownMode =
@@ -565,44 +576,36 @@ void DriverStationPanel::refresh() {
                                                    : tr("Controlled by Host (%1)").arg(phase));
         enable_->setEnabled(false);
         enable_->setToolTip(tr("Enable / Disable and match modes are controlled by the match host."));
-        eStop_->setText(tr("Host Controls E-Stop"));
+        eStop_->setText(tr("E-STOP"));
         eStop_->setEnabled(false);
         eStop_->setToolTip(tr("Only the match host can E-Stop the shared match."));
 
         readyButton_->setVisible(!remoteState_.isSpectator);
         readyButton_->setChecked(remoteState_.localReady);
-        readyButton_->setText(remoteState_.localReady ? tr("Ready ✓ (Click to cancel)") : tr("Ready for Match"));
+        readyButton_->setText(remoteState_.localReady ? tr("Ready ✓") : tr("Ready"));
+        readyButton_->setToolTip(remoteState_.localReady ? tr("Click to cancel Ready") : tr("Mark yourself ready for the match"));
         readyButton_->setEnabled(!remoteState_.matchActive && !remoteState_.isSpectator);
         controlsButton_->setVisible(!remoteState_.isSpectator);
     }
 
-    redAlliance_->setChecked(model_.alliance() == sdk::Alliance::Red);
-    blueAlliance_->setChecked(model_.alliance() == sdk::Alliance::Blue);
-    station_->setCurrentIndex(model_.station() - 1);
-    if (!message_->hasFocus()) message_->setText(model_.gameMessage());
-    const MatchSettings& ms = model_.matchSettings();
-    autoSeconds_->setValue(ms.autoSeconds);
-    teleopSeconds_->setValue(ms.teleopSeconds);
-    gapSeconds_->setValue(ms.gapSeconds);
-
     int connected = 0;
     for (int i = 0; i < joy::kSlotCount; ++i)
         if (joysticks_.slotConnected(i) && !joysticks_.slot(i).sourceId.isEmpty()) ++connected;
-    joystickChip_->setStatus(connected > 0 ? Tone::Success : Tone::Neutral, tr("Joysticks: %1").arg(connected),
+    joystickChip_->setStatus(connected > 0 ? Tone::Success : Tone::Neutral, tr("Joy: %1").arg(connected),
                              tr("Joystick ports with a connected device"));
-    if (presentation_ == DriverStationPresentation::SimplifiedClient) {
-        robotChip_->setVisible(false);
-    } else if (!model_.robotAvailable()) {
-        robotChip_->setStatus(Tone::Neutral, tr("No simulation"), tr("Waiting for the robot to connect"));
-        robotChip_->setVisible(true);
+    if (!model_.robotAvailable() && presentation_ != DriverStationPresentation::SimplifiedClient) {
+        robotChip_->setStatus(Tone::Neutral, tr("No sim"), tr("Waiting for the robot to connect"));
     }
+    updateResponsiveVisibility();
     updating_ = false;
     refreshClock();
 }
 
 void DriverStationPanel::showSettings(int tab) {
-    const int target = presentation_ == DriverStationPresentation::Solo ? std::clamp(tab, 0, 1) : 1;
-    tabs_->setCurrentIndex(target);
+    if (tab == 0 && presentation_ == DriverStationPresentation::Solo) {
+        emit setupRequested();
+        return;
+    }
     settingsDialog_->show();
     settingsDialog_->raise();
     settingsDialog_->activateWindow();

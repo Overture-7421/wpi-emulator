@@ -13,9 +13,13 @@
 #include "contract/runtime_host.h"
 #include "driver_station_model.h"
 #include "driver_station_panel.h"
+#include "ds_setup_view.h"
+#include "ds_stats_view.h"
 #include "hud_model.h"
 #include "joystick_manager.h"
+#include "match_tab_view.h"
 #include "run_control.h"
+#include "run_drawer.h"
 #include "run_viewport.h"
 #include "scene_model.h"
 #include "sfx_output.h"
@@ -23,6 +27,7 @@
 #include "sim_stats.h"
 #include "state_window.h"
 #include "status_chip.h"
+#include "ui_density.h"
 #include "wpiemu/sdk/config/start_position.h"
 #include "wpiemu/sdk/core/result.h"
 
@@ -44,6 +49,7 @@ struct RunPageOptions {
     bool useDefaultGamepadBackend = true;        // create the build's gamepad backend (SDL2) when `gamepads` is null
     ISfxOutput* sfx = nullptr;                   // borrowed; null = see useDefaultSfxBackend
     bool useDefaultSfxBackend = true;            // create the build's sound output (Qt Multimedia) when `sfx` is null; false = silent
+    DensityMode densityMode = DensityMode::Auto;
 };
 
 struct MultiplayerStartOption {
@@ -106,10 +112,27 @@ public:
     void publishDriverStation();
     void setConsoleVisible(bool visible);
     bool consoleVisible() const;
+    void setDrawerVisible(bool visible);
+    bool drawerVisible() const { return drawerVisible_; }
+    void openDrawerTab(DrawerTab tab);
+    RunDrawer* drawer() const { return drawer_; }
+    DsStatsView* statsView() const { return statsView_; }
+    MatchTabView* matchTab() const { return matchTab_; }
+
+    void setDriverStationBarVisible(bool visible);
+    bool driverStationBarVisible() const { return barVisible_; }
+    QAction* driverStationBarAction() const { return dsBarAction_; }
+    QPushButton* pullTab() const { return pullTab_; }
+
+    void setDensityMode(DensityMode mode);
+    DensityMode densityMode() const { return densityMode_; }
+    Density effectiveDensity() const { return density_; }
+
     void setMultiplayerPresentation(DriverStationPresentation mode);
     DriverStationPresentation multiplayerPresentation() const { return dsPanel_->presentation(); }
     void setRemoteDriverStationState(const RemoteDriverStationState& state);
     void setMultiplayerLobbySetup(const MultiplayerLobbySetupState& state);
+    void setMatchPanel(const MatchPanelState& state);
     QToolButton* allianceButton() const { return allianceButton_; }
     QToolButton* startPositionButton() const { return startButton_; }
     QMenu* startPositionMenu() const { return startMenu_; }
@@ -121,6 +144,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void showEvent(QShowEvent*) override;
     void hideEvent(QHideEvent*) override;
+    void resizeEvent(QResizeEvent* event) override;
     void changeEvent(QEvent*) override;
 
 signals:
@@ -128,6 +152,10 @@ signals:
     void problemActionRequested(int action);
     void multiplayerAllianceRequested(wpiemu::sdk::Alliance alliance);
     void multiplayerStartPoseRequested(bool useDefault, wpiemu::sdk::RobotStartPose pose, QString optionId);
+    void matchCopyRequested();
+    void matchLobbyRequested();
+    void matchLeaveRequested();
+    void matchRejoinRequested();
 
 private:
     void build();
@@ -146,6 +174,12 @@ private:
     void saveStateWindowGeometry();
     void updateDriverPovLabel();
     void syncCameraActions();
+    void updateDensity();
+    void applyDensityMetrics();
+    void applyDrawerGeometry();
+    void updatePullTabAppearance();
+    void syncConsoleAction();
+    void saveLayoutSettings();
 
     IRuntimeHost& host_;
     RunPageOptions options_;
@@ -164,8 +198,12 @@ private:
     SimStats stats_;
 
     ConsolePanel* console_ = nullptr;
+    DsStatsView* statsView_ = nullptr;
+    DsSetupView* setupView_ = nullptr;
+    MatchTabView* matchTab_ = nullptr;
+    RunDrawer* drawer_ = nullptr;
     DriverStationPanel* dsPanel_ = nullptr;
-    QSplitter* bottomSplit_ = nullptr;
+    QPushButton* pullTab_ = nullptr;
     RunViewport* viewport_ = nullptr;
     QSplitter* verticalSplit_ = nullptr;
     QComboBox* speedCombo_ = nullptr;
@@ -182,10 +220,12 @@ private:
     void updateAllianceButton();
     std::vector<sdk::StartPosition> startPositions_;
     MultiplayerLobbySetupState mpLobbySetup_;
+    RemoteDriverStationState lastRemoteDsState_;
     QAction* restartAction_ = nullptr;
     QAction* restartRobotAction_ = nullptr;
     QMenu* restartMenu_ = nullptr;
     QAction* consoleAction_ = nullptr;
+    QAction* dsBarAction_ = nullptr;
     QAction* hudAction_ = nullptr;
     QAction* stateAction_ = nullptr;
     StateWindow* stateWindow_ = nullptr;
@@ -193,6 +233,13 @@ private:
     QAction* tagsAction_ = nullptr;
     QTimer* pollTimer_ = nullptr;
     QTimer* dsTimer_ = nullptr;
+
+    DensityMode densityMode_ = DensityMode::Auto;
+    Density density_ = Density::Comfortable;
+    bool barVisible_ = true;
+    bool drawerVisible_ = true;
+    bool drawerDefaultEvaluated_ = false;
+    int savedDrawerHeight_ = 0;
 
     qint64 lastLabelMs_ = 0;
     QElapsedTimer cameraClock_;

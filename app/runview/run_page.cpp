@@ -59,7 +59,8 @@ RunPage::RunPage(IRuntimeHost& host, RunPageOptions options, QWidget* parent)
       settings_(options.settings != nullptr ? options.settings : ownedSettings_.get()),
       ds_(settings_),
       joysticks_(options.gamepads != nullptr ? options.gamepads : ownedProvider_.get(), settings_),
-      sfx_(options.sfx != nullptr ? options.sfx : ownedSfx_.get()) {
+      sfx_(options.sfx != nullptr ? options.sfx : ownedSfx_.get()),
+      densityMode_(options.densityMode) {
     setObjectName(QStringLiteral("runview.page"));
     sfx_.setActive(false);   // until the page is shown
     build();
@@ -119,34 +120,67 @@ void RunPage::build() {
     viewport_->addSpeedControl(speedCombo_);
     viewport_->addCameraControl(cameraMenu_);
     console_ = new ConsolePanel(this);
+    statsView_ = new DsStatsView(this);
+    setupView_ = new DsSetupView(ds_, this);
+    matchTab_ = new MatchTabView(this);
+    drawer_ = new RunDrawer(console_, statsView_, setupView_, matchTab_, this);
     dsPanel_ = new DriverStationPanel(ds_, joysticks_, this);
 
-    // The Driver Station sits bottom-left, beside the console; the 3D view takes the full width above them.
-    bottomSplit_ = new QSplitter(Qt::Horizontal, this);
-    auto* bottom = bottomSplit_;
-    bottom->addWidget(dsPanel_);
-    bottom->addWidget(console_);
-    bottom->setStretchFactor(0, 0);
-    bottom->setStretchFactor(1, 1);
-    bottom->setChildrenCollapsible(false);
-    dsPanel_->setMinimumWidth(500);
-    bottom->setSizes({520, 800});
-    bottom->setMinimumHeight(200);
+    // Re-home Enter (Disable) and Space (E-stop) onto RunPage so they stay active when the bar is hidden.
+    addAction(dsPanel_->disableAction());
+    addAction(dsPanel_->eStopAction());
+
+    // Slim 16 px pull tab shown at the bottom edge when the Driver Station bar is hidden.
+    pullTab_ = new QPushButton(this);
+    pullTab_->setObjectName(QStringLiteral("runview.dsPullTab"));
+    pullTab_->setCursor(Qt::PointingHandCursor);
+    pullTab_->setFocusPolicy(Qt::NoFocus);
+    pullTab_->setToolTip(tr("Show Driver Station bar (Ctrl+D)"));
+    pullTab_->setAccessibleName(tr("Show Driver Station bar"));
+    pullTab_->hide();
+    connect(pullTab_, &QPushButton::clicked, this, [this] { setDriverStationBarVisible(true); });
 
     verticalSplit_ = new QSplitter(Qt::Vertical, this);
+    verticalSplit_->setObjectName(QStringLiteral("runview.verticalSplit"));
     verticalSplit_->addWidget(viewport_);
-    verticalSplit_->addWidget(bottom);
-    verticalSplit_->setStretchFactor(0, 4);
+    verticalSplit_->addWidget(drawer_);
+    verticalSplit_->setStretchFactor(0, 1);
     verticalSplit_->setStretchFactor(1, 0);
     verticalSplit_->setChildrenCollapsible(false);
-    verticalSplit_->setSizes({600, 210});
-    viewport_->setMinimumSize(320, 240);
-    console_->setMinimumHeight(110);
+    viewport_->setMinimumSize(320, 180);
+
+    connect(verticalSplit_, &QSplitter::splitterMoved, this, [this](int, int) {
+        if (drawerVisible_ && drawer_->height() > 0) {
+            savedDrawerHeight_ = drawer_->height();
+            saveLayoutSettings();
+        }
+    });
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->addWidget(verticalSplit_, 1);
+    layout->addWidget(dsPanel_, 0);
+    layout->addWidget(pullTab_, 0);
+
+    connect(dsPanel_, &DriverStationPanel::drawerToggled, this, &RunPage::setDrawerVisible);
+    connect(dsPanel_, &DriverStationPanel::setupRequested, this, [this] { openDrawerTab(DrawerTab::Setup); });
+    connect(dsPanel_, &DriverStationPanel::hideBarRequested, this, [this] { setDriverStationBarVisible(false); });
+    connect(dsPanel_, &DriverStationPanel::matchCopyRequested, this, &RunPage::matchCopyRequested);
+    connect(dsPanel_, &DriverStationPanel::matchLobbyRequested, this, &RunPage::matchLobbyRequested);
+    connect(dsPanel_, &DriverStationPanel::matchLeaveRequested, this, &RunPage::matchLeaveRequested);
+    connect(dsPanel_, &DriverStationPanel::matchRejoinRequested, this, &RunPage::matchRejoinRequested);
+    connect(dsPanel_, &DriverStationPanel::matchTabRequested, this, [this] { openDrawerTab(DrawerTab::Match); });
+    connect(matchTab_, &MatchTabView::copyRequested, this, &RunPage::matchCopyRequested);
+    connect(matchTab_, &MatchTabView::lobbyRequested, this, &RunPage::matchLobbyRequested);
+    connect(matchTab_, &MatchTabView::leaveRequested, this, &RunPage::matchLeaveRequested);
+    connect(matchTab_, &MatchTabView::rejoinRequested, this, &RunPage::matchRejoinRequested);
+    connect(drawer_, &RunDrawer::closeRequested, this, [this] { setDrawerVisible(false); });
+    connect(drawer_, &RunDrawer::currentTabChanged, this, [this](DrawerTab) {
+        syncConsoleAction();
+        saveLayoutSettings();
+    });
+    connect(&ds_, &DriverStationModel::changed, this, &RunPage::updatePullTabAppearance);
 
     connect(&host_, &IRuntimeHost::statusChanged, this, &RunPage::applyStatus);
     connect(&host_, &IRuntimeHost::sceneChanged, this, &RunPage::onSceneChanged);
@@ -183,9 +217,35 @@ void RunPage::build() {
     connect(dsTimer_, &QTimer::timeout, this, &RunPage::publishDriverStation);
     dsTimer_->start();
 
+    // Restore persisted layout state without emitting signals back into saveLayoutSettings().
+    {
+        const QSignalBlocker blockDrawer(drawer_);
+        barVisible_ = settings_->value(QStringLiteral("runview/layout/barVisible"), true).toBool();
+        savedDrawerHeight_ = settings_->value(QStringLiteral("runview/layout/drawerHeight"), 0).toInt();
+        if (settings_->contains(QStringLiteral("runview/layout/drawerVisible"))) {
+            drawerVisible_ = settings_->value(QStringLiteral("runview/layout/drawerVisible"), true).toBool();
+            drawerDefaultEvaluated_ = true;
+        } else {
+            drawerVisible_ = (densityMode_ != DensityMode::Compact);
+        }
+        const int savedTab = settings_->value(QStringLiteral("runview/layout/drawerTab"), 0).toInt();
+        drawer_->setCurrentTab(static_cast<DrawerTab>(std::clamp(savedTab, 0, 2)));
+    }
+
+    applyDensityMetrics();
+    dsPanel_->setVisible(barVisible_);
+    pullTab_->setVisible(!barVisible_);
+    if (dsBarAction_ != nullptr) {
+        const QSignalBlocker block(dsBarAction_);
+        dsBarAction_->setChecked(barVisible_);
+    }
+    drawer_->setVisible(drawerVisible_);
+    dsPanel_->setDrawerOpen(drawerVisible_);
+    syncConsoleAction();
+    updatePullTabAppearance();
+
     onSceneChanged();
     applyStatus();
-    setConsoleVisible(true);
 }
 
 void RunPage::buildActions() {    restartAction_ = new QAction(reloadIcon(), tr("Restart"), this);
@@ -299,7 +359,18 @@ void RunPage::buildActions() {    restartAction_ = new QAction(reloadIcon(), tr(
     consoleAction_->setCheckable(true);
     consoleAction_->setChecked(true);
     consoleAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_J));
-    consoleAction_->setToolTip(tr("Show or hide the console (Ctrl+J)"));
+    consoleAction_->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    consoleAction_->setToolTip(tr("Show or hide the console drawer (Ctrl+J)"));
+    addAction(consoleAction_);
+
+    dsBarAction_ = new QAction(tr("Driver Station bar"), this);
+    dsBarAction_->setCheckable(true);
+    dsBarAction_->setChecked(true);
+    dsBarAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
+    dsBarAction_->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    dsBarAction_->setToolTip(tr("Show or hide the Driver Station bar (Ctrl+D)"));
+    addAction(dsBarAction_);
+
     connect(restartAction_, &QAction::triggered, this, [this] {
         ds_.onSimReset();
         host_.resetSimulation();
@@ -316,22 +387,139 @@ void RunPage::buildActions() {    restartAction_ = new QAction(reloadIcon(), tr(
     connect(zonesAction_, &QAction::toggled, &scene_, &SceneModel::setZonesVisible);
     connect(tagsAction_, &QAction::toggled, &scene_, &SceneModel::setTagsVisible);
     connect(consoleAction_, &QAction::toggled, this, [this](bool on) { setConsoleVisible(on); });
+    connect(dsBarAction_, &QAction::toggled, this, [this](bool on) { setDriverStationBarVisible(on); });
 }
 
 QList<QAction*> RunPage::viewActions() const {
     return {hudAction_, stateAction_, zonesAction_, zoneMenu_->menuAction(), cameraMenu_->menuAction(), tagsAction_,
-            consoleAction_};
+            consoleAction_, dsBarAction_};
 }
 
-void RunPage::setConsoleVisible(bool visible) {
-    console_->setVisible(visible);
-    if (consoleAction_ != nullptr && consoleAction_->isChecked() != visible) {
+void RunPage::syncConsoleAction() {
+    if (consoleAction_ == nullptr) return;
+    const bool on = consoleVisible();
+    if (consoleAction_->isChecked() != on) {
         const QSignalBlocker block(consoleAction_);
-        consoleAction_->setChecked(visible);
+        consoleAction_->setChecked(on);
     }
 }
 
-bool RunPage::consoleVisible() const { return !console_->isHidden(); }
+void RunPage::saveLayoutSettings() {
+    if (settings_ == nullptr) return;
+    settings_->setValue(QStringLiteral("runview/layout/barVisible"), barVisible_);
+    settings_->setValue(QStringLiteral("runview/layout/drawerVisible"), drawerVisible_);
+    settings_->setValue(QStringLiteral("runview/layout/drawerTab"), static_cast<int>(drawer_->currentTab()));
+    if (savedDrawerHeight_ > 0) {
+        settings_->setValue(QStringLiteral("runview/layout/drawerHeight"), savedDrawerHeight_);
+    }
+}
+
+void RunPage::setConsoleVisible(bool visible) {
+    if (visible) {
+        openDrawerTab(DrawerTab::Console);
+    } else {
+        setDrawerVisible(false);
+    }
+}
+
+bool RunPage::consoleVisible() const {
+    return drawerVisible_ && drawer_ != nullptr && drawer_->currentTab() == DrawerTab::Console;
+}
+
+void RunPage::setDrawerVisible(bool visible) {
+    drawerDefaultEvaluated_ = true;
+    drawerVisible_ = visible;
+    if (drawer_ != nullptr) drawer_->setVisible(visible);
+    if (dsPanel_ != nullptr) dsPanel_->setDrawerOpen(visible);
+    if (visible) applyDrawerGeometry();
+    syncConsoleAction();
+    saveLayoutSettings();
+}
+
+void RunPage::openDrawerTab(DrawerTab tab) {
+    if (drawer_ != nullptr) drawer_->setCurrentTab(tab);
+    setDrawerVisible(true);
+}
+
+void RunPage::setDriverStationBarVisible(bool visible) {
+    barVisible_ = visible;
+    if (dsPanel_ != nullptr) dsPanel_->setVisible(visible);
+    if (pullTab_ != nullptr) pullTab_->setVisible(!visible);
+    if (dsBarAction_ != nullptr && dsBarAction_->isChecked() != visible) {
+        const QSignalBlocker block(dsBarAction_);
+        dsBarAction_->setChecked(visible);
+    }
+    updatePullTabAppearance();
+    saveLayoutSettings();
+}
+
+void RunPage::setDensityMode(DensityMode mode) {
+    if (densityMode_ == mode) return;
+    densityMode_ = mode;
+    updateDensity();
+}
+
+void RunPage::updateDensity() {
+    const QSize sz = size().isValid() && width() > 0 && height() > 0 ? size() : QSize(1366, 660);
+    const Density next = resolveDensity(densityMode_, sz, density_);
+    const bool changed = (next != density_);
+    density_ = next;
+    if (!drawerDefaultEvaluated_ && width() > 0 && height() > 0) {
+        drawerDefaultEvaluated_ = true;
+        drawerVisible_ = (density_ == Density::Comfortable);
+        if (drawer_ != nullptr) drawer_->setVisible(drawerVisible_);
+        if (dsPanel_ != nullptr) dsPanel_->setDrawerOpen(drawerVisible_);
+        syncConsoleAction();
+    }
+    if (changed || dsPanel_->height() != metricsFor(density_).barHeight) {
+        applyDensityMetrics();
+    }
+    if (drawerVisible_) applyDrawerGeometry();
+}
+
+void RunPage::applyDensityMetrics() {
+    const DensityMetrics m = metricsFor(density_);
+    if (dsPanel_ != nullptr) dsPanel_->applyDensity(m);
+    if (drawer_ != nullptr) drawer_->applyDensity(m);
+    if (pullTab_ != nullptr) pullTab_->setFixedHeight(m.pullTabHeight);
+}
+
+void RunPage::applyDrawerGeometry() {
+    if (!drawerVisible_ || verticalSplit_ == nullptr || drawer_ == nullptr) return;
+    const DensityMetrics m = metricsFor(density_);
+    const int availH = verticalSplit_->height() > 0 ? verticalSplit_->height() : std::max(300, height() - m.barHeight);
+    const int maxDrawerH = std::max(m.drawerMinHeight, (availH * 45) / 100);
+    const int desired = savedDrawerHeight_ > 0 ? savedDrawerHeight_ : m.drawerDefaultHeight;
+    const int clamped = std::clamp(desired, m.drawerMinHeight, maxDrawerH);
+    verticalSplit_->setSizes({std::max(180, availH - clamped), clamped});
+}
+
+void RunPage::updatePullTabAppearance() {
+    if (pullTab_ == nullptr) return;
+    const bool isSolo = (dsPanel_ == nullptr || dsPanel_->presentation() == DriverStationPresentation::Solo);
+    const bool eStopped = isSolo && ds_.eStopped();
+    const bool enabled = isSolo ? ds_.enabled() : lastRemoteDsState_.robotEnabled;
+
+    QColor bg;
+    QColor fg = Qt::white;
+    QString text;
+    if (eStopped) {
+        bg = toneColor(Tone::Error);
+        text = tr("▲ E-STOPPED — Show Driver Station (Ctrl+D)");
+    } else if (enabled) {
+        bg = toneColor(Tone::Success);
+        text = tr("▲ ENABLED — Show Driver Station (Ctrl+D)");
+    } else {
+        bg = palette().color(QPalette::Mid);
+        fg = palette().color(QPalette::WindowText);
+        text = tr("▲ Driver Station (Ctrl+D)");
+    }
+    pullTab_->setText(text);
+    pullTab_->setStyleSheet(QStringLiteral(
+                                "QPushButton { background: %1; color: %2; border: none; font-size: 11px; font-weight: 600; padding: 0; }"
+                                "QPushButton:hover { background: %3; }")
+                                .arg(bg.name(), fg.name(), bg.lighter(112).name()));
+}
 
 void RunPage::setMultiplayerPresentation(DriverStationPresentation mode) {
     const bool modeChanged = (dsPanel_->presentation() != mode);
@@ -340,8 +528,11 @@ void RunPage::setMultiplayerPresentation(DriverStationPresentation mode) {
     const bool simple = (mode == DriverStationPresentation::SimplifiedClient);
 
     viewport_->setSoloControlsVisible(solo);
+    if (drawer_ != nullptr) drawer_->setSetupEnabled(solo);
+    if (setupView_ != nullptr) setupView_->setEditable(solo);
     if (solo) {
         mpLobbySetup_ = MultiplayerLobbySetupState{};
+        setMatchPanel(MatchPanelState{});
         if (startButton_ != nullptr) startButton_->setVisible(true);
         if (allianceButton_ != nullptr) {
             allianceButton_->setVisible(true);
@@ -354,38 +545,22 @@ void RunPage::setMultiplayerPresentation(DriverStationPresentation mode) {
         if (allianceButton_ != nullptr) allianceButton_->setVisible(mpLobbySetup_.visible);
     }
 
-    if (!modeChanged) return;
-
-    if (simple) {
-        setConsoleVisible(false);
-        dsPanel_->setMinimumWidth(340);
-    } else {
-        dsPanel_->setMinimumWidth(500);
+    if (modeChanged && simple) {
+        setDrawerVisible(false);
     }
-
-    if (dsPanel_->layout() != nullptr) dsPanel_->layout()->activate();
-    const int dsW = std::max(dsPanel_->width(), simple ? 340 : 500);
-    const int neededH = dsPanel_->hasHeightForWidth() ? dsPanel_->heightForWidth(dsW) : dsPanel_->sizeHint().height();
-    const int minH = std::max(simple ? 115 : 200, neededH + 4);
-    const int targetH = std::max(minH, neededH + 8);
-    if (bottomSplit_ != nullptr) bottomSplit_->setMinimumHeight(minH);
-    if (verticalSplit_ != nullptr) {
-        const int totalH = verticalSplit_->height() > 0 ? verticalSplit_->height() : 810;
-        verticalSplit_->setSizes({std::max(240, totalH - targetH), targetH});
-    }
+    updatePullTabAppearance();
 }
 
 void RunPage::setRemoteDriverStationState(const RemoteDriverStationState& state) {
+    lastRemoteDsState_ = state;
     dsPanel_->setRemoteState(state);
-    if (bottomSplit_ != nullptr && dsPanel_->presentation() != DriverStationPresentation::Solo) {
-        if (dsPanel_->layout() != nullptr) dsPanel_->layout()->activate();
-        const int dsW = std::max(dsPanel_->width(), dsPanel_->minimumWidth());
-        const int h = dsPanel_->hasHeightForWidth() ? dsPanel_->heightForWidth(dsW) : dsPanel_->minimumSizeHint().height();
-        const int neededH = h + 4;
-        if (neededH > bottomSplit_->minimumHeight()) {
-            bottomSplit_->setMinimumHeight(neededH);
-        }
-    }
+    updatePullTabAppearance();
+}
+
+void RunPage::setMatchPanel(const MatchPanelState& state) {
+    if (dsPanel_ != nullptr) dsPanel_->setMatchPanelState(state);
+    if (matchTab_ != nullptr) matchTab_->setState(state);
+    if (drawer_ != nullptr) drawer_->setMatchTabVisible(state.visible);
 }
 
 void RunPage::setMultiplayerLobbySetup(const MultiplayerLobbySetupState& state) {
@@ -751,7 +926,9 @@ void RunPage::syncCameraActions() {
     }
 }
 
-void RunPage::refreshStatsLabels() { dsPanel_->setStats(stats_.values()); }
+void RunPage::refreshStatsLabels() {
+    if (statsView_ != nullptr) statsView_->setStats(stats_.values());
+}
 
 void RunPage::publishDriverStation() {
     const auto& js = joysticks_.sample();
@@ -797,13 +974,22 @@ bool RunPage::eventFilter(QObject* watched, QEvent* event) {
     return QWidget::eventFilter(watched, event);
 }
 
+void RunPage::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    updateDensity();
+}
+
 void RunPage::changeEvent(QEvent* e) {
     QWidget::changeEvent(e);
-    if (e->type() == QEvent::PaletteChange || e->type() == QEvent::ApplicationPaletteChange) theme_.setPalette(palette());
+    if (e->type() == QEvent::PaletteChange || e->type() == QEvent::ApplicationPaletteChange) {
+        theme_.setPalette(palette());
+        updatePullTabAppearance();
+    }
 }
 
 void RunPage::showEvent(QShowEvent* e) {
     QWidget::showEvent(e);
+    updateDensity();
     sfx_.setActive(true);
     qApp->installEventFilter(this);
     theme_.setPalette(palette());
