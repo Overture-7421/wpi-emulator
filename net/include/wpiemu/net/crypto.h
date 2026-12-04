@@ -24,10 +24,12 @@ using Signature64 = std::array<std::uint8_t, 64>;
 sdk::Status fillRandom(std::span<std::byte> out);
 sdk::Status fillRandomBytes(std::span<std::uint8_t> out);
 
-// 128-bit invite secret encoded in Crockford Base32 (groups of 4 for readability).
+// Short 5-character Crockford Base32 room/invite code (25 bits of OS randomness).
 // Derives four domain-separated values via BLAKE2b so the relay never sees the invite secret or PSK.
 class InviteSecret {
 public:
+    static constexpr std::size_t kCodeLength = 5;
+
     static sdk::Result<InviteSecret> generate();
     static sdk::Result<InviteSecret> parse(std::string_view text);
 

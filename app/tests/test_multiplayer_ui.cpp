@@ -120,6 +120,7 @@ TEST_CASE("Multiplayer UI hides raw relay endpoints unless Custom server is sele
     CHECK_FALSE(shared.contains(QStringLiteral("wpiemu://")));
     CHECK_FALSE(shared.contains(QStringLiteral("azurecontainer.io")));
     CHECK(shared == mpDlg.model().roomCode());
+    CHECK(shared.size() <= 5);
     mpDlg.model().stopHosting();
 
 #ifdef WPIEMU_HAS_CLIENT_UI
@@ -246,6 +247,11 @@ TEST_CASE("MainWindow reuses the single RunPage for multiplayer, starts matches 
 #ifdef WPIEMU_APP_HAS_RUNVIEW
     CHECK(hostRun->multiplayerPresentation() == runview::DriverStationPresentation::MultiplayerHost);
     CHECK(hostRun->driverStationPanel()->enableButton()->isEnabled());
+    // Copy room code button appears in the top app bar when hosting, and Match dropdown is an overlay on the 3D view.
+    REQUIRE(hostWin.copyRoomCodeButton() != nullptr);
+    CHECK(hostWin.copyRoomCodeButton()->isVisibleTo(&hostWin));
+    REQUIRE(hostRun->matchButton() != nullptr);
+    CHECK(hostRun->matchButton()->isVisibleTo(hostRun->viewport()));
 #endif
 
     // Connect a second wpiemu_app instance (emulator client) via Direct IP (room code + target IP:port)!

@@ -166,6 +166,14 @@ void AppServices::bindRuntime(std::shared_ptr<const sdk::RobotConfig> config) {
     project.game = session_->gameModule();
     project.defaultStation = sdk::proto::stationOf(session_->prefs().alliance, session_->prefs().station);
     runtime_->setProject(project);
+    if (project.path.isEmpty()) {
+        lastRestoredStartProject_.clear();
+    } else if (project.config != nullptr && project.path != lastRestoredStartProject_) {
+        lastRestoredStartProject_ = project.path;
+        if (!session_->prefs().startPositionId.isEmpty()) {
+            runtime_->setStartPosition(session_->prefs().startPositionId);
+        }
+    }
 }
 
 RobotBuildContext AppServices::buildContext(const ProjectInspection& inspection) const {

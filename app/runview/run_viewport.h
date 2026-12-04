@@ -74,6 +74,9 @@ public:
     // Start position button with the menu of positions to reset the robot to.
     QToolButton* addStartPositionControl(QMenu* menu);
     QToolButton* addCameraControl(QMenu* menu);
+    // Match menu button shown in the 3D overlay during multiplayer sessions (hidden in solo).
+    QToolButton* addMatchControl(QMenu* menu);
+    void setMatchControlVisible(bool visible);
     // A coloured Red/Blue button; the owner sets its text and colour and toggles the alliance on click.
     QToolButton* addAllianceControl();
     // Restart button joined with a chevron that opens `menu` (restart options).
@@ -98,6 +101,7 @@ private:
 
     QComboBox* speedCombo_ = nullptr;
     QToolButton* speedButton_ = nullptr;
+    QToolButton* matchButton_ = nullptr;
     QWidget* restartGroup_ = nullptr;
     std::function<void()> speedSync_;
     QQuickWidget* quick_;

@@ -235,7 +235,9 @@ TEST_CASE("shell: the Update button walks from discovery to the installer, mirro
     CHECK_FALSE(button->isVisible());
     CHECK_FALSE(f.window.updateAction()->isVisible());
     CHECK(f.window.checkUpdatesAction()->isEnabled());
-    CHECK(f.window.menuBar()->cornerWidget(Qt::TopRightCorner) == button);
+    auto* corner = f.window.menuBar()->cornerWidget(Qt::TopRightCorner);
+    REQUIRE(corner != nullptr);
+    CHECK(corner->isAncestorOf(button));
 
     updates.check(false);
     CHECK(button->isVisible());

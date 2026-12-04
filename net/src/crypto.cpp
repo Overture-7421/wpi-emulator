@@ -106,59 +106,50 @@ sdk::Status fillRandomBytes(std::span<std::uint8_t> out) {
 
 sdk::Result<InviteSecret> InviteSecret::generate() {
     InviteSecret s;
-    if (auto st = fillRandomBytes(s.raw_); !st) return st.error();
+    std::array<std::uint8_t, 4> rnd{};
+    if (auto st = fillRandomBytes(rnd); !st) return st.error();
+    // 25 bits = 5 Crockford Base32 characters; clear the unused lower 7 bits of byte 3.
+    s.raw_[0] = rnd[0];
+    s.raw_[1] = rnd[1];
+    s.raw_[2] = rnd[2];
+    s.raw_[3] = static_cast<std::uint8_t>(rnd[3] & 0x80u);
     return s;
 }
 
 std::string InviteSecret::format() const {
-    // 128 bits = 26 base32 chars (top 128 bits of 130 bits, 2 zero pad bits at end).
-    std::string rawChars;
-    rawChars.reserve(26);
-    std::uint32_t acc = 0;
-    int bits = 0;
-    for (std::uint8_t b : raw_) {
-        acc = (acc << 8) | b;
-        bits += 8;
-        while (bits >= 5) {
-            bits -= 5;
-            rawChars.push_back(kCrockfordAlphabet[(acc >> bits) & 31u]);
-        }
+    // 25 bits = 5 Crockford Base32 chars (no hyphens, at most 5 characters long).
+    const std::uint32_t bits25 = (static_cast<std::uint32_t>(raw_[0]) << 17) |
+                                 (static_cast<std::uint32_t>(raw_[1]) << 9) |
+                                 (static_cast<std::uint32_t>(raw_[2]) << 1) |
+                                 (static_cast<std::uint32_t>(raw_[3]) >> 7);
+    std::string code;
+    code.reserve(kCodeLength);
+    for (int i = static_cast<int>(kCodeLength) - 1; i >= 0; --i) {
+        code.push_back(kCrockfordAlphabet[(bits25 >> (i * 5)) & 31u]);
     }
-    if (bits > 0) rawChars.push_back(kCrockfordAlphabet[(acc << (5 - bits)) & 31u]);
-
-    std::string grouped;
-    grouped.reserve(32);
-    for (std::size_t i = 0; i < rawChars.size(); ++i) {
-        if (i > 0 && (i % 4) == 0) grouped.push_back('-');
-        grouped.push_back(rawChars[i]);
-    }
-    return grouped;
+    return code;
 }
 
 sdk::Result<InviteSecret> InviteSecret::parse(std::string_view text) {
     std::vector<int> vals;
-    vals.reserve(26);
+    vals.reserve(kCodeLength);
     for (char c : text) {
         if (c == '-' || c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
         const int v = decodeCrockfordChar(c);
-        if (v < 0) return sdk::makeError(sdk::ErrorCode::InvalidArgument, "invalid character in invite secret");
+        if (v < 0) return sdk::makeError(sdk::ErrorCode::InvalidArgument, "invalid character in invite code");
         vals.push_back(v);
     }
-    if (vals.size() != 26)
-        return sdk::makeError(sdk::ErrorCode::InvalidArgument, "invite secret must decode to 26 Crockford characters");
+    if (vals.size() != kCodeLength)
+        return sdk::makeError(sdk::ErrorCode::InvalidArgument, "invite code must be 5 Crockford characters");
+
+    std::uint32_t bits25 = 0;
+    for (int v : vals) bits25 = (bits25 << 5) | static_cast<std::uint32_t>(v);
 
     InviteSecret out;
-    std::uint32_t acc = 0;
-    int bits = 0;
-    std::size_t byteIdx = 0;
-    for (int v : vals) {
-        acc = (acc << 5) | static_cast<std::uint32_t>(v);
-        bits += 5;
-        if (bits >= 8 && byteIdx < out.raw_.size()) {
-            bits -= 8;
-            out.raw_[byteIdx++] = static_cast<std::uint8_t>((acc >> bits) & 0xFFu);
-        }
-    }
+    out.raw_[0] = static_cast<std::uint8_t>((bits25 >> 17) & 0xFFu);
+    out.raw_[1] = static_cast<std::uint8_t>((bits25 >> 9) & 0xFFu);
+    out.raw_[2] = static_cast<std::uint8_t>((bits25 >> 1) & 0xFFu);
+    out.raw_[3] = static_cast<std::uint8_t>((bits25 & 1u) << 7);
     return out;
 }
 

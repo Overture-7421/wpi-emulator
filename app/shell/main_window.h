@@ -69,6 +69,7 @@ public:
     QAction* closeAction() const { return closeAction_; }
     QMenu* recentMenu() const { return recentMenu_; }
     UpdateButton* updateButton() const { return updateButton_; }
+    QPushButton* copyRoomCodeButton() const { return copyRoomCodeButton_; }
     QAction* checkUpdatesAction() const { return checkUpdatesAction_; }
     QAction* updateAction() const { return updateAction_; }
     QAction* multiplayerAction() const { return multiplayerAction_; }
@@ -88,6 +89,7 @@ private:
     void rebuildRecentMenu();
     void browseForProject();
     void refreshUpdate();
+    void refreshTopRightCorner();
     void reportCheck(bool manual);
     void restartForUpdate();
 
@@ -119,7 +121,10 @@ private:
     QAction* multiplayerAction_ = nullptr;
     QAction* checkUpdatesAction_ = nullptr;
     QAction* updateAction_ = nullptr;
+    QWidget* topRightCorner_ = nullptr;
+    QPushButton* copyRoomCodeButton_ = nullptr;
     UpdateButton* updateButton_ = nullptr;
+    bool copyCodeFeedbackActive_ = false;
     QMenu* recentMenu_ = nullptr;
     QPointer<MultiplayerDialog> multiplayerDialog_;
     QPointer<MatchLobbyDialog> matchLobbyDialog_;

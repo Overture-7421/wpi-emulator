@@ -205,6 +205,24 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
         });
         QObject::connect(runPage, &runview::RunPage::matchLeaveRequested, &mp, &MultiplayerPanelModel::stopAll);
 
+        // Remember solo alliance, station, and start position per project so reopening keeps the user's choice.
+        QObject::connect(&runPage->driverStation(), &runview::DriverStationModel::changed, runPage,
+                         [&services, runPage]() {
+                             if (runPage->multiplayerPresentation() != runview::DriverStationPresentation::Solo ||
+                                 !services.session().hasProject())
+                                 return;
+                             ProjectPrefs p = services.session().prefs();
+                             p.alliance = runPage->driverStation().alliance();
+                             p.station = runPage->driverStation().station();
+                             services.session().updatePrefs(p);
+                         });
+        QObject::connect(&services.runtime(), &IRuntimeHost::startPositionChanged, runPage, [&services]() {
+            if (!services.session().hasProject() || !services.session().hasConfig()) return;
+            ProjectPrefs p = services.session().prefs();
+            p.startPositionId = services.runtime().startPosition();
+            services.session().updatePrefs(p);
+        });
+
         const auto syncMultiplayerRunUi = [&mp, runPage]() {
             const bool active = mp.active();
             if (!active) {
@@ -276,8 +294,7 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
             mpState.roleText = isHost ? QObject::tr("HOST") : QObject::tr("REMOTE MATCH");
             mpState.scoreText = QObject::tr("Red %1 - %2 Blue").arg(mp.redScore()).arg(mp.blueScore());
             mpState.shareCode = isHost ? mp.shareCode() : QString();
-            mpState.copyLabel =
-                mp.hostingWithBuiltInRelay() ? QObject::tr("Copy Code") : QObject::tr("Copy Invite");
+            mpState.copyLabel = QObject::tr("Copy Invite Code");
             mpState.showLobbyButton = true;
             mpState.leaveLabel = isHost ? QObject::tr("Close Room") : QObject::tr("Leave Match");
             for (const auto& m : entries) {

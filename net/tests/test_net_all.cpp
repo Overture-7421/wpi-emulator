@@ -131,6 +131,7 @@ TEST_CASE("InviteSecret and InviteLink round-trip and derive domain-separated to
     auto s = InviteSecret::generate();
     REQUIRE(s.ok());
     const std::string formatted = s.value().format();
+    CHECK(formatted.size() == 5);
     auto parsed = InviteSecret::parse(formatted);
     REQUIRE(parsed.ok());
     CHECK(parsed.value() == s.value());

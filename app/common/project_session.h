@@ -60,6 +60,8 @@ public:
 
     // Persists the model to <project>/.wpiemu/robot.json and makes it the current one.
     SaveOutcome commit(const sdk::RobotConfig& config, const ProjectPrefs& prefs);
+    // Persists per-project UI preferences (alliance, station, start position) without touching robot.json.
+    void updatePrefs(const ProjectPrefs& prefs);
     // Re-reads the project's files (e.g. after vendordeps changed).
     void refreshInspection();
 

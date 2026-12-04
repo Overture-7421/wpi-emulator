@@ -136,6 +136,8 @@ public:
     QToolButton* allianceButton() const { return allianceButton_; }
     QToolButton* startPositionButton() const { return startButton_; }
     QMenu* startPositionMenu() const { return startMenu_; }
+    QToolButton* matchButton() const { return matchButton_; }
+    QMenu* matchMenu() const { return matchMenu_; }
 
     // Key events from the application feed the keyboard joystick (see eventFilter). Public for tests.
     bool handleKey(int qtKey, bool down);
@@ -166,6 +168,7 @@ private:
     void refreshStatsLabels();
     void rebuildZoneMenu();
     void rebuildStartMenu();
+    void rebuildMatchMenu(const MatchPanelState& state);
     void selectStartPosition(const QString& id);
     void openCustomMultiplayerStartDialog();
     void onSceneChanged();
@@ -209,6 +212,7 @@ private:
     QComboBox* speedCombo_ = nullptr;
     QMenu* zoneMenu_ = nullptr;
     QMenu* startMenu_ = nullptr;
+    QMenu* matchMenu_ = nullptr;
     QMenu* cameraMenu_ = nullptr;
     QActionGroup* cameraActionGroup_ = nullptr;
     QAction* homeCameraAction_ = nullptr;
@@ -217,10 +221,13 @@ private:
     std::vector<QAction*> stationCameraActions_;
     QToolButton* startButton_ = nullptr;
     QToolButton* allianceButton_ = nullptr;
+    QToolButton* matchButton_ = nullptr;
     void updateAllianceButton();
     std::vector<sdk::StartPosition> startPositions_;
     MultiplayerLobbySetupState mpLobbySetup_;
     RemoteDriverStationState lastRemoteDsState_;
+    MatchPanelState lastMatchPanelState_;
+    bool hasMatchMenuState_ = false;
     QAction* restartAction_ = nullptr;
     QAction* restartRobotAction_ = nullptr;
     QMenu* restartMenu_ = nullptr;

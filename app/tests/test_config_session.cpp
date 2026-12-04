@@ -53,7 +53,7 @@ TEST_CASE("commit writes the project file, and reopening restores it") {
 
     sdk::RobotConfig config = defaultRobotConfig(*env.services);
     config.name = "Saved robot";
-    const SaveOutcome outcome = session.commit(config, ProjectPrefs{sdk::Alliance::Blue, 1});
+    const SaveOutcome outcome = session.commit(config, ProjectPrefs{sdk::Alliance::Blue, 1, {}});
     CHECK(outcome.ok());
     CHECK(outcome.path == env.services->configs().configPath(project.path()));
     CHECK(QFileInfo::exists(project.path() + "/.wpiemu/robot.json"));

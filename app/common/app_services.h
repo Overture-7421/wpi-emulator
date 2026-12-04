@@ -123,6 +123,7 @@ private:
     std::unique_ptr<UpdateService> updates_;
     std::unique_ptr<ToolchainProvisioner> provisioner_;
     std::unique_ptr<BuildToolsInstaller> buildTools_;
+    QString lastRestoredStartProject_;
 };
 
 }  // namespace wpiemu::app
