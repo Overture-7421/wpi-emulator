@@ -116,6 +116,9 @@ void RunPage::build() {
         settings_->setValue(QStringLiteral("runview/camera/follow"), scene_.followRobot());
     });
     updateAllianceButton();
+    matchMenu_ = new QMenu(this);
+    matchMenu_->setObjectName(QStringLiteral("runview.matchMenu"));
+    matchButton_ = viewport_->addMatchControl(matchMenu_);
     viewport_->addRestartControl(restartAction_, restartMenu_);
     viewport_->addSpeedControl(speedCombo_);
     viewport_->addCameraControl(cameraMenu_);
@@ -166,11 +169,6 @@ void RunPage::build() {
     connect(dsPanel_, &DriverStationPanel::drawerToggled, this, &RunPage::setDrawerVisible);
     connect(dsPanel_, &DriverStationPanel::setupRequested, this, [this] { openDrawerTab(DrawerTab::Setup); });
     connect(dsPanel_, &DriverStationPanel::hideBarRequested, this, [this] { setDriverStationBarVisible(false); });
-    connect(dsPanel_, &DriverStationPanel::matchCopyRequested, this, &RunPage::matchCopyRequested);
-    connect(dsPanel_, &DriverStationPanel::matchLobbyRequested, this, &RunPage::matchLobbyRequested);
-    connect(dsPanel_, &DriverStationPanel::matchLeaveRequested, this, &RunPage::matchLeaveRequested);
-    connect(dsPanel_, &DriverStationPanel::matchRejoinRequested, this, &RunPage::matchRejoinRequested);
-    connect(dsPanel_, &DriverStationPanel::matchTabRequested, this, [this] { openDrawerTab(DrawerTab::Match); });
     connect(matchTab_, &MatchTabView::copyRequested, this, &RunPage::matchCopyRequested);
     connect(matchTab_, &MatchTabView::lobbyRequested, this, &RunPage::matchLobbyRequested);
     connect(matchTab_, &MatchTabView::leaveRequested, this, &RunPage::matchLeaveRequested);
@@ -557,10 +555,48 @@ void RunPage::setRemoteDriverStationState(const RemoteDriverStationState& state)
     updatePullTabAppearance();
 }
 
+void RunPage::rebuildMatchMenu(const MatchPanelState& state) {
+    if (matchMenu_ == nullptr) return;
+    for (QAction* a : matchMenu_->actions()) {
+        matchMenu_->removeAction(a);
+        a->deleteLater();
+    }
+    if (!state.visible) return;
+    if (state.isHost && !state.shareCode.isEmpty()) {
+        const QString copyText = state.copyLabel.isEmpty() ? tr("Copy Invite Code") : state.copyLabel;
+        connect(matchMenu_->addAction(copyText), &QAction::triggered, this, &RunPage::matchCopyRequested);
+    }
+    if (state.showLobbyButton) {
+        connect(matchMenu_->addAction(tr("Lobby & Roster…")), &QAction::triggered, this,
+                &RunPage::matchLobbyRequested);
+    }
+    connect(matchMenu_->addAction(tr("Show Match Tab")), &QAction::triggered, this,
+            [this] { openDrawerTab(DrawerTab::Match); });
+    if (state.canRejoin) {
+        connect(matchMenu_->addAction(tr("Rejoin Match")), &QAction::triggered, this,
+                &RunPage::matchRejoinRequested);
+    }
+    matchMenu_->addSeparator();
+    const QString leaveText = state.leaveLabel.isEmpty() ? tr("Leave Match") : state.leaveLabel;
+    connect(matchMenu_->addAction(leaveText), &QAction::triggered, this, &RunPage::matchLeaveRequested);
+}
+
 void RunPage::setMatchPanel(const MatchPanelState& state) {
-    if (dsPanel_ != nullptr) dsPanel_->setMatchPanelState(state);
+    const bool menuChanged = !hasMatchMenuState_ || lastMatchPanelState_.visible != state.visible ||
+                             lastMatchPanelState_.isHost != state.isHost ||
+                             lastMatchPanelState_.shareCode != state.shareCode ||
+                             lastMatchPanelState_.copyLabel != state.copyLabel ||
+                             lastMatchPanelState_.showLobbyButton != state.showLobbyButton ||
+                             lastMatchPanelState_.canRejoin != state.canRejoin ||
+                             lastMatchPanelState_.leaveLabel != state.leaveLabel;
+    const bool visChanged = !hasMatchMenuState_ || lastMatchPanelState_.visible != state.visible;
+    lastMatchPanelState_ = state;
+    hasMatchMenuState_ = true;
+
+    if (menuChanged) rebuildMatchMenu(state);
+    if (visChanged && viewport_ != nullptr) viewport_->setMatchControlVisible(state.visible);
     if (matchTab_ != nullptr) matchTab_->setState(state);
-    if (drawer_ != nullptr) drawer_->setMatchTabVisible(state.visible);
+    if (visChanged && drawer_ != nullptr) drawer_->setMatchTabVisible(state.visible);
 }
 
 void RunPage::setMultiplayerLobbySetup(const MultiplayerLobbySetupState& state) {

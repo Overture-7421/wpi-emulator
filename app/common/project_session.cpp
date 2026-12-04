@@ -158,6 +158,12 @@ void ProjectSession::checkConfigFile() {
     (void)reloadFromDisk();
 }
 
+void ProjectSession::updatePrefs(const ProjectPrefs& prefs) {
+    if (!hasProject() || prefs == prefs_) return;
+    prefs_ = prefs;
+    prefsStore_.save(path_, prefs_);
+}
+
 void ProjectSession::refreshInspection() {
     if (!hasProject()) return;
     inspection_ = inspector_.inspect(path_);

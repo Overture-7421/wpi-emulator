@@ -5,7 +5,6 @@
 #include "driver_station_model.h"
 #include "enable_switch.h"
 #include "joystick_manager.h"
-#include "match_tab_view.h"
 #include "sim_stats.h"
 #include "ui_density.h"
 
@@ -13,7 +12,6 @@ class QAction;
 class QDialog;
 class QHBoxLayout;
 class QLabel;
-class QMenu;
 class QPushButton;
 class QTimer;
 class QToolButton;
@@ -67,12 +65,10 @@ public:
     QPushButton* modeButton(DsMode mode) const { return modeButtons_[static_cast<int>(mode)]; }
     QToolButton* drawerButton() const { return drawerButton_; }
     QToolButton* hideButton() const { return hideButton_; }
-    QToolButton* matchMenuButton() const { return matchMenuButton_; }
 
     void setPresentation(DriverStationPresentation mode);
     DriverStationPresentation presentation() const { return presentation_; }
     void setRemoteState(const RemoteDriverStationState& state);
-    void setMatchPanelState(const MatchPanelState& state);
     void setDrawerOpen(bool open);
     void applyDensity(const DensityMetrics& metrics);
 
@@ -98,25 +94,18 @@ signals:
     void drawerToggled(bool open);
     void setupRequested();
     void hideBarRequested();
-    void matchCopyRequested();
-    void matchLobbyRequested();
-    void matchLeaveRequested();
-    void matchRejoinRequested();
-    void matchTabRequested();
 
 private:
     void refreshClock();
     void refreshLiveMode();
     void applyPresentationVisibility();
     void updateResponsiveVisibility();
-    void rebuildMatchMenu();
 
     DriverStationModel& model_;
     JoystickManager& joysticks_;
     DriverStationPresentation presentation_ = DriverStationPresentation::Solo;
     DsMode hostSelectedMode_ = DsMode::Practice;
     RemoteDriverStationState remoteState_;
-    MatchPanelState matchState_;
     DensityMetrics metrics_;
     bool robotConnected_ = false;
 
@@ -133,8 +122,6 @@ private:
     QString lastClock_;
     StatusChip* robotChip_ = nullptr;
     StatusChip* joystickChip_ = nullptr;
-    QToolButton* matchMenuButton_ = nullptr;
-    QMenu* matchMenu_ = nullptr;
     QToolButton* drawerButton_ = nullptr;
     QToolButton* settingsButton_ = nullptr;
     QToolButton* hideButton_ = nullptr;

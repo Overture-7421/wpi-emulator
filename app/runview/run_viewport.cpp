@@ -308,6 +308,30 @@ QToolButton* RunViewport::addCameraControl(QMenu* menu) {
     return button;
 }
 
+QToolButton* RunViewport::addMatchControl(QMenu* menu) {
+    auto* button = new QToolButton;
+    button->setObjectName(QStringLiteral("runview.matchButton"));
+    button->setText(tr("Match ▾"));
+    button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    button->setFixedSize(76, 34);
+    button->setMenu(menu);
+    button->setPopupMode(QToolButton::InstantPopup);
+    button->setToolTip(tr("Remote match options (roster, copy code, leave)"));
+    button->setAccessibleName(tr("Match options"));
+    button->setCursor(Qt::PointingHandCursor);
+    matchButton_ = button;
+    addControl(button);
+    button->hide();
+    placeControls();
+    return button;
+}
+
+void RunViewport::setMatchControlVisible(bool visible) {
+    if (matchButton_ == nullptr) return;
+    matchButton_->setVisible(visible);
+    placeControls();
+}
+
 QToolButton* RunViewport::addAllianceControl() {
     auto* button = new QToolButton;
     button->setObjectName(QStringLiteral("runview.allianceButton"));

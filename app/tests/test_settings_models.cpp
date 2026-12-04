@@ -141,9 +141,10 @@ TEST_CASE("project prefs keys do not depend on how the same folder was spelled")
     ProjectPrefsStore prefs(store);
     QTemporaryDir dir;
     QDir().mkpath(dir.filePath(QStringLiteral("p1")));
-    prefs.save(dir.filePath(QStringLiteral("p1")), ProjectPrefs{sdk::Alliance::Blue, 3});
+    prefs.save(dir.filePath(QStringLiteral("p1")), ProjectPrefs{sdk::Alliance::Blue, 3, QStringLiteral("blue_left")});
     CHECK(prefs.load(dir.filePath(QStringLiteral("x/../p1/"))).alliance == sdk::Alliance::Blue);
     CHECK(prefs.load(dir.filePath(QStringLiteral("x/../p1/"))).station == 3);
+    CHECK(prefs.load(dir.filePath(QStringLiteral("x/../p1/"))).startPositionId == QStringLiteral("blue_left"));
 }
 
 TEST_CASE("project prefs are stored per project") {
@@ -151,10 +152,11 @@ TEST_CASE("project prefs are stored per project") {
     ProjectPrefsStore prefs(store);
     QTemporaryDir a, b;
     CHECK(prefs.load(a.path()) == ProjectPrefs{});
-    prefs.save(a.path(), ProjectPrefs{sdk::Alliance::Blue, 3});
+    prefs.save(a.path(), ProjectPrefs{sdk::Alliance::Blue, 3, QStringLiteral("blue_center")});
     CHECK(prefs.load(a.path()).alliance == sdk::Alliance::Blue);
     CHECK(prefs.load(a.path()).station == 3);
+    CHECK(prefs.load(a.path()).startPositionId == QStringLiteral("blue_center"));
     CHECK(prefs.load(b.path()) == ProjectPrefs{});
-    prefs.save(a.path(), ProjectPrefs{sdk::Alliance::Red, 99});   // out-of-range station is clamped
+    prefs.save(a.path(), ProjectPrefs{sdk::Alliance::Red, 99, {}});   // out-of-range station is clamped
     CHECK(prefs.load(a.path()).station == 3);
 }

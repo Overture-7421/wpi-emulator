@@ -12,6 +12,7 @@ namespace wpiemu::app {
 struct ProjectPrefs {
     sdk::Alliance alliance = sdk::Alliance::Red;
     int station = 2;   // 1..3
+    QString startPositionId;
 
     bool operator==(const ProjectPrefs&) const = default;
 };

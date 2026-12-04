@@ -199,17 +199,6 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
     robotChip_ = new StatusChip(this);
     joystickChip_ = new StatusChip(this);
 
-    matchMenu_ = new QMenu(this);
-    matchMenu_->setObjectName(QStringLiteral("runview.matchMenu"));
-    matchMenuButton_ = new QToolButton(this);
-    matchMenuButton_->setObjectName(QStringLiteral("runview.matchMenuButton"));
-    matchMenuButton_->setText(tr("Match"));
-    matchMenuButton_->setPopupMode(QToolButton::InstantPopup);
-    matchMenuButton_->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    matchMenuButton_->setMenu(matchMenu_);
-    matchMenuButton_->setCursor(Qt::PointingHandCursor);
-    matchMenuButton_->hide();
-
     const QColor iconColor = palette().color(QPalette::WindowText);
     drawerButton_ = new QToolButton(this);
     drawerButton_->setObjectName(QStringLiteral("runview.drawerToggleButton"));
@@ -256,7 +245,6 @@ DriverStationPanel::DriverStationPanel(DriverStationModel& model, JoystickManage
     barLayout_->addStretch(0);
     barLayout_->addWidget(robotChip_);
     barLayout_->addWidget(joystickChip_);
-    barLayout_->addWidget(matchMenuButton_);
     barLayout_->addWidget(drawerButton_);
     barLayout_->addWidget(settingsButton_);
     barLayout_->addWidget(hideButton_);
@@ -371,7 +359,6 @@ void DriverStationPanel::applyDensity(const DensityMetrics& metrics) {
     readyButton_->setFixedHeight(h);
     controlsButton_->setFixedHeight(h);
     remoteBanner_->setFixedHeight(h);
-    matchMenuButton_->setFixedHeight(h);
     drawerButton_->setFixedSize(h, h);
     settingsButton_->setFixedSize(h, h);
     hideButton_->setFixedSize(std::max(24, h - 6), h);
@@ -403,34 +390,6 @@ void DriverStationPanel::setPresentation(DriverStationPresentation mode) {
 void DriverStationPanel::setRemoteState(const RemoteDriverStationState& state) {
     remoteState_ = state;
     if (presentation_ != DriverStationPresentation::Solo) refresh();
-}
-
-void DriverStationPanel::setMatchPanelState(const MatchPanelState& state) {
-    matchState_ = state;
-    matchMenuButton_->setVisible(state.visible);
-    rebuildMatchMenu();
-}
-
-void DriverStationPanel::rebuildMatchMenu() {
-    matchMenu_->clear();
-    if (!matchState_.visible) return;
-    if (matchState_.isHost && !matchState_.shareCode.isEmpty()) {
-        const QString copyText = matchState_.copyLabel.isEmpty() ? tr("Copy Code") : matchState_.copyLabel;
-        connect(matchMenu_->addAction(copyText), &QAction::triggered, this, &DriverStationPanel::matchCopyRequested);
-    }
-    if (matchState_.showLobbyButton) {
-        connect(matchMenu_->addAction(tr("Lobby & Roster…")), &QAction::triggered, this,
-                &DriverStationPanel::matchLobbyRequested);
-    }
-    connect(matchMenu_->addAction(tr("Show Match Tab")), &QAction::triggered, this,
-            &DriverStationPanel::matchTabRequested);
-    if (matchState_.canRejoin) {
-        connect(matchMenu_->addAction(tr("Rejoin Match")), &QAction::triggered, this,
-                &DriverStationPanel::matchRejoinRequested);
-    }
-    matchMenu_->addSeparator();
-    const QString leaveText = matchState_.leaveLabel.isEmpty() ? tr("Leave Match") : matchState_.leaveLabel;
-    connect(matchMenu_->addAction(leaveText), &QAction::triggered, this, &DriverStationPanel::matchLeaveRequested);
 }
 
 void DriverStationPanel::applyPresentationVisibility() {

@@ -1,16 +1,19 @@
 #include "shell/main_window.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QDragEnterEvent>
 #include <QDir>
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QHBoxLayout>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
+#include <QTimer>
 #include <QUrl>
 
 #include "common/ui_helpers.h"
@@ -66,9 +69,33 @@ MainWindow::MainWindow(AppServices& services, ShellController& controller, const
     menuBar()->installEventFilter(this);
     centerModeSwitcher();
 
-    // The Update button sits in the menu bar's right corner, and the same actions are mirrored in the Help menu.
-    updateButton_ = new UpdateButton(services_.updates());
-    menuBar()->setCornerWidget(updateButton_, Qt::TopRightCorner);
+    // Top-right menu bar corner: Copy Room Code (while hosting a remote match) + Update button.
+    topRightCorner_ = new QWidget(menuBar());
+    auto* cornerLayout = new QHBoxLayout(topRightCorner_);
+    cornerLayout->setContentsMargins(0, 0, 4, 0);
+    cornerLayout->setSpacing(6);
+    copyRoomCodeButton_ = new QPushButton(topRightCorner_);
+    copyRoomCodeButton_->setObjectName(QStringLiteral("shell.copyRoomCodeButton"));
+    copyRoomCodeButton_->setCursor(Qt::PointingHandCursor);
+    copyRoomCodeButton_->setStyleSheet(QStringLiteral(
+        "QPushButton { padding: 2px 10px; font-weight: 600; border-radius: 5px; }"));
+    copyRoomCodeButton_->hide();
+    connect(copyRoomCodeButton_, &QPushButton::clicked, this, [this] {
+        const QString share = services_.multiplayer().shareCode();
+        if (share.isEmpty()) return;
+        if (QClipboard* cb = QApplication::clipboard()) cb->setText(share);
+        copyCodeFeedbackActive_ = true;
+        copyRoomCodeButton_->setText(tr("Copied!"));
+        refreshTopRightCorner();
+        QTimer::singleShot(1500, this, [this] {
+            copyCodeFeedbackActive_ = false;
+            refreshTopRightCorner();
+        });
+    });
+    updateButton_ = new UpdateButton(services_.updates(), topRightCorner_);
+    cornerLayout->addWidget(copyRoomCodeButton_);
+    cornerLayout->addWidget(updateButton_);
+    menuBar()->setCornerWidget(topRightCorner_, Qt::TopRightCorner);
     connect(&services_.updates(), &UpdateService::stateChanged, this, &MainWindow::refreshUpdate);
     connect(&services_.updates(), &UpdateService::progressChanged, this, &MainWindow::refreshUpdate);
     connect(&services_.updates(), &UpdateService::checkFinished, this, &MainWindow::reportCheck);
@@ -105,6 +132,7 @@ MainWindow::MainWindow(AppServices& services, ShellController& controller, const
     connect(&services_.recentProjects(), &RecentProjects::changed, this, &MainWindow::rebuildRecentMenu);
     connect(&services_.settings(), &AppSettings::changed, this, [this] { refresh(); });
     connect(&services_.multiplayer(), &MultiplayerPanelModel::activeChanged, this, [this](bool active) {
+        copyCodeFeedbackActive_ = false;
         refresh();
         if (active) {
             if (multiplayerDialog_) multiplayerDialog_->hide();
@@ -114,6 +142,7 @@ MainWindow::MainWindow(AppServices& services, ShellController& controller, const
             if (matchLobbyDialog_) matchLobbyDialog_->hide();
         }
     });
+    connect(&services_.multiplayer(), &MultiplayerPanelModel::changed, this, &MainWindow::refreshTopRightCorner);
     if (pages_.onOpenMultiplayerLobby) {
         pages_.onOpenMultiplayerLobby(this, [this] { showMatchLobbyDialog(); });
     }
@@ -275,10 +304,34 @@ void MainWindow::refresh() {
     const QString baseTitle =
         services_.demo() ? tr("%1 [Demo]").arg(controller_.windowTitle()) : controller_.windowTitle();
     setWindowTitle(mpActive ? tr("%1 [Remote Match]").arg(baseTitle) : baseTitle);
+    refreshTopRightCorner();
 }
 
 void MainWindow::showMessage(const QString& text) {
     messageRunner_(text);
+}
+
+void MainWindow::refreshTopRightCorner() {
+    if (topRightCorner_ == nullptr || copyRoomCodeButton_ == nullptr) return;
+    const MultiplayerPanelModel& mp = services_.multiplayer();
+    const bool hosting = mp.hosting();
+    const QString share = hosting ? mp.shareCode() : QString();
+    const bool showCopy = hosting && !share.isEmpty();
+    const QString desiredText = copyCodeFeedbackActive_ ? tr("Copied!") : tr("Copy Invite Code");
+    const bool visChanged = (copyRoomCodeButton_->isVisibleTo(topRightCorner_) != showCopy);
+    const bool textChanged = showCopy && (copyRoomCodeButton_->text() != desiredText);
+
+    copyRoomCodeButton_->setVisible(showCopy);
+    if (showCopy) {
+        if (textChanged) copyRoomCodeButton_->setText(desiredText);
+        copyRoomCodeButton_->setToolTip(tr("Copy invite code to clipboard"));
+    }
+    if (visChanged || textChanged) {
+        // Re-seat the corner widget only when text or visibility changed so the menu bar recalculates its width.
+        menuBar()->setCornerWidget(topRightCorner_, Qt::TopRightCorner);
+        topRightCorner_->adjustSize();
+        centerModeSwitcher();
+    }
 }
 
 void MainWindow::refreshUpdate() {
@@ -289,9 +342,11 @@ void MainWindow::refreshUpdate() {
     updateAction_->setEnabled(p.menuEnabled);
     updateAction_->setToolTip(p.tooltip);
     checkUpdatesAction_->setEnabled(!services_.demo() && !updates.busy());
-    // The menu bar sizes its corner from the button's hint only when asked: re-seat it after the text changed.
-    menuBar()->setCornerWidget(updateButton_, Qt::TopRightCorner);
     updateButton_->setVisible(p.visible);
+    refreshTopRightCorner();
+    menuBar()->setCornerWidget(topRightCorner_, Qt::TopRightCorner);
+    topRightCorner_->adjustSize();
+    centerModeSwitcher();
 }
 
 // Only a check the user asked for reports its outcome; the button already says "update available".
