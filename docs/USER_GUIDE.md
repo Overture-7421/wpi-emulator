@@ -155,11 +155,16 @@ Driver Station application:
   switch to run that mode. **Practice** runs autonomous,
   a disabled gap, then teleop on a match clock.
   Practice defaults are 20 seconds autonomous, 3 seconds gap, and 140 seconds teleop; adjust
-  them in **Driver Station settings > Setup**.
-- Click the enable toggle again or press `Enter` to disable. `Space` latches emergency stop; click
-  **E-STOPPED** to clear it. The Driver Station settings also set alliance, station, game
-  message, Practice timings, and joystick bindings.
-- The default keyboard joystick uses `W A S D` for the left stick, arrows for the right stick,
+  them in the drawer's **Setup** tab.
+- Flip the switch again or press `Enter` to disable. `Space` latches emergency stop; click
+  **E-STOPPED** to clear it. `Enter` and `Space` continue to work even when the Driver Station
+  bar is hidden.
+- Open the collapsible drawer (`Ctrl+J` or the drawer toggle) for **Console**, **Stats**,
+  **Setup** (alliance, station, game message, Practice timings), and **Match** (in multiplayer).
+  Hide or restore the Driver Station bar with `Ctrl+D`, **View > Driver Station bar**, or the
+  slim status pull tab at the bottom edge. Adjust density (**Automatic**, **Comfortable**, or
+  **Compact**) in **File > Settings… > Appearance**.
+- Open the cog button for joystick and keyboard bindings. The default keyboard joystick uses `W A S D` for the left stick, arrows for the right stick,
   `U` / `O` for triggers, `Z X C V Q E R F G H N M` for buttons, and `I J K L` for the POV.
   Click a binding to relearn it; `Esc` cancels. Rebinding works while the Driver Station
   settings window itself is focused; you do not need to click the main window first. Gamepads

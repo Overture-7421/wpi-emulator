@@ -1,5 +1,7 @@
 // Standalone demo of the run view against FakeRunBackend. Also used for headless screenshots:
 //   wpiemu_runview_demo --scenario running|practice|... --camera driver --screenshot out.png [--size 1500x900] [--state]
+//                       [--density auto|comfortable|compact] [--hide-bar] [--drawer open|closed|console|stats|setup|match]
+//                       [--presentation solo|host|emulator|simple]
 // --state opens the Robot state window (and saves it next to the screenshot as out.png.state.png).
 // --camera accepts home, driver, blue1..blue3 or red1..red3; --no-follow disables Driver POV tracking.
 // Scenarios: idle, starting, running, crash, timeout, mismatch, failed.
@@ -51,6 +53,10 @@ int main(int argc, char* argv[]) {
     const QString size = argValue(args, QStringLiteral("--size"), QStringLiteral("1500x900"));
     const int settle = argValue(args, QStringLiteral("--settle"), QStringLiteral("2500")).toInt();
     const QString camera = argValue(args, QStringLiteral("--camera"));
+    const QString densityArg = argValue(args, QStringLiteral("--density"));
+    const QString drawerArg = argValue(args, QStringLiteral("--drawer"));
+    const QString presArg = argValue(args, QStringLiteral("--presentation"));
+    const bool hideBar = args.contains(QStringLiteral("--hide-bar"));
 
     QTemporaryDir settingsDir;
     QSettings settings(settingsDir.filePath(QStringLiteral("demo.ini")), QSettings::IniFormat);
@@ -73,6 +79,7 @@ int main(int argc, char* argv[]) {
     RunPageOptions pageOptions;
     pageOptions.settings = &settings;
     pageOptions.gamepads = &gamepads;
+    if (!densityArg.isEmpty()) pageOptions.densityMode = densityModeFromKey(densityArg);
     RunPage page(backend, pageOptions);
 
     QMainWindow window;
@@ -82,6 +89,19 @@ int main(int argc, char* argv[]) {
     window.resize(wh.value(0).toInt(), wh.value(1).toInt());
     if (args.contains(QStringLiteral("--park"))) window.move(kParkedWindowX, 100);   // real platform, window out of sight (screenshots)
     window.show();
+
+    if (!presArg.isEmpty()) {
+        if (presArg == QLatin1String("host")) page.setMultiplayerPresentation(DriverStationPresentation::MultiplayerHost);
+        else if (presArg == QLatin1String("emulator")) page.setMultiplayerPresentation(DriverStationPresentation::MultiplayerEmulator);
+        else if (presArg == QLatin1String("simple")) page.setMultiplayerPresentation(DriverStationPresentation::SimplifiedClient);
+        else page.setMultiplayerPresentation(DriverStationPresentation::Solo);
+    }
+    if (hideBar) page.setDriverStationBarVisible(false);
+    if (drawerArg == QLatin1String("closed")) page.setDrawerVisible(false);
+    else if (drawerArg == QLatin1String("open") || drawerArg == QLatin1String("console")) page.openDrawerTab(DrawerTab::Console);
+    else if (drawerArg == QLatin1String("stats")) page.openDrawerTab(DrawerTab::Stats);
+    else if (drawerArg == QLatin1String("setup")) page.openDrawerTab(DrawerTab::Setup);
+    else if (drawerArg == QLatin1String("match")) page.openDrawerTab(DrawerTab::Match);
 
     if (args.contains(QStringLiteral("--joysticks"))) page.driverStationPanel()->showSettings(1);
     if (args.contains(QStringLiteral("--state"))) page.stateAction()->setChecked(true);

@@ -61,6 +61,13 @@ and smooths its gaze using elapsed UI-frame time, including while simulation is 
 presets never write simulation inputs or change the Driver Station alliance or station. The
 viewport's Driver POV is distinct from simulated robot cameras, which publish vision results.
 
+The Run view lays out its 3D viewport above a collapsible drawer (**Console**, **Stats**,
+**Setup**, and **Match** in multiplayer) and a single-row **Driver Station bar** that can be
+hidden to a 16 px state-tinted pull tab (`Ctrl+D`). `Enter` (disable) and `Space` (emergency
+stop) live on `RunPage` so they stay active while the bar is hidden. Density adapts
+automatically with hysteresis (Compact below 1200 px wide or 720 px tall) and can be
+overridden in Settings > Appearance.
+
 Launching robot code and starting simulation are separate operations. A live robot can stay
 connected for device discovery; beginning and ending simulation enter and leave lock-step
 without restarting the robot. Resetting simulation does not rerun robot initialization.
