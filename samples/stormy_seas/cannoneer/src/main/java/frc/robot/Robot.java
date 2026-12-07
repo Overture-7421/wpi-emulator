@@ -307,4 +307,11 @@ public class Robot extends TimedRobot {
         launcherMotor.stopMotor();
         plankArmMotor.stopMotor();
     }
+
+    @Override
+    public void disabledPeriodic() {
+        if (autoStep == 0 && teleopStep == 0) {
+            syncStartPose();
+        }
+    }
 }

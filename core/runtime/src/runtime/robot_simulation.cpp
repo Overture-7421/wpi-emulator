@@ -487,6 +487,7 @@ void RobotSimulation::reset(const Pose3& spawnPose) {
     std::erase_if(warnings_, [](const HubWarning& w) { return w.code == "brownout"; });
     std::fill(replicatedWheelSteer_.begin(), replicatedWheelSteer_.end(), 0.f);
     std::fill(replicatedWheelSpin_.begin(), replicatedWheelSpin_.end(), 0.f);
+    writeImu(0.0);
     if (vision_) vision_->reset();
 }
 
