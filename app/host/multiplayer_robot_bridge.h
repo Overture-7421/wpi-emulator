@@ -68,7 +68,8 @@ public:
     const std::string& endpoint() const;
 
 private:
-    explicit MultiplayerRobotBridge(const sdk::IWallClock* clock, core::runtime::LockstepChannelOptions channelOpts);
+    MultiplayerRobotBridge(const sdk::IWallClock* clock, std::unique_ptr<RobotProcessHost> process,
+                           core::runtime::LockstepChannelOptions channelOpts);
 
     core::runtime::MessageInbox& activeInbox();
     void sendDriverStation(const sdk::proto::DsState& baseDs, core::match::MatchWorld& world,

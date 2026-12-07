@@ -6,7 +6,9 @@
 
 class QComboBox;
 class QDoubleSpinBox;
+class QLabel;
 class QLineEdit;
+class QPushButton;
 class QRadioButton;
 
 namespace wpiemu::app::runview {
@@ -30,6 +32,8 @@ private:
     QDoubleSpinBox* autoSeconds_ = nullptr;
     QDoubleSpinBox* gapSeconds_ = nullptr;
     QDoubleSpinBox* teleopSeconds_ = nullptr;
+    QLabel* seasonHint_ = nullptr;
+    QPushButton* resetTimingButton_ = nullptr;
     bool updating_ = false;
 };
 

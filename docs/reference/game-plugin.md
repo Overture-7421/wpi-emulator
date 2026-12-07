@@ -51,6 +51,10 @@ Foreign prefixes are validation errors; undeclared IDs with the plugin's prefix 
 `contributeEditorPanels()` and `contributeHud()` return Qt-free SDK descriptors, never widgets.
 
 `fieldFrame()` supplies field dimensions and alliance symmetry for start-position copying.
+`matchTiming()` optionally supplies season match durations (`MatchTiming`: `autoS`, `gapS`,
+`teleopS`, `endgameS`; robot-visible TELEOP is `teleopS + endgameS`, with `endgameS` as its
+trailing portion). The Driver Station Practice panel uses these values as per-season defaults
+(with **Reset to season**), and the 3v3 match host seeds its timeline from them.
 `aprilTagLayout()` supplies field-frame tag poses and field dimensions; a nonempty layout requires
 finite positive length and width. An empty layout gives simulated cameras no tags to observe. Tags
 default to the FRC-wide `kFrcAprilTagSizeM` (6.5 in); set `AprilTag::sizeM` only for a different

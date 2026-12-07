@@ -124,52 +124,7 @@ double MatchController::periodRemainingS() const {
 
 proto::DsState MatchController::dsForRobot(proto::AllianceStation station, bool connected,
                                            const std::string& gameSpecificMessage) const {
-    proto::DsState ds;
-    ds.dsAttached = connected;
-    ds.fmsAttached = !isFreePlayPhase(phase_) && (active() || phase_ == MatchPhase::Ended);
-    ds.station = station;
-    ds.eStop = eStopped_;
-    ds.gameSpecificMessage = gameSpecificMessage;
-    ds.matchTimeS = periodRemainingS();
-
-    if (!connected || eStopped_) {
-        ds.enabled = false;
-        ds.mode = (phase_ == MatchPhase::Auto || phase_ == MatchPhase::FreeAuto)
-                      ? proto::RobotMode::Autonomous
-                      : (phase_ == MatchPhase::FreeTest ? proto::RobotMode::Test : proto::RobotMode::Teleop);
-        return ds;
-    }
-
-    switch (phase_) {
-        case MatchPhase::Auto:
-        case MatchPhase::FreeAuto:
-            ds.enabled = true;
-            ds.mode = proto::RobotMode::Autonomous;
-            break;
-        case MatchPhase::Teleop:
-        case MatchPhase::FreeTeleop:
-            ds.enabled = true;
-            ds.mode = proto::RobotMode::Teleop;
-            break;
-        case MatchPhase::FreeTest:
-            ds.enabled = true;
-            ds.mode = proto::RobotMode::Test;
-            break;
-        case MatchPhase::Gap:
-            ds.enabled = false;
-            ds.mode = proto::RobotMode::Teleop;
-            break;
-        case MatchPhase::Countdown:
-            ds.enabled = false;
-            ds.mode = proto::RobotMode::Autonomous;
-            break;
-        case MatchPhase::Lobby:
-        case MatchPhase::Ended:
-            ds.enabled = false;
-            ds.mode = proto::RobotMode::Teleop;
-            break;
-    }
-    return ds;
+    return dsStateForMatchPhase(phase_, station, connected, eStopped_, periodRemainingS(), gameSpecificMessage);
 }
 
 MatchSnapshotInfo MatchController::snapshotInfo(int redScore, int blueScore) const {

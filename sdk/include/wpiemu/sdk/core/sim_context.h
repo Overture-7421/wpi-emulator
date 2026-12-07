@@ -42,7 +42,7 @@ struct SimContextServices {
     IMechanismDirectory* mechanisms = nullptr;  // null until mechanisms are built
     IMechanismPhysicsCoupling* coupling = nullptr;  // null => SimContext::coupling() is a null object
     ISoundCueSink* sounds = nullptr;      // null => requested sound cues are discarded
-    IRobotDirectory* robots = nullptr;    // null => single-robot context (fallback to chassisBody/config/driverStation)
+    IRobotDirectory* robots = nullptr;    // populated by RobotSimulation (SingleRobotDirectory), MatchWorld, and FakeSimEnvironment
 };
 
 class SimContext {
@@ -66,7 +66,7 @@ public:
     // Null until the runtime has built them (e.g. during IGameModule::createGameState).
     IGameState* gameState() { return gameState_; }
     IMechanismDirectory* mechanisms() { return s_.mechanisms; }
-    // All robots in the world (null in legacy single-robot contexts where only chassisBody() exists).
+    // All robots in the world (always populated by SimulationSession, MatchWorld, and FakeSimEnvironment).
     IRobotDirectory* robots() const { return s_.robots; }
     // Never null: a no-op null object (capabilities() all false) when the runtime did not bind
     // one. Mechanisms submit before the physics step and read prior-step loads (see physics_coupling.h).

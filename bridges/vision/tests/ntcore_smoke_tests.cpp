@@ -112,7 +112,7 @@ TEST_CASE("vision ntcore binding: HAL time and NT publication convert the HAL's 
     CHECK(backend->nowUs() - before == 40'000);
     REQUIRE(backend->publish("/wpiemu_test/clock", vis::ntDouble(2.0), before + 40'000).ok());
     CHECK(readDirect("/wpiemu_test/clock").time == (before + 40'000) * kNativeTimePerUs);
-    if (kNativeTimePerUs > 1)   // a nanosecond clock cannot represent the largest microsecond value
+    if constexpr (kNativeTimePerUs > 1)   // a nanosecond clock cannot represent the largest microsecond value
         CHECK_FALSE(backend->publish("/wpiemu_test/overflow", vis::ntDouble(2.0),
                                      std::numeric_limits<std::int64_t>::max()).ok());
     if (!paused) HALSIM_ResumeTiming();

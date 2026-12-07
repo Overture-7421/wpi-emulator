@@ -4,6 +4,7 @@
 
 #include "runtime_fixtures.h"
 #include "wpiemu/core/runtime/simulation_session.h"
+#include "wpiemu/sdk/game/null_objects.h"
 #include "wpiemu/sdk/game/sound_cue_queue.h"
 #include "wpiemu/sdk/testing/device_fixtures.h"
 #include "wpiemu/sdk/testing/fake_clock_logger.h"
@@ -617,6 +618,62 @@ TEST_CASE("session: link poses resolve through the attachment chain, broken chai
     const auto& warnings = s.sessionWarnings();
     REQUIRE(warnings.size() == 1);
     CHECK(warnings[0].code == "attachment_unresolved");
+}
+
+TEST_CASE("session: solo SimulationSession binds SingleRobotDirectory and syncs station") {
+    struct DirObserver final : IGameState {
+        std::size_t observedCount = 0;
+        proto::AllianceStation observedStation = proto::AllianceStation::Red1;
+        BodyId observedChassis;
+
+        std::string_view pluginId() const override { return "dir_observer"; }
+        void reset(SimContext& ctx) override { observe(ctx); }
+        void step(SimContext& ctx, double) override { observe(ctx); }
+        void publish(SnapshotBuilder&) const override {}
+
+        void observe(SimContext& ctx) {
+            REQUIRE(ctx.robots() != nullptr);
+            const auto span = ctx.robots()->robots();
+            observedCount = span.size();
+            if (!span.empty()) {
+                observedStation = span[0].station;
+                observedChassis = span[0].chassisBody;
+            }
+        }
+    };
+    struct DirObserverModule final : IGameModule {
+        DirObserver* statePtr = nullptr;
+        GameMetadata metadata() const override { return {"dir_observer", "DirObserver", 2997, "", 1, 1, 0}; }
+        Status registerMechanisms(MechanismFactory&) override { return okStatus(); }
+        Result<std::unique_ptr<IField>> createField(IPhysicsWorld&) override {
+            return std::unique_ptr<IField>(std::make_unique<EmptyField>());
+        }
+        Result<std::unique_ptr<IGameState>> createGameState(SimContext&) override {
+            auto st = std::make_unique<DirObserver>();
+            statePtr = st.get();
+            return std::unique_ptr<IGameState>(std::move(st));
+        }
+        PluginConfigSchema contributeConfigSchema() const override { return {}; }
+    };
+
+    Fixture f;
+    auto mod = std::make_unique<DirObserverModule>();
+    auto* modPtr = mod.get();
+    REQUIRE(f.reg.plugins.add(std::move(mod)).ok());
+
+    RobotConfig c = sampleConfig();
+    c.gamePluginId = "dir_observer";
+    SimulationSession& s = f.make(c);
+    REQUIRE(modPtr->statePtr != nullptr);
+    CHECK(modPtr->statePtr->observedCount == 1);
+    CHECK(modPtr->statePtr->observedChassis == s.chassisBody());
+
+    proto::DsState ds;
+    ds.station = proto::AllianceStation::Blue3;
+    s.setDriverStation(ds);
+    proto::SensorFrame out;
+    s.tick(out, false);
+    CHECK(modPtr->statePtr->observedStation == proto::AllianceStation::Blue3);
 }
 
 TEST_CASE("session: coupling driver is called around the physics step and reset drops its state") {

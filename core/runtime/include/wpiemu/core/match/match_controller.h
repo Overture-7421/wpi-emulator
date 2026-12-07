@@ -8,52 +8,29 @@
 #include <string_view>
 
 #include "wpiemu/sdk/core/units.h"
+#include "wpiemu/sdk/game/match_phase.h"
+#include "wpiemu/sdk/game/match_timing.h"
 #include "wpiemu/sdk/game/sound_cue.h"
 #include "wpiemu/sdk/ipc/driver_station.h"
 #include "wpiemu/sdk/telemetry/snapshot.h"
 
 namespace wpiemu::core::match {
 
-enum class MatchPhase : std::uint8_t {
-    Lobby = 0,
-    Countdown = 1,
-    Auto = 2,
-    Gap = 3,
-    Teleop = 4,
-    Ended = 5,
-    FreeAuto = 6,
-    FreeTeleop = 7,
-    FreeTest = 8,
-};
-
-constexpr bool isFreePlayPhase(MatchPhase p) {
-    return p == MatchPhase::FreeAuto || p == MatchPhase::FreeTeleop || p == MatchPhase::FreeTest;
-}
-
-constexpr bool isEnabledPhase(MatchPhase p) {
-    return p == MatchPhase::Auto || p == MatchPhase::Teleop || isFreePlayPhase(p);
-}
-
-constexpr const char* matchPhaseName(MatchPhase p) {
-    switch (p) {
-        case MatchPhase::Lobby: return "Lobby";
-        case MatchPhase::Countdown: return "Countdown";
-        case MatchPhase::Auto: return "Auto";
-        case MatchPhase::Gap: return "Gap";
-        case MatchPhase::Teleop: return "Teleop";
-        case MatchPhase::Ended: return "Ended";
-        case MatchPhase::FreeAuto: return "Auto (Free)";
-        case MatchPhase::FreeTeleop: return "Teleop (Free)";
-        case MatchPhase::FreeTest: return "Test (Free)";
-    }
-    return "Lobby";
-}
+using sdk::MatchPhase;
+using sdk::isEnabledPhase;
+using sdk::isFreePlayPhase;
+using sdk::isMatchActivePhase;
+using sdk::matchPhaseName;
 
 struct MatchTimelineConfig {
     double countdownSeconds = 3.0;
     double autoSeconds = 20.0;
     double gapSeconds = 3.0;
     double teleopSeconds = 140.0;
+
+    static MatchTimelineConfig fromTiming(const sdk::MatchTiming& timing, double countdownSeconds = 3.0) {
+        return {countdownSeconds, timing.autoS, timing.gapS, timing.teleopTotalS()};
+    }
 };
 
 class MatchController {

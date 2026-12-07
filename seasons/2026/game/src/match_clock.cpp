@@ -55,48 +55,37 @@ MatchStatus teleopStatusAt(double elapsedS) {
     return s;
 }
 
-void MatchClock::reset() { *this = MatchClock{}; }
+void MatchClock::reset() {
+    period_.reset();
+    status_ = MatchStatus{};
+}
 
 MatchStatus MatchClock::update(const sdk::proto::DsState& ds, double dtSeconds) {
-    const bool enabled = ds.enabled && !ds.eStop;
-    const bool useDsTime = ds.matchTimeS >= 0.0;
-
-    if (enabled) {
-        switch (ds.mode) {
-            case sdk::proto::RobotMode::Autonomous:
-                autoSeen_ = true;
-                lastWasAuto_ = true;
-                autoElapsedS_ = useDsTime ? std::clamp(kAutoDurationS - ds.matchTimeS, 0.0, kAutoDurationS)
-                                          : std::min(kAutoDurationS, autoElapsedS_ + dtSeconds);
-                break;
-            case sdk::proto::RobotMode::Teleop:
-                teleopSeen_ = true;
-                lastWasAuto_ = false;
-                teleopElapsedS_ = useDsTime ? std::clamp(kTeleopDurationS - ds.matchTimeS, 0.0, kTeleopDurationS)
-                                            : std::min(kTeleopDurationS, teleopElapsedS_ + dtSeconds);
-                break;
-            case sdk::proto::RobotMode::Test:
-                break;
-        }
-    }
+    const sdk::PeriodProgress p = period_.update(ds, dtSeconds);
 
     MatchStatus s;
-    if (enabled && ds.mode == sdk::proto::RobotMode::Test) {
-        s.phase = MatchPhase::Test;
-        s.running = true;
-    } else if (teleopSeen_) {
-        s = teleopStatusAt(teleopElapsedS_);
-        s.running = enabled && ds.mode == sdk::proto::RobotMode::Teleop && teleopElapsedS_ < kTeleopDurationS;
-    } else if (autoSeen_) {
-        s.autoPeriod = true;
-        s.periodElapsedS = autoElapsedS_;
-        s.periodRemainingS = kAutoDurationS - autoElapsedS_;
-        s.phaseRemainingS = s.periodRemainingS;
-        s.phase = autoElapsedS_ >= kAutoDurationS ? MatchPhase::AutoEnded : MatchPhase::Auto;
-        s.running = enabled && ds.mode == sdk::proto::RobotMode::Autonomous && autoElapsedS_ < kAutoDurationS;
+    switch (p.stage) {
+        case sdk::PeriodStage::PreMatch:
+            s.phase = MatchPhase::PreMatch;
+            break;
+        case sdk::PeriodStage::Test:
+            s.phase = MatchPhase::Test;
+            break;
+        case sdk::PeriodStage::Auto:
+        case sdk::PeriodStage::AutoEnded:
+            s.phase = p.stage == sdk::PeriodStage::AutoEnded ? MatchPhase::AutoEnded : MatchPhase::Auto;
+            s.periodElapsedS = p.periodElapsedS;
+            s.periodRemainingS = p.periodRemainingS;
+            s.phaseRemainingS = p.periodRemainingS;
+            break;
+        case sdk::PeriodStage::Teleop:
+        case sdk::PeriodStage::PostMatch:
+            s = teleopStatusAt(p.periodElapsedS);
+            break;
     }
-    s.autoPeriod = lastWasAuto_ && !teleopSeen_;
-    s.teleopStarted = teleopSeen_;
+    s.running = p.running;
+    s.autoPeriod = p.autoPeriod;
+    s.teleopStarted = p.teleopStarted;
     status_ = s;
     return s;
 }

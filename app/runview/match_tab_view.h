@@ -5,6 +5,8 @@
 
 #include <vector>
 
+#include "contract/multiplayer_view_state.h"
+
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -12,32 +14,8 @@ class QPushButton;
 
 namespace wpiemu::app::runview {
 
-struct MatchRosterRow {
-    QString name;
-    QString role;
-    QString station;
-    bool ready = false;
-    bool connected = true;
-    double rttMs = 0.0;
-
-    bool operator==(const MatchRosterRow&) const = default;
-};
-
-struct MatchPanelState {
-    bool visible = false;
-    bool isHost = false;
-    QString roleText;
-    QString scoreText;
-    QString statusText;
-    QString shareCode;
-    QString copyLabel;
-    bool canRejoin = false;
-    bool showLobbyButton = true;
-    QString leaveLabel;
-    std::vector<MatchRosterRow> roster;
-
-    bool operator==(const MatchPanelState&) const = default;
-};
+using app::MatchPanelState;
+using app::MatchRosterRow;
 
 // Drawer "Match" tab: shows the live roster, room code + Copy (host), status, and match actions.
 class MatchTabView final : public QWidget {

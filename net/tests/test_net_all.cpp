@@ -242,7 +242,7 @@ TEST_CASE("MatchCodec round-trips v2 messages, fits MTU snapshots, and resists h
     core.snapshotSeq = 42;
     core.hostNetTimeUs = 12'345'000;
     core.matchSimTimeUs = 5'000'000;
-    core.matchPhase = 4;
+    core.matchPhase = sdk::MatchPhase::Teleop;
     core.phaseRemainingMs = 95'000;
     core.poseEpoch = 3;
     core.redScore = 27;
@@ -315,7 +315,7 @@ TEST_CASE("MatchCodec round-trips v2 messages, fits MTU snapshots, and resists h
     for (std::size_t i = 0; i < kMaxEntitiesPerChunk; ++i) {
         chunk.entities.push_back(
             {static_cast<std::uint32_t>(i + 1), 0, false, {8.0f + static_cast<float>(i) * 0.05f, 4.0f, 0.1f},
-             {0.5f, 0.f, 0.f}});
+             {0.5f, 0.f, 0.f}, false, {}});
     }
     std::vector<std::byte> chunkBytes;
     REQUIRE(encodeMatchMessage(chunk, chunkBytes).ok());
@@ -327,7 +327,7 @@ TEST_CASE("MatchCodec round-trips v2 messages, fits MTU snapshots, and resists h
         EntityLifecycleMsg lc;
         lc.hostNetTimeUs = 500'000;
         lc.resetAll = true;
-        lc.spawns.push_back({10u, 1u, {5.f, 3.f, 0.2f}, {1.f, 0.f, 2.f}});
+        lc.spawns.push_back({10u, 1u, {5.f, 3.f, 0.2f}, {1.f, 0.f, 2.f}, false, {}});
         lc.despawnedIds = {2u, 3u};
         std::vector<std::byte> bytes;
         REQUIRE(encodeMatchMessage(lc, bytes).ok());
@@ -361,7 +361,7 @@ TEST_CASE("MatchCodec round-trips v2 messages, fits MTU snapshots, and resists h
         acc.assignedRobotId = sdk::RobotId{2};
         acc.hostNetTimeUs = 9'000'000;
         acc.poseEpoch = 4;
-        acc.entityGroups.push_back({0u, "coral", "box", 0.1f, {0.15f, 0.05f, 0.05f}, "#ffffff", 0.05f});
+        acc.entityGroups.push_back({0u, "coral", "box", 0.1f, {0.15f, 0.05f, 0.05f}, "#ffffff", 0.05f, false});
         std::vector<std::byte> bytes;
         REQUIRE(encodeMatchMessage(acc, bytes).ok());
         auto dec = decodeMatchMessage(bytes);
@@ -371,6 +371,38 @@ TEST_CASE("MatchCodec round-trips v2 messages, fits MTU snapshots, and resists h
         REQUIRE(got.entityGroups.size() == 1);
         CHECK(got.entityGroups[0].name == "coral");
         CHECK(got.entityGroups[0].shape == "box");
+    }
+
+    // Reject out-of-range MatchPhase bytes across RosterUpdate, MatchControl, and WorldCoreSnapshot
+    {
+        RosterUpdateMsg ros;
+        ros.matchPhase = sdk::MatchPhase::Teleop;
+        std::vector<std::byte> bytes;
+        REQUIRE(encodeMatchMessage(ros, bytes).ok());
+        // Layout: [0]=type, [1..2]=hostPeerId, [3]=spectatorsEnabled, [4]=matchPhase
+        bytes[4] = static_cast<std::byte>(sdk::kMaxMatchPhaseValue + 1);
+        CHECK_FALSE(decodeMatchMessage(bytes).ok());
+    }
+    {
+        MatchControlMsg mc;
+        mc.matchPhase = sdk::MatchPhase::Countdown;
+        mc.scheduledNextPhase = sdk::MatchPhase::Auto;
+        std::vector<std::byte> bytes;
+        REQUIRE(encodeMatchMessage(mc, bytes).ok());
+        // Layout: [0]=type, [1]=matchPhase, [2..9]=hostNetTimeUs, [10..17]=matchSimTimeUs,
+        //         [18..25]=scheduledTransitionNetTimeUs, [26]=scheduledNextPhase
+        std::vector<std::byte> badPhase = bytes;
+        badPhase[1] = static_cast<std::byte>(99);
+        CHECK_FALSE(decodeMatchMessage(badPhase).ok());
+        std::vector<std::byte> badNext = bytes;
+        badNext[26] = static_cast<std::byte>(sdk::kMaxMatchPhaseValue + 1);
+        CHECK_FALSE(decodeMatchMessage(badNext).ok());
+    }
+    {
+        std::vector<std::byte> badCore = coreBytes;
+        // Layout: [0]=type, [1..4]=snapshotSeq, [5..12]=hostNetTimeUs, [13..20]=matchSimTimeUs, [21]=matchPhase
+        badCore[21] = static_cast<std::byte>(255);
+        CHECK_FALSE(decodeMatchMessage(badCore).ok());
     }
 
     // Hostile truncation at EVERY offset of JoinRequestMsg
@@ -477,7 +509,7 @@ TEST_CASE("SnapshotBroadcaster and SnapshotInterpolator deliver reliable lifecyc
 
     std::vector<sdk::ReplicatedEntity> live;
     for (std::uint32_t i = 1; i <= 456; ++i) {
-        live.push_back({i, 0, {5.f + (i % 24) * 0.25f, 1.f + (i / 24) * 0.25f, 0.1f}, {}, true});
+        live.push_back({i, 0, {5.f + (i % 24) * 0.25f, 1.f + (i / 24) * 0.25f, 0.1f}, {}, true, {}});
     }
 
     // Initial full lifecycle delivers all 456 entities reliably in one message.
@@ -515,12 +547,12 @@ TEST_CASE("SnapshotBroadcaster and SnapshotInterpolator deliver reliable lifecyc
     shotLc.hostNetTimeUs = 2'000'000;
     shotLc.resetAll = true;
     // Launched at t=0 from z=0.5 m with vz=+4.0 m/s; at t=0.1s: z = 0.5 + 0.4 - 0.5*9.81*0.01 = 0.85095, vz = 3.019
-    shotLc.spawns.push_back({1u, 0u, {2.0f, 3.0f, 0.5f}, {5.0f, 0.f, 4.0f}});
+    shotLc.spawns.push_back({1u, 0u, {2.0f, 3.0f, 0.5f}, {5.0f, 0.f, 4.0f}, false, {}});
     interp.applyLifecycle(shotLc);
     WorldEntityChunkMsg nextCh;
     nextCh.snapshotSeq = 10;
     nextCh.hostNetTimeUs = 2'100'000;
-    nextCh.entities.push_back({1u, 0u, false, {2.5f, 3.0f, 0.85095f}, {5.0f, 0.f, 3.019f}});
+    nextCh.entities.push_back({1u, 0u, false, {2.5f, 3.0f, 0.85095f}, {5.0f, 0.f, 3.019f}, false, {}});
     interp.pushEntityChunk(nextCh);
 
     std::vector<sdk::ReplicatedEntity> sampled;
@@ -685,6 +717,50 @@ TEST_CASE("Worst-case WorldEntityChunkMsg with 60 entities fits inside kMaxRelay
     REQUIRE(encodeMatchMessage(ch, encoded).ok());
     REQUIRE(bc.seal(encoded, sealed).ok());
     CHECK(1 + sealed.size() <= kMaxRelayPayloadBytes);
+}
+
+TEST_CASE("Oriented entities round-trip through codec, slerp in interpolator, and stay within MTU budget") {
+    BroadcastCipher bc;
+    const auto sec = InviteSecret::generate().value();
+    REQUIRE(bc.initHost(sec.roomId()).ok());
+
+    wpiemu::sdk::ReplicatedEntityGroupDesc g;
+    g.group = 1;
+    g.name = "cubes";
+    g.shape = "box";
+    g.oriented = true;
+    std::vector<wpiemu::sdk::ReplicatedEntityGroupDesc> groups{g};
+
+    SnapshotBroadcaster broadcaster;
+    broadcaster.setEntityGroupDescs(groups);
+    SnapshotInterpolator interp;
+    interp.setEntityGroupDescs(groups);
+
+    std::vector<wpiemu::sdk::ReplicatedEntity> live;
+    for (std::uint32_t i = 1; i <= 55; ++i) {
+        live.push_back({i, 1, {static_cast<float>(i) * 0.2f, 2.f, 0.2f}, {0.f, 0.f, 0.f}, false,
+                        wpiemu::sdk::Quat::fromAxisAngle({0.f, 1.f, 0.f}, 0.25f)});
+    }
+    const auto full = broadcaster.buildFullLifecycle(1'000'000, live, true);
+    interp.applyLifecycle(full);
+
+    for (auto& e : live) e.orientation = wpiemu::sdk::Quat::fromAxisAngle({0.f, 1.f, 0.f}, 0.75f);
+    const auto batch = broadcaster.buildEntityUpdates(1, 1'100'000, live);
+    REQUIRE(batch.chunks.size() >= 2);
+    for (const auto& ch : batch.chunks) {
+        std::vector<std::byte> encoded, sealed;
+        REQUIRE(encodeMatchMessage(ch, encoded).ok());
+        REQUIRE(bc.seal(encoded, sealed).ok());
+        CHECK(1 + sealed.size() <= kMaxRelayPayloadBytes);
+        auto dec = decodeMatchMessage(encoded);
+        REQUIRE(dec.ok());
+        interp.pushEntityChunk(std::get<WorldEntityChunkMsg>(dec.value()));
+    }
+
+    std::vector<wpiemu::sdk::ReplicatedEntity> sampled;
+    interp.sampleEntities(1'050'000, sampled);
+    REQUIRE(!sampled.empty());
+    CHECK(sampled[0].orientation.toEuler().pitchRad == doctest::Approx(0.5f).epsilon(0.03f));
 }
 
 TEST_CASE("HostNetLink automatically re-registers its relay room after a relay restart or missing KeepAlive echoes") {

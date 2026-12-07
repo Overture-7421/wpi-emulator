@@ -1,4 +1,5 @@
 #include "host/multiplayer_client.h"
+#include "host/client_snapshot_compositor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -63,21 +64,6 @@ RobotConfig makeFallbackProxyConfig() {
     cfg.chassis.groundClearanceM = 0.04f;
     cfg.chassis.comHeightM = 0.18f;
     return cfg;
-}
-
-float smoothstep(float edge0, float edge1, float x) {
-    const float t = std::clamp((x - edge0) / std::max(1e-4f, edge1 - edge0), 0.f, 1.f);
-    return t * t * (3.f - 2.f * t);
-}
-
-Quat nlerpQuat(const Quat& a, const Quat& b, float t) {
-    Quat target = b;
-    if (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0.f) {
-        target = {-b.x, -b.y, -b.z, -b.w};
-    }
-    return Quat{a.x + (target.x - a.x) * t, a.y + (target.y - a.y) * t,
-                a.z + (target.z - a.z) * t, a.w + (target.w - a.w) * t}
-        .normalized();
 }
 
 class ClientLoopSleeper {
@@ -300,44 +286,12 @@ bool MultiplayerClient::buildLocalSensorFrame(proto::SensorFrame& out, bool full
 }
 
 proto::DsState MultiplayerClient::effectiveDriverStationLocked() const {
-    proto::DsState ds;
-    ds.dsAttached = (state_ == ClientSessionState::Joined);
-    ds.fmsAttached = !core::match::isFreePlayPhase(matchPhase_) && (matchPhase_ != core::match::MatchPhase::Lobby);
-    ds.station = assignedStation_;
-    ds.gameSpecificMessage = gameSpecificMessage_;
+    proto::DsState ds = sdk::dsStateForMatchPhase(matchPhase_, assignedStation_,
+                                                  state_ == ClientSessionState::Joined,
+                                                  /*eStopped=*/false, phaseRemainingS_, gameSpecificMessage_);
     {
         std::lock_guard jlock(joystickMutex_);
         ds.joysticks = localJoysticks_;
-    }
-    if (matchPhase_ == core::match::MatchPhase::Auto) {
-        ds.enabled = true;
-        ds.mode = proto::RobotMode::Autonomous;
-        ds.matchTimeS = phaseRemainingS_;
-    } else if (matchPhase_ == core::match::MatchPhase::Gap) {
-        ds.enabled = false;
-        ds.mode = proto::RobotMode::Teleop;
-        ds.matchTimeS = phaseRemainingS_;
-    } else if (matchPhase_ == core::match::MatchPhase::Teleop) {
-        ds.enabled = true;
-        ds.mode = proto::RobotMode::Teleop;
-        ds.matchTimeS = phaseRemainingS_;
-    } else if (matchPhase_ == core::match::MatchPhase::FreeAuto) {
-        ds.enabled = true;
-        ds.mode = proto::RobotMode::Autonomous;
-        ds.matchTimeS = -1.0;
-    } else if (matchPhase_ == core::match::MatchPhase::FreeTeleop) {
-        ds.enabled = true;
-        ds.mode = proto::RobotMode::Teleop;
-        ds.matchTimeS = -1.0;
-    } else if (matchPhase_ == core::match::MatchPhase::FreeTest) {
-        ds.enabled = true;
-        ds.mode = proto::RobotMode::Test;
-        ds.matchTimeS = -1.0;
-    } else {
-        ds.enabled = false;
-        ds.mode = matchPhase_ == core::match::MatchPhase::Countdown ? proto::RobotMode::Autonomous
-                                                                    : proto::RobotMode::Teleop;
-        ds.matchTimeS = -1.0;
     }
     return ds;
 }
@@ -546,7 +500,7 @@ void MultiplayerClient::handleRobotRemoved(const RobotRemovedMsg& msg) {
 
 void MultiplayerClient::handleMatchControl(const MatchControlMsg& mc) {
     const auto prevPhase = matchPhase_;
-    const auto nextPhase = static_cast<core::match::MatchPhase>(mc.matchPhase);
+    const auto nextPhase = mc.matchPhase;
     if (mc.poseEpoch > poseEpoch_) poseEpoch_ = mc.poseEpoch;
     timeline_ = mc.timeline;
     const bool clearingPhase = mc.resetWorld || nextPhase == core::match::MatchPhase::Lobby ||
@@ -569,7 +523,7 @@ void MultiplayerClient::handleMatchControl(const MatchControlMsg& mc) {
 
     if (mc.scheduledTransitionNetTimeUs > 0) {
         scheduledTransitionNetTimeUs_ = mc.scheduledTransitionNetTimeUs;
-        scheduledNextPhase_ = static_cast<core::match::MatchPhase>(mc.scheduledNextPhase);
+        scheduledNextPhase_ = mc.scheduledNextPhase;
     } else {
         scheduledTransitionNetTimeUs_ = 0;
     }
@@ -593,7 +547,7 @@ void MultiplayerClient::handleCoreSnapshot(const WorldCoreSnapshotMsg& snap) {
     lastSnapSeq_ = snap.snapshotSeq;
     if (snap.poseEpoch > poseEpoch_) poseEpoch_ = snap.poseEpoch;
 
-    const auto snapPhase = static_cast<core::match::MatchPhase>(snap.matchPhase);
+    const auto snapPhase = snap.matchPhase;
     // Do not regress a locally executed scheduled phase transition back to the pre-transition phase
     // for the half-RTT while the host's post-transition packet is still in flight.
     if (scheduledTransitionNetTimeUs_ == 0 || snapPhase == scheduledNextPhase_ ||
@@ -791,47 +745,10 @@ void MultiplayerClient::streamOwnerRobotStateLocked() {
     if (link_->sendToHost(msg).ok()) ++metrics_.sentOwnerFrames;
 }
 
-void MultiplayerClient::appendInterpolatedEntityGroupsLocked(SimTimeUs renderHostNetTimeUs,
-                                                             SimSnapshotData& out) const {
-    std::vector<ReplicatedEntity> ents;
-    interpolator_.sampleEntities(renderHostNetTimeUs, ents);
-    if (ents.empty()) return;
-
-    // Group dynamically by ReplicatedEntity::group using game-provided ReplicatedEntityGroupDesc metadata
-    // so ANY future game plugin (spheres, boxes, multiple piece kinds) renders automatically!
-    std::map<std::uint8_t, std::size_t> groupToIndex;
-    for (const ReplicatedEntityGroupDesc& desc : entityGroups_) {
-        EntityGroupSample s;
-        s.group = desc.name.empty() ? ("group_" + std::to_string(desc.group)) : desc.name;
-        s.shape = desc.shape.empty() ? "sphere" : desc.shape;
-        s.radiusM = desc.radiusM;
-        s.halfExtentsM = desc.halfExtentsM;
-        s.color = desc.color.empty() ? "#ffd000" : desc.color;
-        groupToIndex[desc.group] = out.entityGroups.size();
-        out.entityGroups.push_back(std::move(s));
-    }
-    for (const ReplicatedEntity& e : ents) {
-        auto it = groupToIndex.find(e.group);
-        if (it == groupToIndex.end()) {
-            EntityGroupSample s;
-            s.group = "entity_" + std::to_string(e.group);
-            s.shape = "sphere";
-            s.radiusM = 0.075f;
-            s.color = "#ffd000";
-            groupToIndex[e.group] = out.entityGroups.size();
-            out.entityGroups.push_back(std::move(s));
-            it = groupToIndex.find(e.group);
-        }
-        EntityGroupSample& g = out.entityGroups[it->second];
-        g.positions.push_back(e.position);
-        g.entityIds.push_back(e.id);
-    }
-}
-
 void MultiplayerClient::publishClientSnapshotLocked() {
     MatchSnapshotInfo minfo;
-    minfo.active = (matchPhase_ != core::match::MatchPhase::Lobby && matchPhase_ != core::match::MatchPhase::Ended);
-    minfo.phase = core::match::matchPhaseName(matchPhase_);
+    minfo.active = sdk::isMatchActivePhase(matchPhase_);
+    minfo.phase = sdk::matchPhaseName(matchPhase_);
     minfo.phaseRemainingS = phaseRemainingS_;
     minfo.redScore = redScore_;
     minfo.blueScore = blueScore_;
@@ -845,141 +762,33 @@ void MultiplayerClient::publishClientSnapshotLocked() {
                                          interpolator_.interpolationDelayUs())
             : (interpolator_.hasSnapshot() ? interpolator_.latestCore()->hostNetTimeUs : 0);
 
+    WorldCoreSnapshotMsg sampledCore;
+    const bool hasSampledCore = interpolator_.hasSnapshot() && interpolator_.sampleCore(renderHostNetTimeUs, sampledCore);
+
+    std::vector<ReplicatedEntity> sampledEntities;
+    interpolator_.sampleEntities(renderHostNetTimeUs, sampledEntities);
+
+    std::shared_ptr<const sdk::ISimSnapshot> baseSnap;
+    ClientSnapshotComposeInput in;
+    in.connected = (state_ == ClientSessionState::Joined);
+    in.matchInfo = minfo;
+    in.assignedRobotId = assignedRobotId_;
     if (replica_) {
-        auto base = replica_->buildSnapshot(false, minfo, assignedRobotId_);
-        SnapshotBuilder b;
-        SimSnapshotData& d = b.data();
-        d.tick = base->tick();
-        d.simTimeUs = base->simTimeUs();
-        d.paused = false;
-        d.robotConnected = (state_ == ClientSessionState::Joined);
-        d.chassis = base->chassis();
-        d.wheels.assign(base->wheels().begin(), base->wheels().end());
-        d.mechanisms.assign(base->mechanisms().begin(), base->mechanisms().end());
-        d.zones.assign(base->zones().begin(), base->zones().end());
-        d.cameras.assign(base->cameras().begin(), base->cameras().end());
-        d.sensors.assign(base->sensors().begin(), base->sensors().end());
-        d.devices.assign(base->devices().begin(), base->devices().end());
-        d.warnings.assign(base->warnings().begin(), base->warnings().end());
-        d.batteryVoltageV = base->batteryVoltageV();
-        d.batteryCurrentA = base->batteryCurrentA();
-        d.drivetrainCurrentA = base->drivetrainCurrentA();
-        d.mechanismCurrentA = base->mechanismCurrentA();
-        d.brownedOut = base->brownedOut();
-        d.brownoutCount = base->brownoutCount();
-        d.driverStation = base->driverStation();
-        d.physicsStats = base->physicsStats();
-        d.robots.assign(base->robots().begin(), base->robots().end());
-
-        // Game-agnostic ballistic/Hermite interpolated dynamic game pieces from host!
-        appendInterpolatedEntityGroupsLocked(renderHostNetTimeUs, d);
-
-        // Smoothly interpolate OTHER (remote) robots from the jitter-buffered cubic Hermite interpolator,
-        // continuously blending toward the contact-resolved Box3D proxy during bumper-to-bumper contact
-        // (smoothstep over [0.85 m, 1.35 m] — zero hard distance cliff!).
-        if (interpolator_.hasSnapshot()) {
-            WorldCoreSnapshotMsg sampled;
-            if (interpolator_.sampleCore(renderHostNetTimeUs, sampled)) {
-                const Pose3 ownPose = replica_->poseOf(assignedRobotId_);
-                for (RobotSnapshot& rs : d.robots) {
-                    if (rs.id == assignedRobotId_) continue;
-                    for (const RobotStateWire& rw : sampled.robots) {
-                        if (rw.robotId != rs.id) continue;
-                        const float distToOwn = std::hypot(rs.chassis.pose.position.x - ownPose.position.x,
-                                                           rs.chassis.pose.position.y - ownPose.position.y);
-                        const float alpha = smoothstep(0.85f, 1.35f, distToOwn);
-                        if (alpha >= 0.999f) {
-                            rs.chassis.pose = rw.pose;
-                            rs.chassis.linearVelocity = rw.linearVelocity;
-                            rs.chassis.angularVelocity = rw.angularVelocity;
-                        } else if (alpha > 0.001f) {
-                            rs.chassis.pose.position =
-                                rs.chassis.pose.position + (rw.pose.position - rs.chassis.pose.position) * alpha;
-                            rs.chassis.pose.rotation = nlerpQuat(rs.chassis.pose.rotation, rw.pose.rotation, alpha);
-                            rs.chassis.linearVelocity =
-                                rs.chassis.linearVelocity + (rw.linearVelocity - rs.chassis.linearVelocity) * alpha;
-                            rs.chassis.angularVelocity =
-                                rs.chassis.angularVelocity + (rw.angularVelocity - rs.chassis.angularVelocity) * alpha;
-                        }
-                        const std::size_t nw = std::min(rs.wheels.size(), rw.wheelSteerRad.size());
-                        for (std::size_t i = 0; i < nw; ++i) {
-                            rs.wheels[i].airborne = true;  // always render at chassis-local hub
-                            rs.wheels[i].steerAngleRad = rw.wheelSteerRad[i];
-                            if (i < rw.wheelSpinRad.size()) rs.wheels[i].spinAngleRad = rw.wheelSpinRad[i];
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-
-        d.matchInfo = minfo;
-        for (const HudValue& hv : base->hud()) b.setHud(hv.key, hv.value);
-        // Host-authoritative field-wide HUD entries (numbers, bools, strings) overwrite local estimates,
-        // while robot-local keys (inventory, shots, own-hub status) stay local!
-        for (const HudEntryWire& he : lastHostHud_) {
-            if (replica_->gameState() && replica_->gameState()->isRobotLocalHudKey(he.key)) continue;
-            switch (he.kind) {
-                case HudWireKind::Number: b.setHud(he.key, he.numberValue); break;
-                case HudWireKind::Bool: b.setHud(he.key, he.boolValue); break;
-                case HudWireKind::String: b.setHud(he.key, he.stringValue); break;
-            }
-        }
-        snapshotSlot_.publish(b.build());
-        return;
+        baseSnap = replica_->buildSnapshot(false, minfo, assignedRobotId_);
+        in.replicaSnapshot = baseSnap.get();
+        in.ownReplicaPose = replica_->poseOf(assignedRobotId_);
+        in.replicaGameState = replica_->gameState();
     }
+    in.sampledCore = hasSampledCore ? &sampledCore : nullptr;
+    in.sampledEntities = sampledEntities;
+    in.entityGroups = entityGroups_;
+    in.hostHud = lastHostHud_;
+    in.knownSpecs = &knownSpecs_;
+    in.knownNames = &knownNames_;
 
-    // Spectator: pure smooth Hermite + ballistic interpolated snapshot (zero physics simulation!)
-    if (!interpolator_.hasSnapshot()) return;
-    WorldCoreSnapshotMsg sampled;
-    if (!interpolator_.sampleCore(renderHostNetTimeUs, sampled)) return;
-
-    SnapshotBuilder b;
-    SimSnapshotData& d = b.data();
-    d.tick = sampled.snapshotSeq;
-    d.simTimeUs = sampled.matchSimTimeUs;
-    d.robotConnected = (state_ == ClientSessionState::Joined);
-    d.matchInfo = minfo;
-
-    for (const RobotStateWire& rw : sampled.robots) {
-        RobotSnapshot rs;
-        rs.id = rw.robotId;
-        rs.displayName =
-            knownNames_.count(rw.robotId) ? knownNames_[rw.robotId] : ("Robot " + std::to_string(rw.robotId.value));
-        rs.station = rw.station;
-        rs.isLocal = false;
-        rs.connected = rw.connected;
-        rs.enabled = rw.enabled;
-        rs.chassis.name = rs.displayName;
-        rs.chassis.pose = rw.pose;
-        rs.chassis.linearVelocity = rw.linearVelocity;
-        rs.chassis.angularVelocity = rw.angularVelocity;
-        if (const auto it = knownSpecs_.find(rw.robotId); it != knownSpecs_.end() && it->second) {
-            rs.config = it->second;
-            const auto& wheelSpecs = it->second->drivetrain.spec.wheels;
-            const std::size_t nw = std::min(wheelSpecs.size(), rw.wheelSteerRad.size());
-            rs.wheels.reserve(nw);
-            for (std::size_t i = 0; i < nw; ++i) {
-                sdk::WheelSample ws;
-                ws.name = wheelSpecs[i].name;
-                ws.airborne = true;
-                ws.steerAngleRad = rw.wheelSteerRad[i];
-                if (i < rw.wheelSpinRad.size()) ws.spinAngleRad = rw.wheelSpinRad[i];
-                rs.wheels.push_back(std::move(ws));
-            }
-        }
-        b.addRobot(std::move(rs));
+    if (auto composed = composeClientSnapshot(in)) {
+        snapshotSlot_.publish(std::move(composed));
     }
-
-    appendInterpolatedEntityGroupsLocked(renderHostNetTimeUs, d);
-    for (const HudEntryWire& he : lastHostHud_) {
-        switch (he.kind) {
-            case HudWireKind::Number: b.setHud(he.key, he.numberValue); break;
-            case HudWireKind::Bool: b.setHud(he.key, he.boolValue); break;
-            case HudWireKind::String: b.setHud(he.key, he.stringValue); break;
-        }
-    }
-    snapshotSlot_.publish(b.build());
 }
 
 void MultiplayerClient::stepOnce(bool advanceSim) {

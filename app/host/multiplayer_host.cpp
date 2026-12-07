@@ -29,6 +29,7 @@ namespace proto = wpiemu::sdk::proto;
 using sdk::Alliance;
 using sdk::ErrorCode;
 using sdk::IPhysicsWorld;
+using sdk::MatchPhase;
 using sdk::PhysicsConfig;
 using sdk::Result;
 using sdk::RobotConfig;
@@ -170,6 +171,7 @@ Status MultiplayerHost::init() {
     // Seed broadcaster tracking from initial live field entities so the first diff doesn't re-spawn them.
     std::vector<sdk::ReplicatedEntity> initialEntities;
     world_->exportEntities(initialEntities);
+    broadcaster_.setEntityGroupDescs(world_->replicatedEntityGroups());
     (void)broadcaster_.buildFullLifecycle(hostNetTimeUs_, initialEntities, /*syncTracking=*/true);
 
     // 3. Open UDP socket & HostNetLink
@@ -889,7 +891,7 @@ void MultiplayerHost::broadcastRosterLocked() {
     RosterUpdateMsg msg;
     msg.hostPeerId = kHostPeerId;
     msg.spectatorsEnabled = spectatorsEnabled_;
-    msg.matchPhase = static_cast<std::uint8_t>(controller_->phase());
+    msg.matchPhase = controller_->phase();
     msg.entries.push_back({kHostPeerId, hostRobotId_, opts_.hostDisplayName, ClientRole::EmulatorPlayer,
                            opts_.hostStation, hostReady_, true});
     for (const auto& [pid, p] : peers_) {
@@ -904,7 +906,7 @@ void MultiplayerHost::broadcastRosterLocked() {
 void MultiplayerHost::broadcastMatchControlLocked(bool resetWorld) {
     MatchControlMsg msg;
     const auto phase = controller_->phase();
-    msg.matchPhase = static_cast<std::uint8_t>(phase);
+    msg.matchPhase = phase;
     msg.hostNetTimeUs = hostNetTimeUs_;
     msg.matchSimTimeUs = world_->clock().simTimeUs();
     msg.poseEpoch = poseEpoch_;
@@ -913,10 +915,10 @@ void MultiplayerHost::broadcastMatchControlLocked(bool resetWorld) {
     // enables at the exact same instant (eliminating host head-start on Auto & Teleop!).
     if (phase == core::match::MatchPhase::Countdown) {
         msg.scheduledTransitionNetTimeUs = hostNetTimeUs_ + sdk::secondsToUs(controller_->phaseRemainingS());
-        msg.scheduledNextPhase = static_cast<std::uint8_t>(core::match::MatchPhase::Auto);
+        msg.scheduledNextPhase = MatchPhase::Auto;
     } else if (phase == core::match::MatchPhase::Gap) {
         msg.scheduledTransitionNetTimeUs = hostNetTimeUs_ + sdk::secondsToUs(controller_->phaseRemainingS());
-        msg.scheduledNextPhase = static_cast<std::uint8_t>(core::match::MatchPhase::Teleop);
+        msg.scheduledNextPhase = MatchPhase::Teleop;
     }
     msg.timeline = toWireTimeline(controller_->config());
     msg.gameSpecificMessage = world_->gameSpecificMessage().value_or(std::string{});
@@ -946,7 +948,7 @@ void MultiplayerHost::publishWorldBroadcastLocked(bool sendHud) {
     coreMsg.snapshotSeq = seq;
     coreMsg.hostNetTimeUs = hostNetTimeUs_;
     coreMsg.matchSimTimeUs = world_->clock().simTimeUs();
-    coreMsg.matchPhase = static_cast<std::uint8_t>(controller_->phase());
+    coreMsg.matchPhase = controller_->phase();
     coreMsg.phaseRemainingMs = static_cast<std::uint32_t>(std::max(0.0, controller_->phaseRemainingS() * 1000.0));
     coreMsg.poseEpoch = poseEpoch_;
     coreMsg.gameSpecificMessage = world_->gameSpecificMessage().value_or(std::string{});

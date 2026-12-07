@@ -53,6 +53,7 @@ These pages explain unfamiliar tools and ideas before the architecture and code 
 - [Game plugins and interactions](guides/game-plugins.md)
 - [Maintenance](guides/maintenance.md)
 - [Multiplayer matches (3v3)](guides/multiplayer.md)
+- [STORMY SEAS demo match](guides/stormy-seas-demo.md)
 - [Azure relay operations](guides/relay-azure.md)
 - [Mechanisms](guides/mechanisms.md)
 - [Simulation strategies](guides/simulation-strategies.md)

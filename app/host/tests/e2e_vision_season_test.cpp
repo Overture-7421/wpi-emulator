@@ -26,7 +26,7 @@ namespace {
 // A synthetic test field, not a claimed game layout.
 class VisionTestModule final : public sdk::testing::FakeGameModule {
 public:
-    VisionTestModule() : FakeGameModule("vision_test_season", season::year()) {}
+    VisionTestModule() : FakeGameModule("vision_test_season", 2997) {}
 
     sdk::Result<std::unique_ptr<sdk::IField>> createField(sdk::IPhysicsWorld& world) override {
         sdk::BodyDesc body;
@@ -93,6 +93,7 @@ TEST_CASE(
 
     sdk::RobotConfig config;
     config.name = "season vision integration";
+    config.gamePluginId = "vision_test_season";
     config.project.language = language;
     config.project.wpilibYear = season::year();
     config.project.gradleRioVersion = season::wpilibVersion();

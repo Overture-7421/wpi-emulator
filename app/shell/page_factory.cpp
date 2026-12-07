@@ -111,12 +111,6 @@ private:
     IRuntimeHost& mpHost_;
 };
 
-QString formatStationText(sdk::proto::AllianceStation station) {
-    const bool red = sdk::proto::allianceOf(station) == sdk::Alliance::Red;
-    return QObject::tr("%1 %2").arg(red ? QObject::tr("Red") : QObject::tr("Blue"))
-        .arg(sdk::proto::stationNumberOf(station));
-}
-
 }  // namespace
 #endif
 
@@ -224,106 +218,23 @@ ShellPages createShellPages([[maybe_unused]] AppServices& services, [[maybe_unus
         });
 
         const auto syncMultiplayerRunUi = [&mp, runPage]() {
-            const bool active = mp.active();
-            if (!active) {
+            if (!mp.active()) {
                 if (runPage->multiplayerPresentation() != runview::DriverStationPresentation::Solo) {
                     runPage->setMultiplayerPresentation(runview::DriverStationPresentation::Solo);
                 }
                 runPage->setMatchPanel(runview::MatchPanelState{});
                 return;
             }
-            const bool isHost = mp.hosting();
-            const auto targetPres = isHost ? runview::DriverStationPresentation::MultiplayerHost
-                                           : runview::DriverStationPresentation::MultiplayerEmulator;
+            const auto targetPres = mp.hosting() ? runview::DriverStationPresentation::MultiplayerHost
+                                                 : runview::DriverStationPresentation::MultiplayerEmulator;
             if (runPage->multiplayerPresentation() != targetPres) {
                 runPage->setMultiplayerPresentation(targetPres);
             }
 
-            const auto phase = mp.matchPhase();
-            const bool matchActive =
-                phase != core::match::MatchPhase::Lobby && phase != core::match::MatchPhase::Ended;
-            const bool enabled = core::match::isEnabledPhase(phase);
-
-            runview::RemoteDriverStationState rs;
-            rs.phaseName = QString::fromLatin1(core::match::matchPhaseName(phase));
-            rs.phaseRemainingS = mp.phaseRemainingS();
-            rs.matchActive = matchActive;
-            rs.robotEnabled = enabled;
-            rs.isAuto = (phase == core::match::MatchPhase::Auto || phase == core::match::MatchPhase::FreeAuto);
-            rs.isTest = (phase == core::match::MatchPhase::FreeTest);
-            rs.isFreePlay = core::match::isFreePlayPhase(phase);
-            rs.allPlayersReady = mp.allPlayersReady();
-            rs.localReady = mp.clientReady();
-            rs.isSpectator = false;
-            rs.stationText = formatStationText(mp.localStation());
-            runPage->setRemoteDriverStationState(rs);
-
-            runview::MultiplayerLobbySetupState setup;
-            setup.visible = true;
-            setup.editable = (phase == core::match::MatchPhase::Lobby);
-            setup.alliance = sdk::proto::allianceOf(mp.localStation());
-            setup.currentPose = mp.localStartPose();
-            setup.selectedOptionId = mp.selectedStartOptionId();
-            setup.notice = mp.setupNotice();
-            setup.validatePose = [&mp](sdk::Alliance a, const sdk::RobotStartPose& p) {
-                return mp.validateActiveStartPose(a, p);
-            };
-            if (setup.editable) {
-                for (const sdk::StartPosition& sp : mp.activeLegalStartPresets()) {
-                    setup.options.push_back({QString::fromStdString(sp.id),
-                                             QString::fromStdString(sp.label.empty() ? sp.id : sp.label), sp.alliance,
-                                             sp.pose, true, true, {}});
-                }
-                const sdk::RobotConfig cfg = mp.activeRobotConfig();
-                for (const sdk::StartPosition& sp : cfg.startPositions) {
-                    const auto check = mp.validateActiveStartPose(sp.alliance, sp.pose);
-                    setup.options.push_back({QString::fromStdString(sp.id),
-                                             QString::fromStdString(sp.label.empty() ? sp.id : sp.label), sp.alliance,
-                                             sp.pose, false, check.ok(),
-                                             check.ok() ? QString() : QString::fromStdString(check.error().message)});
-                }
-            }
-            runPage->setMultiplayerLobbySetup(setup);
-
-            const auto entries = mp.roster();
-            int players = 0;
-            int readyPlayers = 0;
-            runview::MatchPanelState mpState;
-            mpState.visible = true;
-            mpState.isHost = isHost;
-            mpState.roleText = isHost ? QObject::tr("HOST") : QObject::tr("REMOTE MATCH");
-            mpState.scoreText = QObject::tr("Red %1 - %2 Blue").arg(mp.redScore()).arg(mp.blueScore());
-            mpState.shareCode = isHost ? mp.shareCode() : QString();
-            mpState.copyLabel = QObject::tr("Copy Invite Code");
-            mpState.showLobbyButton = true;
-            mpState.leaveLabel = isHost ? QObject::tr("Close Room") : QObject::tr("Leave Match");
-            for (const auto& m : entries) {
-                if (m.role != sdk::net::ClientRole::Spectator) {
-                    ++players;
-                    if (m.ready && m.connected) ++readyPlayers;
-                }
-                runview::MatchRosterRow row;
-                row.name = m.displayName;
-                row.role = m.role == sdk::net::ClientRole::Spectator
-                               ? QObject::tr("Spectator")
-                               : (m.role == sdk::net::ClientRole::EmulatorPlayer ? QObject::tr("Emulator")
-                                                                                 : QObject::tr("Client"));
-                row.station = m.role == sdk::net::ClientRole::Spectator ? QObject::tr("Spec")
-                                                                        : formatStationText(m.station);
-                row.ready = m.ready;
-                row.connected = m.connected;
-                row.rttMs = m.rttMs;
-                mpState.roster.push_back(std::move(row));
-            }
-            QString statusText =
-                isHost ? QObject::tr("Players: %1/6 (%2 ready) • %3")
-                             .arg(players)
-                             .arg(readyPlayers)
-                             .arg(mp.localRobotStatusText())
-                       : QObject::tr("%1 • %2").arg(mp.clientStatusText(), mp.localRobotStatusText());
-            if (!setup.notice.isEmpty()) statusText += QStringLiteral(" • %1").arg(setup.notice);
-            mpState.statusText = statusText;
-            runPage->setMatchPanel(mpState);
+            const auto view = mp.projectRunView();
+            runPage->setRemoteDriverStationState(view.driverStation);
+            runPage->setMultiplayerLobbySetup(view.lobbySetup);
+            runPage->setMatchPanel(view.matchPanel);
         };
         syncMultiplayerRunUi();
         QObject::connect(&mp, &MultiplayerPanelModel::changed, runPage, syncMultiplayerRunUi);

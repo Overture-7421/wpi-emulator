@@ -63,10 +63,15 @@ explanation or contract.
   [simulation and physics](concepts/simulation-and-physics.md).
 - **Slot** — A named, typed connection point declared by a robot model that maps to at most one
   discovered robot device; see [mechanisms](reference/mechanisms.md).
+- **Match phase (`MatchPhase`)** — Authoritative match lifecycle phase (`Lobby`, `Countdown`, `Auto`,
+  `Gap`, `Teleop`, `Ended`, and untimed `Free*` modes) governing Driver Station state and match
+  replication; see [match protocol](reference/match-protocol.md).
 - **Match world (`MatchWorld`)** — Shared multi-robot physics world holding up to six robots and
   one game state; used authoritatively on the host and predictively on playing clients; see
   [match protocol](reference/match-protocol.md).
 - **Manual brain (`ManualBrain`)** — Generic driver-input-to-actuator controller that drives any
   `robot.json` without running robot code; see [multiplayer guide](guides/multiplayer.md).
+- **Robot directory (`IRobotDirectory`)** — Read-only roster of every simulated robot in a world
+  (one in a solo session, up to six in a `MatchWorld`); see [game plugins](reference/game-plugin.md).
 - **UDP relay** — Opaque Azure-hosted packet forwarder enabling internet matches behind NAT without
   decrypting game traffic; see [relay envelope](reference/relay-envelope.md).

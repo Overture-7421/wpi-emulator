@@ -24,12 +24,13 @@
 
 namespace wpiemu::app::runview {
 
-// Draws N identical entities (fuel) from one position array using GPU instancing.
+// Draws N identical entities (fuel, cubes, plank) from positions and optional orientations using GPU instancing.
 class EntityInstancing : public QQuick3DInstancing {
     Q_OBJECT
 public:
     explicit EntityInstancing(QObject* parent = nullptr);
-    void setPositions(const std::vector<sdk::Vec3>& positions);
+    void setInstances(const std::vector<sdk::Vec3>& positions, const std::vector<sdk::Quat>& orientations = {});
+    void setPositions(const std::vector<sdk::Vec3>& positions) { setInstances(positions); }
     int count() const { return count_; }
 
 protected:
@@ -38,6 +39,7 @@ protected:
 private:
     QByteArray buffer_;
     std::vector<sdk::Vec3> lastPositions_;
+    std::vector<sdk::Quat> lastOrientations_;
     int count_ = 0;
 };
 

@@ -8,6 +8,7 @@
 #include "common/demo_runtime_host.h"
 #include "common/multiplayer_service.h"
 #include "common/real_runtime_host.h"
+#include "common/robot_launch_config.h"
 #include "wpiemu/core/config/config_store.h"
 #include "wpiemu/core/launcher/jdk_policy.h"
 #include "wpiemu/core/mechanisms/mechanism_templates.h"
@@ -83,39 +84,16 @@ AppServices::AppServices(AppServicesOptions options)
     } else if (options.demo) {
         runtime_ = std::make_unique<DemoRuntimeHost>();
     } else {
-        host::Registries registries;
-        registries.plugins = &plugins_;
-        registries.seasons = &seasons_;
-        registries.mechanisms = &mechanisms_;
-        registries.drivetrains = &drivetrains_;
-        registries.tireModels = &tireModels_;
-        registries.registrar = &registrar_;
-        registries.pipeline = &pipeline_;
-        registries.json = &textCodec_;
         RealRuntimeOptions real;
         real.scratchDir = root / "scratch";
         real.toolchainOverrides = [this] {
-            const auto folder = [](const QString& text) { return text.isEmpty() ? std::filesystem::path() : std::filesystem::path(text.toStdU16String()); };
-            RealRuntimeOptions::ToolchainOverrides overrides;
-            overrides.wpilibHome = folder(settings_->data().wpilibHome);
             // The Java the Toolchain page validated is the Java the launch uses.
-            const ToolchainInput input = toolchainInput(session_->inspection());
-            const JdkResolution jdk = toolchain_->resolveJdk(input);
-            if (jdk.found) {
-                overrides.javaHome = folder(jdk.home);
-            } else {
-                QStringList reasons;
-                for (const JdkSkip& skip : jdk.skipped) reasons << skip.reason;
-                overrides.blocked = QCoreApplication::translate("AppServices", "No Java that can run this project was found.");
-                if (!reasons.isEmpty()) overrides.blocked += QLatin1Char('\n') + reasons.join(QLatin1Char('\n'));
-                overrides.problem = jdk.explicitFailed ? QStringLiteral("java_setting_unusable") : QStringLiteral("no_usable_java");
-            }
-            return overrides;
+            return resolveToolchainOverrides(settings_->data(), *toolchain_, toolchainInput(session_->inspection()));
         };
         real.physicsWorkers = [this] {
             return core::physics::resolveWorkerCount(settings_->data().physicsThreads, std::thread::hardware_concurrency());
         };
-        runtime_ = std::make_unique<RealRuntimeHost>(registries, std::move(real));
+        runtime_ = std::make_unique<RealRuntimeHost>(makeHostRegistries(*this), std::move(real));
     }
 
     multiplayer_ = std::make_unique<MultiplayerPanelModel>(*this);

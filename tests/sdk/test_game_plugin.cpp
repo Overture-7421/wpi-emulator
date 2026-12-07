@@ -7,6 +7,8 @@
 #include "wpiemu/plugins/_template/plugin.h"
 #include "wpiemu/plugins/game_2026/plugin.h"
 #include "wpiemu/sdk/game/builtin_plugins.h"
+#include "wpiemu/sdk/game/match_phase.h"
+#include "wpiemu/sdk/game/match_timing.h"
 #include "wpiemu/sdk/game/plugin_registry.h"
 #include "wpiemu/sdk/testing/fake_game_module.h"
 #include "wpiemu/sdk/testing/fake_sim_environment.h"
@@ -65,7 +67,20 @@ TEST_CASE("built-in plugins aggregate through the seam") {
     const IGameModule* g = registry.findByYear(2026);
     REQUIRE(g != nullptr);
     CHECK(g->metadata().id == "game_2026");
+    REQUIRE(g->matchTiming().has_value());
+    CHECK(g->matchTiming()->autoS == doctest::Approx(20.0));
+    CHECK(g->matchTiming()->gapS == doctest::Approx(3.0));
+    CHECK(g->matchTiming()->teleopTotalS() == doctest::Approx(140.0));
+    CHECK(g->matchTiming()->endgameS == doctest::Approx(30.0));
     CHECK(registry.find("_template") == nullptr);  // the template is never built in
+}
+
+TEST_CASE("MatchTiming validates finite nonnegative durations") {
+    CHECK(kDefaultMatchTiming.validate().ok());
+    CHECK(MatchTiming{20.0, 3.0, 100.0, 60.0}.teleopTotalS() == doctest::Approx(160.0));
+    CHECK_FALSE(MatchTiming{0.0, 3.0, 100.0, 60.0}.validate().ok());
+    CHECK_FALSE(MatchTiming{20.0, -1.0, 100.0, 60.0}.validate().ok());
+    CHECK_FALSE(MatchTiming{20.0, 3.0, 0.0, 0.0}.validate().ok());
 }
 
 TEST_CASE("template and game_2026 stubs implement the whole contract") {
@@ -231,4 +246,89 @@ TEST_CASE("generic driver station spots follow left-to-right numbering for both 
     CHECK(fallback->eyeM.x == doctest::Approx(16.f + kDriverEyeSetbackM));
     field.lengthM = 0.f;
     CHECK_FALSE(driverStationSpot(field, Alliance::Red, 2));
+}
+
+TEST_CASE("MatchPhase: dsStateForMatchPhase maps timed, free-play, gap, and faulted phases") {
+    const auto st = proto::AllianceStation::Blue2;
+
+    const auto autoDs = dsStateForMatchPhase(MatchPhase::Auto, st, true, false, 12.5, "R");
+    CHECK(autoDs.enabled);
+    CHECK(autoDs.fmsAttached);
+    CHECK(autoDs.mode == proto::RobotMode::Autonomous);
+    CHECK(autoDs.matchTimeS == doctest::Approx(12.5));
+    CHECK(autoDs.gameSpecificMessage == "R");
+
+    // Gap must keep matchTimeS nonnegative so game plugins preserve Auto scores into Teleop.
+    const auto gapDs = dsStateForMatchPhase(MatchPhase::Gap, st, true, false, 2.0, "R");
+    CHECK_FALSE(gapDs.enabled);
+    CHECK(gapDs.fmsAttached);
+    CHECK(gapDs.mode == proto::RobotMode::Teleop);
+    CHECK(gapDs.matchTimeS == doctest::Approx(2.0));
+
+    const auto freeAuto = dsStateForMatchPhase(MatchPhase::FreeAuto, st, true, false, 99.0);
+    CHECK(freeAuto.enabled);
+    CHECK_FALSE(freeAuto.fmsAttached);
+    CHECK(freeAuto.mode == proto::RobotMode::Autonomous);
+    CHECK(freeAuto.matchTimeS < 0.0);
+
+    const auto freeTest = dsStateForMatchPhase(MatchPhase::FreeTest, st, true, false, 99.0);
+    CHECK(freeTest.enabled);
+    CHECK(freeTest.mode == proto::RobotMode::Test);
+    CHECK(freeTest.matchTimeS < 0.0);
+
+    const auto estopped = dsStateForMatchPhase(MatchPhase::Teleop, st, true, true, 50.0);
+    CHECK_FALSE(estopped.enabled);
+    CHECK(estopped.eStop);
+    CHECK(estopped.matchTimeS == doctest::Approx(50.0));
+
+    const auto offline = dsStateForMatchPhase(MatchPhase::Auto, st, false, false, 15.0);
+    CHECK_FALSE(offline.enabled);
+    CHECK_FALSE(offline.dsAttached);
+    CHECK(offline.mode == proto::RobotMode::Autonomous);
+}
+
+TEST_CASE("PeriodClock: enforces eStop, pauses on mid-period disable, and finishes at t <= 0") {
+    PeriodClock clock(MatchTiming{20.0, 3.0, 100.0, 60.0});
+    proto::DsState ds;
+    ds.enabled = true;
+    ds.mode = proto::RobotMode::Autonomous;
+    ds.matchTimeS = 15.0;
+    auto p = clock.update(ds, 0.005);
+    CHECK(p.stage == PeriodStage::Auto);
+    CHECK(p.running);
+    CHECK(p.autoPeriod);
+    CHECK(p.periodElapsedS == doctest::Approx(5.0));
+
+    // Mid-period disable keeps period paused without finishing.
+    ds.enabled = false;
+    ds.matchTimeS = 10.0;
+    p = clock.update(ds, 0.005);
+    CHECK(p.stage == PeriodStage::Auto);
+    CHECK_FALSE(p.running);
+
+    // Teleop -> eStop freezes progress even at matchTimeS == 0.
+    ds.enabled = true;
+    ds.mode = proto::RobotMode::Teleop;
+    ds.matchTimeS = 60.0;
+    p = clock.update(ds, 0.005);
+    CHECK(p.stage == PeriodStage::Teleop);
+    CHECK(p.teleopStarted);
+    CHECK_FALSE(p.autoPeriod);
+
+    ds.enabled = false;
+    ds.eStop = true;
+    ds.matchTimeS = 0.0;
+    p = clock.update(ds, 0.005);
+    CHECK(p.stage == PeriodStage::Teleop);
+    CHECK_FALSE(p.running);
+
+    // Normal timed finish (enabled drops to false as matchTimeS reaches 0.0) reaches PostMatch.
+    ds.eStop = false;
+    ds.matchTimeS = 0.0;
+    p = clock.update(ds, 0.005);
+    CHECK(p.stage == PeriodStage::PostMatch);
+    CHECK(p.periodRemainingS == doctest::Approx(0.0));
+
+    clock.reset();
+    CHECK(clock.progress().stage == PeriodStage::PreMatch);
 }

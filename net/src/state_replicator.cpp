@@ -61,6 +61,18 @@ SnapshotBroadcaster::SnapshotBroadcaster() : options_{} {}
 
 SnapshotBroadcaster::SnapshotBroadcaster(Options options) : options_(options) {}
 
+void SnapshotBroadcaster::setEntityGroupDescs(std::span<const ReplicatedEntityGroupDesc> groups) {
+    groupOriented_.clear();
+    for (const ReplicatedEntityGroupDesc& g : groups) {
+        groupOriented_[g.group] = g.oriented;
+    }
+}
+
+bool SnapshotBroadcaster::isOriented(std::uint8_t group) const {
+    const auto it = groupOriented_.find(group);
+    return it != groupOriented_.end() && it->second;
+}
+
 void SnapshotBroadcaster::reset() {
     tracked_.clear();
     sweepCursor_ = 0;
@@ -79,8 +91,9 @@ EntityLifecycleMsg SnapshotBroadcaster::buildFullLifecycle(SimTimeUs hostNetTime
     }
     for (const ReplicatedEntity& e : liveEntities) {
         if (msg.spawns.size() >= kMaxLifecycleEntries) break;
-        msg.spawns.push_back({e.id, e.group, e.position, e.velocity});
-        if (syncTracking) tracked_[e.id] = {e.group, e.position, e.sleeping, 0};
+        const bool oriented = isOriented(e.group);
+        msg.spawns.push_back({e.id, e.group, e.position, e.velocity, oriented, oriented ? e.orientation : Quat{}});
+        if (syncTracking) tracked_[e.id] = {e.group, e.position, e.orientation, e.sleeping, 0};
     }
     return msg;
 }
@@ -100,10 +113,12 @@ EntityBroadcastBatch SnapshotBroadcaster::buildEntityUpdates(
     for (const ReplicatedEntity& e : liveEntities) {
         liveSet.insert(e.id);
         if (tracked_.find(e.id) == tracked_.end()) {
+            const bool oriented = isOriented(e.group);
             if (lifecycle.spawns.size() < kMaxLifecycleEntries) {
-                lifecycle.spawns.push_back({e.id, e.group, e.position, e.velocity});
+                lifecycle.spawns.push_back(
+                    {e.id, e.group, e.position, e.velocity, oriented, oriented ? e.orientation : Quat{}});
             }
-            tracked_[e.id] = {e.group, e.position, e.sleeping, snapshotSeq};
+            tracked_[e.id] = {e.group, e.position, e.orientation, e.sleeping, snapshotSeq};
         }
     }
 
@@ -140,12 +155,20 @@ EntityBroadcastBatch SnapshotBroadcaster::buildEntityUpdates(
         const Vec3 d = e.position - it->second.lastSentPos;
         const float dispSq = dot(d, d);
         const bool sleepChanged = (e.sleeping != it->second.lastSleeping);
-        if (dispSq > threshSq || !e.sleeping || sleepChanged) {
+        bool rotChanged = false;
+        if (isOriented(e.group)) {
+            const Quat& a = e.orientation;
+            const Quat& b = it->second.lastSentRot;
+            const float qdot = std::abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
+            rotChanged = (1.f - qdot) > 1e-4f;
+        }
+        if (dispSq > threshSq || rotChanged || !e.sleeping || sleepChanged) {
             const std::uint32_t age = (snapshotSeq >= it->second.lastSentSeq)
                                           ? std::max<std::uint32_t>(1u, snapshotSeq - it->second.lastSentSeq)
                                           : 1u;
             const float speedSq = dot(e.velocity, e.velocity);
-            const float score = static_cast<float>(age) * (0.05f + dispSq + 0.02f * speedSq);
+            const float score =
+                static_cast<float>(age) * (0.05f + dispSq + (rotChanged ? 0.02f : 0.f) + 0.02f * speedSq);
             dirtyList.push_back({&e, sleepChanged ? 1 : 0, score});
         } else {
             idle.push_back(&e);
@@ -171,35 +194,50 @@ EntityBroadcastBatch SnapshotBroadcaster::buildEntityUpdates(
     selected.reserve(totalBudget);
     for (const DirtyCandidate& c : dirtyList) {
         const ReplicatedEntity& e = *c.entity;
-        selected.push_back({e.id, e.group, e.sleeping, e.position, e.velocity});
-        tracked_[e.id] = {e.group, e.position, e.sleeping, snapshotSeq};
+        const bool oriented = isOriented(e.group);
+        selected.push_back({e.id, e.group, e.sleeping, e.position, e.velocity, oriented,
+                            oriented ? e.orientation : Quat{}});
+        tracked_[e.id] = {e.group, e.position, e.orientation, e.sleeping, snapshotSeq};
     }
 
     const std::size_t sweepCount =
         std::min({idle.size(), std::max(guaranteedSweep, options_.reservedSleepSweep), totalBudget - selected.size()});
     for (std::size_t k = 0; k < sweepCount; ++k) {
         const ReplicatedEntity* e = idle[(sweepCursor_ + k) % idle.size()];
-        selected.push_back({e->id, e->group, e->sleeping, e->position, e->velocity});
-        tracked_[e->id] = {e->group, e->position, e->sleeping, snapshotSeq};
+        const bool oriented = isOriented(e->group);
+        selected.push_back({e->id, e->group, e->sleeping, e->position, e->velocity, oriented,
+                            oriented ? e->orientation : Quat{}});
+        tracked_[e->id] = {e->group, e->position, e->orientation, e->sleeping, snapshotSeq};
     }
     if (!idle.empty()) sweepCursor_ = (sweepCursor_ + sweepCount) % idle.size();
 
     if (selected.empty()) return batch;
 
-    // 4. Slice into MTU-safe chunks (<= kMaxEntitiesPerChunk each).
-    const std::size_t totalChunks = (selected.size() + kMaxEntitiesPerChunk - 1) / kMaxEntitiesPerChunk;
-    batch.chunks.reserve(totalChunks);
-    for (std::size_t ci = 0; ci < totalChunks; ++ci) {
+    // 4. Slice into MTU-safe chunks (<= kMaxEntitiesPerChunk and <= kMaxChunkPayloadBytes each).
+    constexpr std::size_t kChunkHeaderBytes = 16;
+    constexpr std::size_t kEntityBaseBytes = 16;
+    constexpr std::size_t kEntityQuatBytes = 6;
+    constexpr std::size_t kMaxChunkPayloadBytes = 992;
+
+    std::size_t idx = 0;
+    while (idx < selected.size() && batch.chunks.size() < options_.maxChunksPerTick) {
         WorldEntityChunkMsg chunk;
         chunk.snapshotSeq = snapshotSeq;
         chunk.hostNetTimeUs = hostNetTimeUs;
-        chunk.chunkIndex = static_cast<std::uint8_t>(ci);
-        chunk.totalChunks = static_cast<std::uint8_t>(totalChunks);
-        const std::size_t begin = ci * kMaxEntitiesPerChunk;
-        const std::size_t end = std::min(selected.size(), begin + kMaxEntitiesPerChunk);
-        chunk.entities.assign(selected.begin() + static_cast<std::ptrdiff_t>(begin),
-                              selected.begin() + static_cast<std::ptrdiff_t>(end));
+        std::size_t bytes = kChunkHeaderBytes;
+        while (idx < selected.size() && chunk.entities.size() < kMaxEntitiesPerChunk) {
+            const std::size_t entryBytes = kEntityBaseBytes + (selected[idx].hasOrientation ? kEntityQuatBytes : 0);
+            if (!chunk.entities.empty() && bytes + entryBytes > kMaxChunkPayloadBytes) break;
+            chunk.entities.push_back(selected[idx]);
+            bytes += entryBytes;
+            ++idx;
+        }
         batch.chunks.push_back(std::move(chunk));
+    }
+    const auto totalChunks = static_cast<std::uint8_t>(batch.chunks.size());
+    for (std::size_t ci = 0; ci < batch.chunks.size(); ++ci) {
+        batch.chunks[ci].chunkIndex = static_cast<std::uint8_t>(ci);
+        batch.chunks[ci].totalChunks = totalChunks;
     }
     return batch;
 }
@@ -249,9 +287,12 @@ void SnapshotInterpolator::applyLifecycle(const EntityLifecycleMsg& msg) {
         tr.id = sp.id;
         tr.group = sp.group;
         tr.sleeping = dot(sp.velocity, sp.velocity) < 1e-4f;
+        tr.hasOrientation = sp.hasOrientation;
         tr.currTimeUs = msg.hostNetTimeUs;
         tr.currPos = sp.position;
         tr.currVel = sp.velocity;
+        tr.currRot = sp.hasOrientation ? sp.orientation : Quat{};
+        tr.prevRot = tr.currRot;
         tr.hasPrev = false;
     }
 }
@@ -268,10 +309,13 @@ void SnapshotInterpolator::pushEntityChunk(const WorldEntityChunkMsg& chunk) {
             tr.prevTimeUs = tr.currTimeUs;
             tr.prevPos = tr.currPos;
             tr.prevVel = tr.currVel;
+            tr.prevRot = tr.currRot;
             tr.hasPrev = (chunk.hostNetTimeUs > tr.currTimeUs);
             tr.currTimeUs = chunk.hostNetTimeUs;
             tr.currPos = e.position;
             tr.currVel = e.velocity;
+            tr.hasOrientation = e.hasOrientation;
+            tr.currRot = e.hasOrientation ? e.orientation : Quat{};
             tr.sleeping = e.sleeping;
         }
     }
@@ -361,12 +405,14 @@ void SnapshotInterpolator::sampleEntities(SimTimeUs renderHostNetTimeUs, std::ve
             // position + linear velocity is exact in a cubic Hermite spline!) and smooth floor curves.
             e.position = hermitePos(tr.prevPos, tr.prevVel, tr.currPos, tr.currVel, spanS, t);
             e.velocity = tr.prevVel + (tr.currVel - tr.prevVel) * t;
+            e.orientation = tr.hasOrientation ? slerpQuat(tr.prevRot, tr.currRot, t) : Quat{};
             if (e.position.z < floorZ) e.position.z = floorZ;
         } else if (!tr.sleeping && renderHostNetTimeUs > tr.currTimeUs) {
             const float dtS =
                 static_cast<float>(std::clamp<SimTimeUs>(renderHostNetTimeUs - tr.currTimeUs, 0, 80'000)) * 1e-6f;
             e.position = tr.currPos + tr.currVel * dtS;
             e.velocity = tr.currVel;
+            e.orientation = tr.hasOrientation ? tr.currRot : Quat{};
             if (tr.currPos.z > floorZ + 0.03f || std::abs(tr.currVel.z) > 0.25f) {
                 e.position.z -= 0.5f * kGravityMps2 * dtS * dtS;
                 e.velocity.z -= kGravityMps2 * dtS;
@@ -378,6 +424,7 @@ void SnapshotInterpolator::sampleEntities(SimTimeUs renderHostNetTimeUs, std::ve
         } else {
             e.position = tr.currPos;
             e.velocity = tr.currVel;
+            e.orientation = tr.hasOrientation ? tr.currRot : Quat{};
         }
         out.push_back(e);
     }
@@ -387,7 +434,8 @@ void SnapshotInterpolator::latestEntities(std::vector<ReplicatedEntity>& out) co
     out.clear();
     out.reserve(entities_.size());
     for (const auto& [id, tr] : entities_) {
-        out.push_back({tr.id, tr.group, tr.currPos, tr.currVel, tr.sleeping});
+        out.push_back({tr.id, tr.group, tr.currPos, tr.currVel, tr.sleeping,
+                       tr.hasOrientation ? tr.currRot : Quat{}});
     }
 }
 

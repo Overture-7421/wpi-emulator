@@ -11,6 +11,7 @@
 #include "wpiemu/sdk/game/field.h"
 #include "wpiemu/sdk/game/game_state.h"
 #include "wpiemu/sdk/game/game_value.h"
+#include "wpiemu/sdk/game/match_timing.h"
 #include "wpiemu/sdk/game/sound_cue.h"
 #include "wpiemu/sdk/game/ui_descriptors.h"
 #include "wpiemu/sdk/game/zone_kind.h"
@@ -87,6 +88,9 @@ public:
     // Length, width and symmetry of the season's field; lets the editor reuse one alliance's start position for the
     // other. Default: unknown (no symmetry).
     virtual FieldFrame fieldFrame() const { return {}; }
+
+    // Season-declared match durations (AUTO, gap, TELEOP, ENDGAME). Default: nullopt (generic defaults).
+    virtual std::optional<MatchTiming> matchTiming() const { return std::nullopt; }
 
     // Validates whether `pose` is a legal pre-match starting placement for a robot on `alliance` under this
     // season's game manual. Default: inside the field on the alliance's half.

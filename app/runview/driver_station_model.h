@@ -8,9 +8,11 @@
 #include <QString>
 
 #include <array>
+#include <optional>
 #include <string_view>
 #include <vector>
 
+#include "wpiemu/sdk/game/match_timing.h"
 #include "wpiemu/sdk/ipc/driver_station.h"
 
 namespace wpiemu::app::runview {
@@ -58,7 +60,8 @@ private:
 struct MatchSettings {
     double autoSeconds = 20.0;
     double gapSeconds = 3.0;       // robot disabled between auto and teleop (Practice)
-    double teleopSeconds = 140.0;  // 2:20
+    double teleopSeconds = 140.0;  // total robot-visible TELEOP (including ENDGAME)
+    double endgameSeconds = 0.0;   // trailing portion of TELEOP labelled "Endgame"
 };
 
 // What each practice-match segment length may be set to, in the setup panel and in the stored settings.
@@ -93,9 +96,11 @@ public:
     bool robotAvailable() const { return robotAvailable_; }
     bool canEnable() const { return robotAvailable_ && !eStopped_; }
     const MatchSettings& matchSettings() const { return matchSettings_; }
+    const std::optional<sdk::MatchTiming>& seasonTiming() const { return seasonTiming_; }
+    bool hasSeasonOverride() const;
     const MatchTimer& match() const { return match_; }
     bool matchActive() const { return match_.running(); }
-    // Human readable phase of the running match ("Auto", "Transition", "Teleop"), empty when none.
+    // Human readable phase of the running match ("Autonomous", "Transition", "Teleoperated", "Endgame"), empty when none.
     QString matchPhaseText() const;
 
     // The robot-visible state without joysticks. matchTimeS is -1 outside a timed match.
@@ -113,6 +118,8 @@ public:
     void setStation(int station);   // 1..3
     void setGameMessage(const QString& message);
     void setMatchSettings(const MatchSettings& settings);
+    void setSeasonTiming(std::optional<sdk::MatchTiming> timing, const QString& seasonKey = {});
+    void resetToSeasonTiming();
     bool startMatch();
     void stopMatch();
 
@@ -136,6 +143,10 @@ signals:
 private:
     void applySegment();
     void requestSfx(std::string_view cueId);
+    MatchSettings defaultMatchSettings() const;
+    QString timingSettingsPrefix() const;
+    void loadMatchSettings();
+    void saveMatchSettings() const;
     void load();
     void save() const;
 
@@ -148,6 +159,8 @@ private:
     sdk::Alliance alliance_ = sdk::Alliance::Red;
     int station_ = 1;
     QString gameMessage_;
+    std::optional<sdk::MatchTiming> seasonTiming_;
+    QString seasonKey_;
     MatchSettings matchSettings_;
     MatchTimer match_;
     std::int64_t lastSimUs_ = -1;

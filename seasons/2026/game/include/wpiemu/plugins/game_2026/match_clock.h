@@ -8,6 +8,7 @@
 // the current period, counting down); otherwise the clock integrates the sim step while the robot is
 // enabled in that mode. Test mode is a practice mode without a match structure.
 
+#include "wpiemu/sdk/game/match_timing.h"
 #include "wpiemu/sdk/ipc/driver_station.h"
 
 namespace wpiemu::plugins::game_2026 {
@@ -51,17 +52,15 @@ MatchStatus teleopStatusAt(double elapsedS);
 
 class MatchClock {
 public:
+    MatchClock() : period_(sdk::MatchTiming{kAutoDurationS, 3.0, kTeleopDurationS - kEndGameDurationS, kEndGameDurationS}) {}
+
     void reset();
     // Call once per sim tick with the latest DS state and the fixed step.
     MatchStatus update(const sdk::proto::DsState& ds, double dtSeconds);
     const MatchStatus& status() const { return status_; }
 
 private:
-    double autoElapsedS_ = 0.0;
-    double teleopElapsedS_ = 0.0;
-    bool autoSeen_ = false;
-    bool teleopSeen_ = false;
-    bool lastWasAuto_ = false;
+    sdk::PeriodClock period_;
     MatchStatus status_;
 };
 

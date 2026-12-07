@@ -627,9 +627,22 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
+    sdk::MatchTiming timing = sdk::kDefaultMatchTiming;
+    if (!config.gamePluginId.empty()) {
+        if (const auto* mod = reg.plugins.find(config.gamePluginId)) {
+            if (const auto t = mod->matchTiming(); t && t->validate().ok()) timing = *t;
+        }
+    } else if (const auto* mod = reg.plugins.findByYear(config.project.wpilibYear)) {
+        if (const auto t = mod->matchTiming(); t && t->validate().ok()) timing = *t;
+    }
+    const double autoS = timing.autoS;
+    const double gapS = timing.gapS;
+    const double teleopS = timing.teleopTotalS();
+
     const auto tRunStart = Clock::now();
     const double simStartS = snap0 ? static_cast<double>(snap0->simTimeUs()) * 1e-6 : 0.0;
-    const double totalDurationS = (sc.mode == "auto_only") ? 20.0 : (sc.mode == "benchmark" ? 35.0 : 163.0);
+    const double totalDurationS =
+        (sc.mode == "auto_only") ? autoS : (sc.mode == "benchmark" ? 35.0 : (autoS + gapS + teleopS));
 
     std::ofstream csv(sc.outputDir / "truth.csv");
     csv << "sim_t_abs,sim_t,phase,mode,enabled,x,y,yaw,vx,vy,omega,batt_v,batt_i,drive_i,mech_i,browned_out,"
@@ -705,14 +718,14 @@ int main(int argc, char** argv) {
         if (sc.mode != "benchmark" && simRelS < 0.25) {
             ds.enabled = false;
             ds.mode = sdk::proto::RobotMode::Autonomous;
-            ds.matchTimeS = 20.0;
+            ds.matchTimeS = autoS;
             modeStr = "PRE";
             drvIn.phaseLabel = "PRE";
         } else if (sc.mode == "auto_only") {
             const double autoT = simRelS - 0.25;
             ds.enabled = true;
             ds.mode = sdk::proto::RobotMode::Autonomous;
-            ds.matchTimeS = std::max(0.0, 20.0 - autoT);
+            ds.matchTimeS = std::max(0.0, autoS - autoT);
             drvIn.phaseLabel = "AUTO";
         } else if (sc.mode == "benchmark") {
             ds.enabled = true;
@@ -722,23 +735,23 @@ int main(int argc, char** argv) {
             drvIn = driver.step(simRelS, dt, *snap);
         } else {
             const double matchT = simRelS - 0.25;
-            if (matchT < 20.0) {
+            if (matchT < autoS) {
                 ds.enabled = true;
                 ds.mode = sdk::proto::RobotMode::Autonomous;
-                ds.matchTimeS = 20.0 - matchT;
+                ds.matchTimeS = autoS - matchT;
                 modeStr = "AUTO";
                 drvIn.phaseLabel = "AUTO";
-            } else if (matchT < 23.0) {
+            } else if (matchT < autoS + gapS) {
                 ds.enabled = false;
                 ds.mode = sdk::proto::RobotMode::Teleop;
-                ds.matchTimeS = 3.0 - (matchT - 20.0);
+                ds.matchTimeS = gapS - (matchT - autoS);
                 modeStr = "GAP";
                 drvIn.phaseLabel = "GAP";
             } else {
-                const double teleopT = matchT - 23.0;
+                const double teleopT = matchT - (autoS + gapS);
                 ds.enabled = true;
                 ds.mode = sdk::proto::RobotMode::Teleop;
-                ds.matchTimeS = std::max(0.0, 140.0 - teleopT);
+                ds.matchTimeS = std::max(0.0, teleopS - teleopT);
                 modeStr = "TELEOP";
                 drvIn = driver.step(teleopT, dt, *snap);
             }
@@ -805,9 +818,18 @@ int main(int argc, char** argv) {
 
     const double runWallS = elapsedS(tRunStart, Clock::now());
     auto snapEnd = session.latestSnapshot();
-    const double scoreBlue = snapEnd ? hudNumber(*snapEnd, "game_2026.score.blue") : 0.0;
-    const double scoreRed = snapEnd ? hudNumber(*snapEnd, "game_2026.score.red") : 0.0;
-    const double shots = snapEnd ? hudNumber(*snapEnd, "game_2026.fuel.shots") : 0.0;
+    const std::string activePlugin = !config.gamePluginId.empty() ? config.gamePluginId : "game_2026";
+    const double scoreBlue = snapEnd ? hudNumber(*snapEnd, activePlugin + ".score.blue") : 0.0;
+    const double scoreRed = snapEnd ? hudNumber(*snapEnd, activePlugin + ".score.red") : 0.0;
+    const double shots = snapEnd ? hudNumber(*snapEnd, activePlugin + ".fuel.shots") : 0.0;
+    if (snapEnd) {
+        std::printf("HUD_END");
+        for (const auto& h : snapEnd->hud()) {
+            if (h.value.isNumber()) std::printf(" %s=%.1f", h.key.c_str(), h.value.asDouble(0.0));
+            else if (h.value.isString()) std::printf(" %s=\"%s\"", h.key.c_str(), h.value.asString().c_str());
+        }
+        std::printf("\n");
+    }
     const double rmsTotalI = sumDt > 0.0 ? std::sqrt(sumSqTotalI / sumDt) : 0.0;
     const double rmsDriveI = sumDt > 0.0 ? std::sqrt(sumSqDriveI / sumDt) : 0.0;
 

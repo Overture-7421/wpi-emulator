@@ -496,7 +496,7 @@ void RunPage::updatePullTabAppearance() {
     if (pullTab_ == nullptr) return;
     const bool isSolo = (dsPanel_ == nullptr || dsPanel_->presentation() == DriverStationPresentation::Solo);
     const bool eStopped = isSolo && ds_.eStopped();
-    const bool enabled = isSolo ? ds_.enabled() : lastRemoteDsState_.robotEnabled;
+    const bool enabled = isSolo ? ds_.enabled() : sdk::isEnabledPhase(lastRemoteDsState_.phase);
 
     QColor bg;
     QColor fg = Qt::white;
@@ -862,6 +862,7 @@ void RunPage::onSceneChanged() {
     lastPolledSnapshot_.reset();
     hasPolledSnapshot_ = false;
     const HostScene info = host_.scene();
+    ds_.setSeasonTiming(info.matchTiming, info.gameId);
     applyProjectDefaults(info);
     startPositions_ = info.config ? info.config->startPositions : std::vector<sdk::StartPosition>{};
     scene_.setSceneInfo(info);

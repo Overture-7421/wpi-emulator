@@ -40,6 +40,9 @@ public:
     SnapshotBroadcaster();
     explicit SnapshotBroadcaster(Options options);
 
+    // Configures per-group orientation flags (from IGameState::replicatedEntityGroups()).
+    void setEntityGroupDescs(std::span<const sdk::ReplicatedEntityGroupDesc> groups);
+
     // Diffs `liveEntities` against previously tracked state and produces:
     //  - optional reliable EntityLifecycleMsg if any entities spawned or despawned,
     //  - 0..maxChunksPerTick unreliable WorldEntityChunkMsg motion updates (with guaranteed sweep slots).
@@ -59,11 +62,15 @@ private:
     struct Tracked {
         std::uint8_t group = 0;
         sdk::Vec3 lastSentPos;
+        sdk::Quat lastSentRot;
         bool lastSleeping = false;
         std::uint32_t lastSentSeq = 0;
     };
 
+    bool isOriented(std::uint8_t group) const;
+
     Options options_;
+    std::map<std::uint8_t, bool> groupOriented_;
     std::map<std::uint32_t, Tracked> tracked_;
     std::size_t sweepCursor_ = 0;
 };
@@ -107,12 +114,15 @@ private:
         std::uint32_t id = 0;
         std::uint8_t group = 0;
         bool sleeping = false;
+        bool hasOrientation = false;
         sdk::SimTimeUs prevTimeUs = 0;
         sdk::Vec3 prevPos;
         sdk::Vec3 prevVel;
+        sdk::Quat prevRot;
         sdk::SimTimeUs currTimeUs = 0;
         sdk::Vec3 currPos;
         sdk::Vec3 currVel;
+        sdk::Quat currRot;
         bool hasPrev = false;
     };
 

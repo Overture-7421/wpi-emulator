@@ -146,8 +146,6 @@ private:
                                     const std::optional<sdk::RobotStartPose>& startPose = std::nullopt,
                                     bool replaceConfigIfChanged = false);
     void streamOwnerRobotStateLocked();
-    void appendInterpolatedEntityGroupsLocked(sdk::SimTimeUs renderHostNetTimeUs,
-                                              sdk::SimSnapshotData& out) const;
     void publishClientSnapshotLocked();
     void refreshUiStateLocked();
 

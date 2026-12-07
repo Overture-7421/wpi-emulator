@@ -5,7 +5,9 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QRadioButton>
 #include <QVBoxLayout>
 
@@ -52,8 +54,11 @@ DsSetupView::DsSetupView(DriverStationModel& model, QWidget* parent)
 
     auto* practiceBox = new QGroupBox(tr("Practice match"), this);
     practiceBox->setObjectName(QStringLiteral("runview.dsPracticeGroup"));
-    auto* practiceRow = new QHBoxLayout(practiceBox);
-    practiceRow->setContentsMargins(8, 4, 8, 4);
+    auto* practiceCol = new QVBoxLayout(practiceBox);
+    practiceCol->setContentsMargins(8, 4, 8, 4);
+    practiceCol->setSpacing(4);
+    auto* practiceRow = new QHBoxLayout;
+    practiceRow->setContentsMargins(0, 0, 0, 0);
     practiceRow->setSpacing(10);
     auto addField = [&](const QString& label, QWidget* w) {
         auto* f = new QFormLayout;
@@ -64,6 +69,19 @@ DsSetupView::DsSetupView(DriverStationModel& model, QWidget* parent)
     addField(tr("Auto"), autoSeconds_);
     addField(tr("Gap"), gapSeconds_);
     addField(tr("Teleop"), teleopSeconds_);
+    practiceCol->addLayout(practiceRow);
+
+    auto* hintRow = new QHBoxLayout;
+    hintRow->setContentsMargins(0, 0, 0, 0);
+    hintRow->setSpacing(8);
+    seasonHint_ = new QLabel(this);
+    seasonHint_->setStyleSheet(QStringLiteral("color: palette(placeholder-text); font-size: 11px;"));
+    resetTimingButton_ = new QPushButton(tr("Reset to season"), this);
+    resetTimingButton_->setObjectName(QStringLiteral("runview.dsResetTiming"));
+    resetTimingButton_->setFlat(true);
+    hintRow->addWidget(seasonHint_, 1);
+    hintRow->addWidget(resetTimingButton_);
+    practiceCol->addLayout(hintRow);
 
     auto* root = new QHBoxLayout(this);
     root->setContentsMargins(10, 6, 10, 6);
@@ -90,6 +108,7 @@ DsSetupView::DsSetupView(DriverStationModel& model, QWidget* parent)
     connect(autoSeconds_, &QDoubleSpinBox::editingFinished, this, matchSettingsChanged);
     connect(gapSeconds_, &QDoubleSpinBox::editingFinished, this, matchSettingsChanged);
     connect(teleopSeconds_, &QDoubleSpinBox::editingFinished, this, matchSettingsChanged);
+    connect(resetTimingButton_, &QPushButton::clicked, this, [this] { model_.resetToSeasonTiming(); });
     connect(&model_, &DriverStationModel::changed, this, &DsSetupView::refresh);
 
     refresh();
@@ -107,6 +126,19 @@ void DsSetupView::refresh() {
     autoSeconds_->setValue(ms.autoSeconds);
     gapSeconds_->setValue(ms.gapSeconds);
     teleopSeconds_->setValue(ms.teleopSeconds);
+    const auto& st = model_.seasonTiming();
+    if (st.has_value()) {
+        const QString teleopText = st->endgameS > 0.0
+                                       ? tr("%1 + %2 s").arg(qRound(st->teleopS)).arg(qRound(st->endgameS))
+                                       : tr("%1 s").arg(qRound(st->teleopTotalS()));
+        seasonHint_->setText(tr("Season: %1 / %2 / %3").arg(qRound(st->autoS)).arg(qRound(st->gapS)).arg(teleopText));
+        seasonHint_->setVisible(true);
+        resetTimingButton_->setVisible(true);
+        resetTimingButton_->setEnabled(model_.hasSeasonOverride());
+    } else {
+        seasonHint_->setVisible(false);
+        resetTimingButton_->setVisible(false);
+    }
     updating_ = false;
 }
 

@@ -164,7 +164,7 @@ TEST_CASE("run layout: single-row Driver Station bar keeps constant height and n
         f.page.setMultiplayerPresentation(mode);
         RemoteDriverStationState rs;
         rs.stationText = QStringLiteral("Blue 1");
-        rs.phaseName = QStringLiteral("Lobby");
+        rs.phase = wpiemu::sdk::MatchPhase::Lobby;
         rs.allPlayersReady = true;
         f.page.setRemoteDriverStationState(rs);
         QApplication::processEvents();

@@ -17,6 +17,7 @@
 #include "wpiemu/sdk/core/units.h"
 #include "wpiemu/sdk/game/alliance.h"
 #include "wpiemu/sdk/game/game_state.h"
+#include "wpiemu/sdk/game/match_phase.h"
 #include "wpiemu/sdk/ipc/driver_station.h"
 
 namespace wpiemu::sdk::net {
@@ -144,7 +145,7 @@ struct RosterEntryWire {
 struct RosterUpdateMsg {
     PeerId hostPeerId = kHostPeerId;
     bool spectatorsEnabled = true;
-    std::uint8_t matchPhase = 0;
+    MatchPhase matchPhase = MatchPhase::Lobby;
     std::vector<RosterEntryWire> entries;
 };
 
@@ -187,13 +188,13 @@ struct HostAdminMsg {
 };
 
 struct MatchControlMsg {
-    std::uint8_t matchPhase = 0;
+    MatchPhase matchPhase = MatchPhase::Lobby;
     SimTimeUs hostNetTimeUs = 0;
     SimTimeUs matchSimTimeUs = 0;
     // Future hostNetTimeUs at which a scheduled phase transition (e.g. Countdown->Auto, Gap->Teleop,
     // or synchronized FreePlay enable) takes effect simultaneously across all peers. 0 = immediate.
     SimTimeUs scheduledTransitionNetTimeUs = 0;
-    std::uint8_t scheduledNextPhase = 0;
+    MatchPhase scheduledNextPhase = MatchPhase::Lobby;
     std::uint32_t poseEpoch = 1;
     bool resetWorld = false;
     MatchTimelineWire timeline;
@@ -218,8 +219,10 @@ struct SoundCueEventMsg {
 struct EntitySpawnWire {
     std::uint32_t id = 0;
     std::uint8_t group = 0;
-    Vec3 position;
-    Vec3 velocity;
+    Vec3 position{};
+    Vec3 velocity{};
+    bool hasOrientation = false;
+    Quat orientation{};
 };
 
 // Reliable-ordered dynamic game-piece lifecycle updates (zero dropped despawns / phantom entities).
@@ -299,7 +302,7 @@ struct WorldCoreSnapshotMsg {
     std::uint32_t snapshotSeq = 0;
     SimTimeUs hostNetTimeUs = 0;
     SimTimeUs matchSimTimeUs = 0;
-    std::uint8_t matchPhase = 0;
+    MatchPhase matchPhase = MatchPhase::Lobby;
     std::uint32_t phaseRemainingMs = 0;
     std::uint32_t poseEpoch = 1;
     std::int32_t redScore = 0;
@@ -319,8 +322,10 @@ struct EntityStateWire {
     std::uint32_t id = 0;
     std::uint8_t group = 0;
     bool sleeping = false;
-    Vec3 position;
-    Vec3 velocity;
+    Vec3 position{};
+    Vec3 velocity{};
+    bool hasOrientation = false;
+    Quat orientation{};
 };
 
 // 50 Hz unreliable motion updates + guaranteed sleeping-entity sweep.

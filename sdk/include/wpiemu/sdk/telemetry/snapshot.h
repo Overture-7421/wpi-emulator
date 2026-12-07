@@ -60,6 +60,7 @@ struct EntityGroupSample {
     std::string color = "#ffd000";
     std::vector<Vec3> positions;
     std::vector<std::uint32_t> entityIds;  // optional parallel stable ids (same length as positions when populated)
+    std::vector<Quat> orientations;        // optional parallel unit quaternions (empty = identity for all instances)
 };
 
 struct HudValue {

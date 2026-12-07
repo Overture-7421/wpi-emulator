@@ -59,7 +59,6 @@ private:
     void joinMatch();
     void leaveMatch();
     void refreshMatchUi();
-    static sdk::RobotConfig makeDefaultRobot();
 
     std::unique_ptr<QSettings> settings_;
     QString appVersion_;

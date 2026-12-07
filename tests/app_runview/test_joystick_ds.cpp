@@ -327,6 +327,47 @@ TEST_CASE("driver station: auto -> teleop sequencing follows sim time and respec
     CHECK_FALSE(ds.enabled());
 }
 
+TEST_CASE("driver station: season timing defaults, endgame phase label, per-season override and reset") {
+    TempSettings tmp;
+    QSettings s = tmp.make();
+    DriverStationModel ds(&s);
+    ds.setRobotAvailable(true);
+
+    ds.setSeasonTiming(sdk::MatchTiming{20.0, 3.0, 100.0, 60.0}, QStringLiteral("game_2027"));
+    CHECK(ds.matchSettings().autoSeconds == doctest::Approx(20.0));
+    CHECK(ds.matchSettings().gapSeconds == doctest::Approx(3.0));
+    CHECK(ds.matchSettings().teleopSeconds == doctest::Approx(160.0));
+    CHECK(ds.matchSettings().endgameSeconds == doctest::Approx(60.0));
+    CHECK_FALSE(ds.hasSeasonOverride());
+
+    ds.setDsMode(DsMode::Practice);
+    ds.setEnabled(true);
+    ds.onSimTime(0);
+    // Advance past 20 s auto + 3 s gap + 50 s teleop -> 110 s left (Teleoperated)
+    for (int i = 1; i <= 30; ++i) ds.onSimTime(static_cast<std::int64_t>(i) * 2'500'000);  // 75 s
+    CHECK(ds.mode() == sdk::proto::RobotMode::Teleop);
+    CHECK(ds.matchPhaseText() == QCoreApplication::translate("DriverStation", "Teleoperated"));
+    // Advance into the last 60 s (Endgame)
+    for (int i = 31; i <= 50; ++i) ds.onSimTime(static_cast<std::int64_t>(i) * 2'500'000);  // 125 s (58 s left)
+    CHECK(ds.matchPhaseText() == QCoreApplication::translate("DriverStation", "Endgame"));
+    ds.disable();
+
+    // User override persists per season and reset restores season default.
+    MatchSettings custom = ds.matchSettings();
+    custom.teleopSeconds = 120.0;
+    ds.setMatchSettings(custom);
+    CHECK(ds.hasSeasonOverride());
+
+    ds.setSeasonTiming(sdk::MatchTiming{20.0, 3.0, 110.0, 30.0}, QStringLiteral("game_2026"));
+    CHECK(ds.matchSettings().teleopSeconds == doctest::Approx(140.0));
+    ds.setSeasonTiming(sdk::MatchTiming{20.0, 3.0, 100.0, 60.0}, QStringLiteral("game_2027"));
+    CHECK(ds.matchSettings().teleopSeconds == doctest::Approx(120.0));
+
+    ds.resetToSeasonTiming();
+    CHECK_FALSE(ds.hasSeasonOverride());
+    CHECK(ds.matchSettings().teleopSeconds == doctest::Approx(160.0));
+}
+
 TEST_CASE("driver station: single-period match and test mode") {
     DriverStationModel ds;
     ds.setRobotAvailable(true);

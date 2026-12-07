@@ -297,6 +297,7 @@ void writeEntityGroupDesc(Writer& w, const ReplicatedEntityGroupDesc& g) {
     w.f32(g.halfExtentsM.z);
     w.str(g.color, 24, "group.color");
     w.f32(g.floorMinZM);
+    w.flag(g.oriented);
 }
 
 ReplicatedEntityGroupDesc readEntityGroupDesc(Reader& r) {
@@ -310,6 +311,7 @@ ReplicatedEntityGroupDesc readEntityGroupDesc(Reader& r) {
     g.halfExtentsM.z = r.f32();
     g.color = r.str(24, "group.color");
     g.floorMinZM = r.f32();
+    g.oriented = r.flag();
     return g;
 }
 
@@ -365,7 +367,7 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::RosterUpdate));
                 w.u16(m.hostPeerId);
                 w.flag(m.spectatorsEnabled);
-                w.u8(m.matchPhase);
+                w.u8(static_cast<std::uint8_t>(m.matchPhase));
                 if (m.entries.size() > kMaxPeersPerRoom) {
                     w.fail("roster exceeds max peers");
                     return;
@@ -424,11 +426,11 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 w.flag(m.flag);
             } else if constexpr (std::is_same_v<T, MatchControlMsg>) {
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::MatchControl));
-                w.u8(m.matchPhase);
+                w.u8(static_cast<std::uint8_t>(m.matchPhase));
                 w.i64(m.hostNetTimeUs);
                 w.i64(m.matchSimTimeUs);
                 w.i64(m.scheduledTransitionNetTimeUs);
-                w.u8(m.scheduledNextPhase);
+                w.u8(static_cast<std::uint8_t>(m.scheduledNextPhase));
                 w.u32(m.poseEpoch);
                 w.flag(m.resetWorld);
                 writeTimeline(w, m.timeline);
@@ -462,8 +464,10 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 for (const EntitySpawnWire& sp : m.spawns) {
                     w.u16(static_cast<std::uint16_t>(sp.id));
                     w.u8(sp.group);
+                    w.flag(sp.hasOrientation);
                     w.quantPos(sp.position);
                     w.quantVel(sp.velocity);
+                    if (sp.hasOrientation) w.quantQuat(sp.orientation);
                 }
                 w.u16(static_cast<std::uint16_t>(m.despawnedIds.size()));
                 for (std::uint32_t id : m.despawnedIds) w.u16(static_cast<std::uint16_t>(id));
@@ -508,7 +512,7 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 w.u32(m.snapshotSeq);
                 w.i64(m.hostNetTimeUs);
                 w.i64(m.matchSimTimeUs);
-                w.u8(m.matchPhase);
+                w.u8(static_cast<std::uint8_t>(m.matchPhase));
                 w.u32(m.phaseRemainingMs);
                 w.u32(m.poseEpoch);
                 w.i32(m.redScore);
@@ -574,9 +578,11 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 for (const EntityStateWire& e : m.entities) {
                     w.u16(static_cast<std::uint16_t>(e.id));
                     w.u8(e.group);
-                    w.flag(e.sleeping);
+                    const std::uint8_t flags = (e.sleeping ? 1u : 0u) | (e.hasOrientation ? 2u : 0u);
+                    w.u8(flags);
                     w.quantPos(e.position);
                     w.quantVel(e.velocity);
+                    if (e.hasOrientation) w.quantQuat(e.orientation);
                 }
             }
         },
@@ -648,7 +654,7 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
             RosterUpdateMsg m;
             m.hostPeerId = r.u16();
             m.spectatorsEnabled = r.flag();
-            m.matchPhase = r.u8();
+            m.matchPhase = r.boundedEnum<MatchPhase>(kMaxMatchPhaseValue, "matchPhase");
             const std::uint8_t n = r.u8();
             if (n > kMaxPeersPerRoom) r.fail("roster exceeds max peers");
             m.entries.reserve(std::min<std::size_t>(n, kMaxPeersPerRoom));
@@ -728,11 +734,11 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
         }
         case MatchMessageType::MatchControl: {
             MatchControlMsg m;
-            m.matchPhase = r.u8();
+            m.matchPhase = r.boundedEnum<MatchPhase>(kMaxMatchPhaseValue, "matchPhase");
             m.hostNetTimeUs = r.i64();
             m.matchSimTimeUs = r.i64();
             m.scheduledTransitionNetTimeUs = r.i64();
-            m.scheduledNextPhase = r.u8();
+            m.scheduledNextPhase = r.boundedEnum<MatchPhase>(kMaxMatchPhaseValue, "scheduledNextPhase");
             m.poseEpoch = r.u32();
             m.resetWorld = r.flag();
             m.timeline = readTimeline(r);
@@ -775,8 +781,10 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
                 EntitySpawnWire sp;
                 sp.id = r.u16();
                 sp.group = r.u8();
+                sp.hasOrientation = r.flag();
                 sp.position = r.quantPos();
                 sp.velocity = r.quantVel();
+                if (sp.hasOrientation) sp.orientation = r.quantQuat();
                 m.spawns.push_back(sp);
             }
             const std::uint16_t nd = r.u16();
@@ -845,7 +853,7 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
             m.snapshotSeq = r.u32();
             m.hostNetTimeUs = r.i64();
             m.matchSimTimeUs = r.i64();
-            m.matchPhase = r.u8();
+            m.matchPhase = r.boundedEnum<MatchPhase>(kMaxMatchPhaseValue, "matchPhase");
             m.phaseRemainingMs = r.u32();
             m.poseEpoch = r.u32();
             m.redScore = r.i32();
@@ -925,9 +933,12 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
                 EntityStateWire e;
                 e.id = r.u16();
                 e.group = r.u8();
-                e.sleeping = r.flag();
+                const std::uint8_t flags = r.u8();
+                e.sleeping = (flags & 1u) != 0;
+                e.hasOrientation = (flags & 2u) != 0;
                 e.position = r.quantPos();
                 e.velocity = r.quantVel();
+                if (e.hasOrientation) e.orientation = r.quantQuat();
                 m.entities.push_back(e);
             }
             result = std::move(m);
