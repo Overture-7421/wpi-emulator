@@ -290,7 +290,6 @@ sdk::Result<std::unique_ptr<Game2027Field>> Game2027Field::create(sdk::IPhysicsW
     const float rampAngle = std::atan2(d::kEnclosureBarHeightM, d::kEnclosureRampRunM);
     const float rampLen = std::hypot(d::kEnclosureBarHeightM, d::kEnclosureRampRunM);
     const float encLenX = d::kEnclosureMaxXM - d::kEnclosureMinXM;
-    const float encLenY = d::kEnclosureMaxYM - d::kEnclosureMinYM;
     // South & North bars (along X, sloped along Y)
     for (float barY : {d::kEnclosureMinYM + d::kEnclosureBarWidthM * 0.5f,
                        d::kEnclosureMaxYM - d::kEnclosureBarWidthM * 0.5f}) {
@@ -303,17 +302,14 @@ sdk::Result<std::unique_ptr<Game2027Field>> Game2027Field::create(sdk::IPhysicsW
                      {d::kHalfLengthM, barY + d::kEnclosureRampRunM * 0.5f, d::kEnclosureBarHeightM * 0.35f},
                      {encLenX, rampLen, 0.04f}, Quat::fromAxisAngle({1.f, 0.f, 0.f}, -rampAngle));
     }
-    // West & East bars (along Y, sloped along X)
+    // West & East bars: solid 0.152 m wings flanking a clean 1.8 m drivable Plank boarding gate (y in [3.1, 4.9])
+    const float wingLenY = 3.10f - d::kEnclosureMinYM;  // 0.929 m each wing
     for (float barX : {d::kEnclosureMinXM + d::kEnclosureBarWidthM * 0.5f,
                        d::kEnclosureMaxXM - d::kEnclosureBarWidthM * 0.5f}) {
-        addStaticBox(world, field->bodies_, {barX, d::kHalfWidthM, d::kEnclosureBarHeightM * 0.5f},
-                     {d::kEnclosureBarWidthM, encLenY, d::kEnclosureBarHeightM});
-        addStaticBox(world, field->bodies_,
-                     {barX - d::kEnclosureRampRunM * 0.5f, d::kHalfWidthM, d::kEnclosureBarHeightM * 0.35f},
-                     {rampLen, encLenY, 0.04f}, Quat::fromAxisAngle({0.f, 1.f, 0.f}, -rampAngle));
-        addStaticBox(world, field->bodies_,
-                     {barX + d::kEnclosureRampRunM * 0.5f, d::kHalfWidthM, d::kEnclosureBarHeightM * 0.35f},
-                     {rampLen, encLenY, 0.04f}, Quat::fromAxisAngle({0.f, 1.f, 0.f}, rampAngle));
+        for (float wingCenterY : {d::kEnclosureMinYM + wingLenY * 0.5f, d::kEnclosureMaxYM - wingLenY * 0.5f}) {
+            addStaticBox(world, field->bodies_, {barX, wingCenterY, d::kEnclosureBarHeightM * 0.5f},
+                         {d::kEnclosureBarWidthM, wingLenY, d::kEnclosureBarHeightM});
+        }
     }
 
     // Target & Vault scoring sensor volumes

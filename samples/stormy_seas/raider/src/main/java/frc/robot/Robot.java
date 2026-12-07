@@ -49,9 +49,9 @@ public class Robot extends TimedRobot {
         double dy = target.getY() - cur.getY();
         double dist = Math.hypot(dx, dy);
         double dYaw = target.getRotation().minus(cur.getRotation()).getRadians();
-        double vx = Math.max(-2.4, Math.min(2.4, dx * 2.0));
-        double vy = Math.max(-2.4, Math.min(2.4, dy * 2.0));
-        double omega = Math.max(-2.8, Math.min(2.8, dYaw * 3.0));
+        double vx = Math.max(-3.0, Math.min(3.0, dx * 2.4));
+        double vy = Math.max(-3.0, Math.min(3.0, dy * 2.4));
+        double omega = Math.max(-3.2, Math.min(3.2, dYaw * 3.2));
         chassis.setTargetSpeeds(chassis.fieldToRobotRelative(new ChassisVelocities(vx, vy, omega)));
         return dist <= posTolM && Math.abs(dYaw) <= yawTolRad;
     }
@@ -85,13 +85,13 @@ public class Robot extends TimedRobot {
             case 0 -> {
                 intakeMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.0);
-                if (driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.16, 0.08)) {
+                if (driveTo(mirrorIfRed(3.47, 0.80, -Math.PI * 0.5), 0.16, 0.08)) {
                     autoStep = 1;
                     stepTimerS = 0.0;
                 }
             }
             default -> {
-                driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.16, 0.08);
+                driveTo(mirrorIfRed(3.47, 0.80, -Math.PI * 0.5), 0.16, 0.08);
                 intakeMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.95);
             }
@@ -138,9 +138,9 @@ public class Robot extends TimedRobot {
             case 2 -> {
                 vaultLauncherMotor.setThrottle(0.0);
                 intakeMotor.setThrottle(0.95);
-                if (driveTo(mirrorIfRed(14.90, 6.25, 0.0), 0.22, 0.18)) {
+                if (driveTo(mirrorIfRed(15.45, 6.25, 0.0), 0.28, 0.20)) {
                     stepTimerS += 0.02;
-                    if (stepTimerS >= 1.4) {
+                    if (stepTimerS >= 1.6) {
                         teleopStep = 3;
                         stepTimerS = 0.0;
                     }
@@ -149,27 +149,27 @@ public class Robot extends TimedRobot {
             case 3 -> {
                 intakeMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.0);
-                if (driveTo(mirrorIfRed(11.80, 7.30, Math.PI), 0.25, 0.20)) {
+                if (driveTo(mirrorIfRed(11.80, 7.30, Math.PI), 0.30, 0.25)) {
                     teleopStep = 4;
                 }
             }
             case 4 -> {
                 intakeMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.0);
-                if (driveTo(mirrorIfRed(4.50, 7.30, -Math.PI * 0.5), 0.25, 0.20)) {
+                if (driveTo(mirrorIfRed(4.50, 7.30, -Math.PI * 0.5), 0.30, 0.25)) {
                     teleopStep = 5;
                 }
             }
             case 5 -> {
                 intakeMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.0);
-                if (driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.16, 0.08)) {
+                if (driveTo(mirrorIfRed(3.47, 0.80, -Math.PI * 0.5), 0.16, 0.08)) {
                     teleopStep = 6;
                     stepTimerS = 0.0;
                 }
             }
             default -> {
-                driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.16, 0.08);
+                driveTo(mirrorIfRed(3.47, 0.80, -Math.PI * 0.5), 0.16, 0.08);
                 intakeMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.95);
                 stepTimerS += 0.02;
@@ -186,7 +186,14 @@ public class Robot extends TimedRobot {
             case 0 -> {
                 intakeMotor.setThrottle(0.0);
                 plankArmMotor.setThrottle(0.0);
-                if (driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.22, 0.15)) {
+                // If still on Red half / corridor when ENDGAME begins, exit via upper corridor first
+                Pose2d cur = chassis.getPoseOf(new Translation2d());
+                if ((!isRed && cur.getX() > 5.5) || (isRed && cur.getX() < kFieldLengthM - 5.5)) {
+                    vaultLauncherMotor.setThrottle(0.0);
+                    driveTo(mirrorIfRed(4.50, 7.30, Math.PI), 0.30, 0.25);
+                    return;
+                }
+                if (driveTo(mirrorIfRed(3.47, 0.80, -Math.PI * 0.5), 0.24, 0.15)) {
                     vaultLauncherMotor.setThrottle(0.95);
                     stepTimerS += 0.02;
                     if (stepTimerS >= 2.0) {
@@ -198,20 +205,32 @@ public class Robot extends TimedRobot {
                 }
             }
             case 1 -> {
+                // Line up dead-center outside the 1.8 m Plank boarding gate (y = 4.00)
                 intakeMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.0);
-                if (driveTo(mirrorIfRed(6.24, 4.00, 0.0), 0.18, 0.10)) {
+                plankArmMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(5.10, 4.00, 0.0), 0.22, 0.15)) {
+                    endgameStep = 2;
+                    stepTimerS = 0.0;
+                }
+            }
+            case 2 -> {
+                // Drive straight through the gate to the Plank end and press down with plank arm
+                intakeMotor.setThrottle(0.0);
+                vaultLauncherMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(6.24, 4.00, 0.0), 0.20, 0.12)) {
                     plankArmMotor.setThrottle(0.95);
                     stepTimerS += 0.02;
                     if (stepTimerS >= 3.0) {
-                        endgameStep = 2;
+                        endgameStep = 3;
                         stepTimerS = 0.0;
                     }
                 } else {
                     plankArmMotor.setThrottle(0.0);
                 }
             }
-            case 2 -> {
+            case 3 -> {
+                // Board THE PLANK straight along y = 4.00 and hold symmetrical balance with Cannoneer
                 intakeMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.0);
                 plankArmMotor.setThrottle(0.0);
@@ -219,34 +238,45 @@ public class Robot extends TimedRobot {
                     holdStopped();
                     stepTimerS += 0.02;
                     if (stepTimerS >= 12.0) {
-                        endgameStep = 3;
-                        stepTimerS = 0.0;
-                    }
-                }
-            }
-            case 3 -> {
-                vaultLauncherMotor.setThrottle(0.0);
-                plankArmMotor.setThrottle(0.0);
-                intakeMotor.setThrottle(0.95);
-                if (driveTo(mirrorIfRed(8.27, 2.81, -Math.PI * 0.5), 0.20, 0.15)) {
-                    stepTimerS += 0.02;
-                    if (stepTimerS >= 1.2) {
                         endgameStep = 4;
                         stepTimerS = 0.0;
                     }
                 }
             }
             case 4 -> {
+                // Collect unlocked Blue Diamond Doubloon at (8.27, 2.81)
+                vaultLauncherMotor.setThrottle(0.0);
+                plankArmMotor.setThrottle(0.0);
+                intakeMotor.setThrottle(0.95);
+                if (driveTo(mirrorIfRed(8.27, 2.81, -Math.PI * 0.5), 0.22, 0.15)) {
+                    stepTimerS += 0.02;
+                    if (stepTimerS >= 1.2) {
+                        endgameStep = 5;
+                        stepTimerS = 0.0;
+                    }
+                }
+            }
+            case 5 -> {
+                // Exit through West gate back to Blue half
                 intakeMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.0);
                 plankArmMotor.setThrottle(0.0);
-                if (driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.16, 0.08)) {
-                    endgameStep = 5;
+                if (driveTo(mirrorIfRed(5.10, 4.00, Math.PI), 0.25, 0.20)) {
+                    endgameStep = 6;
+                }
+            }
+            case 6 -> {
+                // Line up at Blue Vault
+                intakeMotor.setThrottle(0.0);
+                vaultLauncherMotor.setThrottle(0.0);
+                plankArmMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(3.47, 0.80, -Math.PI * 0.5), 0.16, 0.08)) {
+                    endgameStep = 7;
                     stepTimerS = 0.0;
                 }
             }
             default -> {
-                driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.16, 0.08);
+                driveTo(mirrorIfRed(3.47, 0.80, -Math.PI * 0.5), 0.16, 0.08);
                 intakeMotor.setThrottle(0.0);
                 plankArmMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.95);

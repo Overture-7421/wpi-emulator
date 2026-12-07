@@ -818,9 +818,18 @@ int main(int argc, char** argv) {
 
     const double runWallS = elapsedS(tRunStart, Clock::now());
     auto snapEnd = session.latestSnapshot();
-    const double scoreBlue = snapEnd ? hudNumber(*snapEnd, "game_2026.score.blue") : 0.0;
-    const double scoreRed = snapEnd ? hudNumber(*snapEnd, "game_2026.score.red") : 0.0;
-    const double shots = snapEnd ? hudNumber(*snapEnd, "game_2026.fuel.shots") : 0.0;
+    const std::string activePlugin = !config.gamePluginId.empty() ? config.gamePluginId : "game_2026";
+    const double scoreBlue = snapEnd ? hudNumber(*snapEnd, activePlugin + ".score.blue") : 0.0;
+    const double scoreRed = snapEnd ? hudNumber(*snapEnd, activePlugin + ".score.red") : 0.0;
+    const double shots = snapEnd ? hudNumber(*snapEnd, activePlugin + ".fuel.shots") : 0.0;
+    if (snapEnd) {
+        std::printf("HUD_END");
+        for (const auto& h : snapEnd->hud()) {
+            if (h.value.isNumber()) std::printf(" %s=%.1f", h.key.c_str(), h.value.asDouble(0.0));
+            else if (h.value.isString()) std::printf(" %s=\"%s\"", h.key.c_str(), h.value.asString().c_str());
+        }
+        std::printf("\n");
+    }
     const double rmsTotalI = sumDt > 0.0 ? std::sqrt(sumSqTotalI / sumDt) : 0.0;
     const double rmsDriveI = sumDt > 0.0 ? std::sqrt(sumSqDriveI / sumDt) : 0.0;
 

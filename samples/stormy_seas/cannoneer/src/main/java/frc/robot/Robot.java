@@ -100,10 +100,10 @@ public class Robot extends TimedRobot {
                 }
             }
             case 2 -> {
-                // Step 2: Drive beside East railing Boulder row and intake
+                // Step 2: Sweep East wing Boulders (y = 2.35..2.99 on Red => blue mirror y = 5.01..5.65)
                 launcherMotor.setThrottle(0.0);
                 intakeMotor.setThrottle(0.95);
-                if (driveTo(mirrorIfRed(5.45, 5.10, 0.0), 0.18, 0.15)) {
+                if (driveTo(mirrorIfRed(5.40, 5.33, 0.0), 0.18, 0.15)) {
                     stepTimerS += 0.02;
                     if (stepTimerS >= 1.2) {
                         autoStep = 3;
@@ -159,7 +159,7 @@ public class Robot extends TimedRobot {
             case 1 -> {
                 launcherMotor.setThrottle(0.0);
                 intakeMotor.setThrottle(0.95);
-                if (driveTo(mirrorIfRed(5.45, 4.30, 0.0), 0.20, 0.15)) {
+                if (driveTo(mirrorIfRed(5.40, 5.33, 0.0), 0.20, 0.15)) {
                     stepTimerS += 0.02;
                     if (stepTimerS >= 1.2) {
                         teleopStep = 2;
@@ -188,7 +188,7 @@ public class Robot extends TimedRobot {
             case 4 -> {
                 launcherMotor.setThrottle(0.0);
                 intakeMotor.setThrottle(0.95);
-                if (driveTo(mirrorIfRed(5.45, 3.00, 0.0), 0.20, 0.15)) {
+                if (driveTo(mirrorIfRed(5.40, 2.67, 0.0), 0.20, 0.15)) {
                     stepTimerS += 0.02;
                     if (stepTimerS >= 1.2) {
                         teleopStep = 5;
@@ -199,13 +199,14 @@ public class Robot extends TimedRobot {
             case 5 -> {
                 intakeMotor.setThrottle(0.0);
                 launcherMotor.setThrottle(0.0);
-                if (driveTo(mirrorIfRed(2.40, 7.37, Math.PI), 0.16, 0.08)) {
+                // 1.15 m from wall so parabolic arc hits dead-center of Corner Low Target (Z = 0.99..1.45 m)
+                if (driveTo(mirrorIfRed(1.15, 7.37, Math.PI), 0.16, 0.08)) {
                     teleopStep = 6;
                     stepTimerS = 0.0;
                 }
             }
             default -> {
-                driveTo(mirrorIfRed(2.40, 7.37, Math.PI), 0.16, 0.08);
+                driveTo(mirrorIfRed(1.15, 7.37, Math.PI), 0.16, 0.08);
                 intakeMotor.setThrottle(0.0);
                 launcherMotor.setThrottle(0.95);
                 stepTimerS += 0.02;
@@ -222,21 +223,31 @@ public class Robot extends TimedRobot {
         switch (endgameStep) {
             case 0 -> {
                 plankArmMotor.setThrottle(0.0);
-                driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.20, 0.15);
+                driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.25, 0.20);
                 launcherMotor.setThrottle(0.95);
                 stepTimerS += 0.02;
-                if (stepTimerS >= 2.5) {
+                if (stepTimerS >= 2.2) {
                     endgameStep = 1;
                     stepTimerS = 0.0;
                 }
             }
             case 1 -> {
+                // Line up dead-center outside the 1.8 m Plank boarding gate (y = 4.00)
                 launcherMotor.setThrottle(0.0);
-                if (driveTo(mirrorIfRed(6.24, 4.00, 0.0), 0.18, 0.10)) {
+                plankArmMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(5.10, 4.00, 0.0), 0.22, 0.15)) {
+                    endgameStep = 2;
+                    stepTimerS = 0.0;
+                }
+            }
+            case 2 -> {
+                // Drive straight through the gate to the Plank end and press down with plank arm
+                launcherMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(6.24, 4.00, 0.0), 0.20, 0.12)) {
                     plankArmMotor.setThrottle(0.95);
                     stepTimerS += 0.02;
                     if (stepTimerS >= 3.0) {
-                        endgameStep = 2;
+                        endgameStep = 3;
                         stepTimerS = 0.0;
                     }
                 } else {
@@ -244,9 +255,10 @@ public class Robot extends TimedRobot {
                 }
             }
             default -> {
+                // Board THE PLANK straight along y = 4.00 and hold symmetrical balance with Raider
                 launcherMotor.setThrottle(0.0);
                 plankArmMotor.setThrottle(0.0);
-                if (driveTo(mirrorIfRed(7.37, 4.00, 0.0), 0.12, 0.10)) {
+                if (driveTo(mirrorIfRed(7.37, 4.00, 0.0), 0.14, 0.10)) {
                     holdStopped();
                 }
             }
