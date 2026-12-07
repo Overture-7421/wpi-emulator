@@ -1,7 +1,0 @@
-pluginManagement {
-    repositories {
-        gradlePluginPortal()
-        maven { url = "https://frcmaven.wpi.edu/artifactory/release" }
-    }
-}
-rootProject.name = "Season2027Java"

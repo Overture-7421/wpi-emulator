@@ -2,15 +2,14 @@
 
 This guide describes how to launch and verify the two-robot **STORMY SEAS** (`game_2027`) training demo on WPILib `2027.0.0-alpha-8`.
 
-## Launching the demo
+## Launching a local two-robot demo
 
-From the repository root:
+Use the `--auto-host` / `--auto-join` Direct-IP CLI flags to launch two `wpiemu_app` instances locally with any two 2027 robot projects (see [User guide](../USER_GUIDE.md)):
 
 ```powershell
-.\samples\stormy_seas\demo\run-demo.ps1
+wpiemu_app.exe --project <red_robot> --auto-host 7788 --invite-file $env:TEMP\invite.txt --alliance red --auto-start --expect-players 2
+wpiemu_app.exe --project <blue_robot> --auto-join $env:TEMP\invite.txt --alliance blue --auto-ready
 ```
-
-The script verifies JDK 25 and OvertureLib (`2027.0.0-v5` in `mavenLocal`), builds `cannoneer` and `raider`, then launches two `wpiemu_app` instances over localhost Direct IP (`--auto-host` / `--auto-join` / `--auto-ready` / `--auto-start`).
 
 ## Expected match timeline
 

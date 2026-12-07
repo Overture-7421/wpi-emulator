@@ -23,8 +23,6 @@
     "samples/season_2027/cpp",
     "samples/season_2027/vendor_java",
     "samples/season_2027/vision_java",
-    "samples/season_2027/vision_cpp",
-    "samples/stormy_seas/cannoneer",
-    "samples/stormy_seas/raider"
+    "samples/season_2027/vision_cpp"
   ]
 }

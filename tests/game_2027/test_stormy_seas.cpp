@@ -248,15 +248,3 @@ TEST_CASE("game_2027 real Box3D field build, repeated reset, Plank press/tilt, 2
     world->destroyBody(blueBody);
     fieldRes.value().reset();
 }
-
-TEST_CASE("game_2027 shared AprilTag JSON stays in sync with plugin layout") {
-    const std::string jsonPath = std::string(WPIEMU_SAMPLES_DIR) + "/stormy_seas/shared/stormy_seas_apriltags.json";
-    std::ifstream in(jsonPath);
-    REQUIRE(in.is_open());
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    const AprilTagLayout layout = game2027AprilTagLayout();
-    CHECK(layout.tags.size() == 16);
-    for (const AprilTag& tag : layout.tags) {
-        CHECK(text.find("\"ID\": " + std::to_string(tag.id)) != std::string::npos);
-    }
-}
