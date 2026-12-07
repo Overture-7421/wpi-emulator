@@ -37,7 +37,6 @@ std::vector<HudWidgetDescriptor> hudWidgets() {
 
     w.push_back(widget("plank_status", "THE PLANK", HudWidgetKind::Text, hud::kPlankStatus, HudAnchor::TopRight, 0));
     w.push_back(widget("diamonds_status", "Diamonds", HudWidgetKind::Text, hud::kDiamondsStatus, HudAnchor::TopRight, 1));
-    w.push_back(widget("verify_checklist", "Milestones", HudWidgetKind::Text, hud::kChecklist, HudAnchor::TopLeft, 0));
 
     w.push_back(widget("held_boulders", "Boulders", HudWidgetKind::Counter, hud::kHeldBoulders, HudAnchor::BottomLeft, 0));
     w.push_back(widget("held_doubloons", "Doubloons", HudWidgetKind::Counter, hud::kHeldDoubloons, HudAnchor::BottomLeft, 1));

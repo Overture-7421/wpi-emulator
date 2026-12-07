@@ -24,7 +24,7 @@ wpiemu_app.exe --project <blue_robot> --auto-join $env:TEMP\invite.txt --allianc
 
 ## Verification checklist
 
-Watch the **Milestones** HUD widget (`LV HI LO AU F1-3 HP CT EG PL DM`) and the 3D scene:
+Watch the 3D scene and final console report (`STORMY SEAS FINAL REPORT` at `FINAL`):
 
 - Oriented Gold/Diamond cubes tumble when disturbed; THE PLANK visibly tilts when pressed and levels when balanced.
 - Practice DS shows `Season: 20 / 3 / 100 + 60 s` with **Reset to season** available when customized.
