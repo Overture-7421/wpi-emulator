@@ -367,7 +367,7 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::RosterUpdate));
                 w.u16(m.hostPeerId);
                 w.flag(m.spectatorsEnabled);
-                w.u8(m.matchPhase);
+                w.u8(static_cast<std::uint8_t>(m.matchPhase));
                 if (m.entries.size() > kMaxPeersPerRoom) {
                     w.fail("roster exceeds max peers");
                     return;
@@ -426,11 +426,11 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 w.flag(m.flag);
             } else if constexpr (std::is_same_v<T, MatchControlMsg>) {
                 w.u8(static_cast<std::uint8_t>(MatchMessageType::MatchControl));
-                w.u8(m.matchPhase);
+                w.u8(static_cast<std::uint8_t>(m.matchPhase));
                 w.i64(m.hostNetTimeUs);
                 w.i64(m.matchSimTimeUs);
                 w.i64(m.scheduledTransitionNetTimeUs);
-                w.u8(m.scheduledNextPhase);
+                w.u8(static_cast<std::uint8_t>(m.scheduledNextPhase));
                 w.u32(m.poseEpoch);
                 w.flag(m.resetWorld);
                 writeTimeline(w, m.timeline);
@@ -512,7 +512,7 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 w.u32(m.snapshotSeq);
                 w.i64(m.hostNetTimeUs);
                 w.i64(m.matchSimTimeUs);
-                w.u8(m.matchPhase);
+                w.u8(static_cast<std::uint8_t>(m.matchPhase));
                 w.u32(m.phaseRemainingMs);
                 w.u32(m.poseEpoch);
                 w.i32(m.redScore);
@@ -654,7 +654,7 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
             RosterUpdateMsg m;
             m.hostPeerId = r.u16();
             m.spectatorsEnabled = r.flag();
-            m.matchPhase = r.u8();
+            m.matchPhase = r.boundedEnum<MatchPhase>(kMaxMatchPhaseValue, "matchPhase");
             const std::uint8_t n = r.u8();
             if (n > kMaxPeersPerRoom) r.fail("roster exceeds max peers");
             m.entries.reserve(std::min<std::size_t>(n, kMaxPeersPerRoom));
@@ -734,11 +734,11 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
         }
         case MatchMessageType::MatchControl: {
             MatchControlMsg m;
-            m.matchPhase = r.u8();
+            m.matchPhase = r.boundedEnum<MatchPhase>(kMaxMatchPhaseValue, "matchPhase");
             m.hostNetTimeUs = r.i64();
             m.matchSimTimeUs = r.i64();
             m.scheduledTransitionNetTimeUs = r.i64();
-            m.scheduledNextPhase = r.u8();
+            m.scheduledNextPhase = r.boundedEnum<MatchPhase>(kMaxMatchPhaseValue, "scheduledNextPhase");
             m.poseEpoch = r.u32();
             m.resetWorld = r.flag();
             m.timeline = readTimeline(r);
@@ -853,7 +853,7 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
             m.snapshotSeq = r.u32();
             m.hostNetTimeUs = r.i64();
             m.matchSimTimeUs = r.i64();
-            m.matchPhase = r.u8();
+            m.matchPhase = r.boundedEnum<MatchPhase>(kMaxMatchPhaseValue, "matchPhase");
             m.phaseRemainingMs = r.u32();
             m.poseEpoch = r.u32();
             m.redScore = r.i32();

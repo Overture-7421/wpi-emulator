@@ -29,9 +29,11 @@ bool dsChangedSignificantly(const proto::DsState& a, const proto::DsState& b) {
 
 }  // namespace
 
-MultiplayerRobotBridge::MultiplayerRobotBridge(const sdk::IWallClock* clock, runtime::LockstepChannelOptions channelOpts)
+MultiplayerRobotBridge::MultiplayerRobotBridge(const sdk::IWallClock* clock,
+                                               std::unique_ptr<RobotProcessHost> process,
+                                               runtime::LockstepChannelOptions channelOpts)
     : clock_(clock != nullptr ? *clock : defaultClock_),
-      process_(std::make_unique<RobotProcessHost>()),
+      process_(process ? std::move(process) : std::make_unique<RobotProcessHost>()),
       channel_(process_->logger(), std::move(channelOpts), [this]() {
           runtime::LockstepChannelCallbacks cb;
           cb.onHelloAccepted = [this](const proto::Hello&) {
@@ -56,23 +58,22 @@ Result<std::unique_ptr<MultiplayerRobotBridge>> MultiplayerRobotBridge::launchPr
     const Registries& reg, const RobotConfig& config, Options options) {
     applyEnvironmentLaunchOptions(options);
 
-    // Prepare with a temporary process host's logger so diagnostics are captured in the bridge's log queue.
+    auto process = std::make_unique<RobotProcessHost>();
+    auto prepRes = RobotProcessHost::prepareProject(reg, config, options, process->logger());
+    if (!prepRes) return prepRes.error();
+    PreparedProjectLaunch prep = std::move(prepRes).value();
+
     runtime::LockstepChannelOptions chOpts;
     chOpts.logCategory = "multiplayer";
     chOpts.preferredWatchdogMs = options.watchdogMs;
     chOpts.allowWpilibYearMismatch = options.allowWpilibYearMismatch;
     chOpts.awaitProgramStart = true;
-
-    std::unique_ptr<MultiplayerRobotBridge> self(new MultiplayerRobotBridge(nullptr, chOpts));
-    auto prepRes = RobotProcessHost::prepareProject(reg, config, options, self->process_->logger());
-    if (!prepRes) return prepRes.error();
-    PreparedProjectLaunch prep = std::move(prepRes).value();
-
-    // Re-create bridge channel options now that inspection populated WPILib/PhotonLib versions.
     chOpts.expectedWpilibYear = prep.expectedWpilibYear;
     chOpts.expectedWpilibVersion = prep.expectedWpilibVersion;
     chOpts.photonVersion = prep.photonVersion;
-    std::unique_ptr<MultiplayerRobotBridge> launched(new MultiplayerRobotBridge(nullptr, std::move(chOpts)));
+
+    std::unique_ptr<MultiplayerRobotBridge> launched(
+        new MultiplayerRobotBridge(nullptr, std::move(process), std::move(chOpts)));
     launched->stopGrace_ = options.stopGrace;
 
     if (Status s = launched->process_->startAcceptor(); !s) return s.error();
@@ -97,7 +98,8 @@ std::unique_ptr<MultiplayerRobotBridge> MultiplayerRobotBridge::createForInbox(
     chOpts.preferredWatchdogMs = watchdogMs;
     chOpts.awaitProgramStart = awaitProgramStart;
 
-    std::unique_ptr<MultiplayerRobotBridge> self(new MultiplayerRobotBridge(clock, std::move(chOpts)));
+    std::unique_ptr<MultiplayerRobotBridge> self(
+        new MultiplayerRobotBridge(clock, std::make_unique<RobotProcessHost>(), std::move(chOpts)));
     self->externalInbox_ = std::move(inbox);
     // In deterministic tests (custom manual clock), never block waiting on wall-clock timeouts.
     self->useEventWait_ = (clock == nullptr);

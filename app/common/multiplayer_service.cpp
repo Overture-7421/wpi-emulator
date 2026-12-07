@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "common/real_runtime_host.h"
+#include "common/robot_launch_config.h"
 #include "host/multiplayer_client.h"
 #include "host/multiplayer_host.h"
 #include "host/multiplayer_robot_bridge.h"
@@ -27,31 +28,6 @@ std::vector<MultiplayerRosterRow> toRows(const std::vector<host::RosterMemberInf
                        m.ready, m.connected, m.rttMs});
     }
     return out;
-}
-
-sdk::RobotConfig makeDefaultSwerveRobot() {
-    sdk::RobotConfig cfg;
-    cfg.name = "Standard Swerve";
-    cfg.chassis.massKg = 52.f;
-    cfg.chassis.sizeM = {0.75f, 0.75f, 0.22f};
-    cfg.chassis.groundClearanceM = 0.04f;
-    cfg.chassis.comHeightM = 0.18f;
-    cfg.drivetrain.spec.kind = sdk::drivetrain_kind::kSwerve;
-    cfg.drivetrain.spec.tireModel = "brush";
-    const sdk::Vec3 pos[4] = {{0.28f, 0.28f, 0.05f}, {0.28f, -0.28f, 0.05f},
-                              {-0.28f, 0.28f, 0.05f}, {-0.28f, -0.28f, 0.05f}};
-    const char* names[4] = {"fl", "fr", "bl", "br"};
-    for (int i = 0; i < 4; ++i) {
-        sdk::WheelSpec w;
-        w.name = names[i];
-        w.kind = sdk::WheelKind::Swerve;
-        w.positionM = pos[i];
-        w.radiusM = 0.0508f;
-        w.steered = true;
-        w.driveGearRatio = 6.75f;
-        cfg.drivetrain.spec.wheels.push_back(w);
-    }
-    return cfg;
 }
 
 }  // namespace
@@ -103,7 +79,7 @@ sdk::RobotConfig MultiplayerPanelModel::activeRobotConfig() const {
     if (const auto cfg = services_.session().config()) return *cfg;
     const auto scene = services_.runtime().scene();
     if (scene.config) return *scene.config;
-    return makeDefaultSwerveRobot();
+    return match_ui::makeDefaultSwerveRobot();
 }
 
 int MultiplayerPanelModel::configuredRelayPreset() const {
@@ -112,18 +88,12 @@ int MultiplayerPanelModel::configuredRelayPreset() const {
 }
 
 QString MultiplayerPanelModel::configuredRelayLabel() const {
-    const auto eff = ui::effectiveRelayPreset(services_.settings().data().relayPreset, appVersion().toStdString());
-    if (eff == ui::RelayPreset::Development) return tr("Development");
-    if (eff == ui::RelayPreset::Custom) return tr("Custom Server");
-    return tr("Official");
+    return match_ui::relayPresetLabel(services_.settings().data().relayPreset, appVersion());
 }
 
 QString MultiplayerPanelModel::configuredRelayHost() const {
     const auto& d = services_.settings().data();
-    const auto eff = ui::effectiveRelayPreset(d.relayPreset, appVersion().toStdString());
-    if (eff == ui::RelayPreset::Development) return QString::fromStdString(ui::developmentRelayHost());
-    if (eff == ui::RelayPreset::Custom && !d.customRelayHost.trimmed().isEmpty()) return d.customRelayHost.trimmed();
-    return QString::fromStdString(ui::productionRelayHost());
+    return match_ui::resolveRelayHost(d.relayPreset, d.customRelayHost, appVersion());
 }
 
 sdk::Result<std::unique_ptr<host::MultiplayerRobotBridge>> MultiplayerPanelModel::startLocalRobotBridge(
@@ -131,38 +101,12 @@ sdk::Result<std::unique_ptr<host::MultiplayerRobotBridge>> MultiplayerPanelModel
     if (!services_.session().hasProject()) {
         return sdk::makeError(sdk::ErrorCode::InvalidState, "No robot project is currently open");
     }
-    const QString projectPath = services_.session().path();
-    const auto& inspection = services_.session().inspection();
-
-    host::Registries reg;
-    reg.plugins = &services_.plugins();
-    reg.seasons = &services_.seasons();
-    reg.mechanisms = &services_.mechanisms();
-    reg.drivetrains = &services_.drivetrains();
-    reg.tireModels = &services_.tireModels();
-    reg.registrar = &services_.pluginRegistrar();
-    reg.pipeline = &services_.pipeline();
-    reg.json = &services_.jsonCodec();
-
-    host::Options opts;
-    opts.projectDir = std::filesystem::path(projectPath.toStdU16String());
-    opts.scratchDir = services_.appDataRoot() / "scratch";
-    const int year = inspection.wpilibYear > 0
-                         ? inspection.wpilibYear
-                         : (services_.seasons().defaultSeason() ? services_.seasons().defaultSeason()->year : 0);
-    opts.extensionLibrary = RealRuntimeHost::installedExtension(year);
-    opts.extensionSearch.applicationDir =
-        QCoreApplication::instance()
-            ? std::filesystem::path(QCoreApplication::applicationDirPath().toStdU16String())
-            : std::filesystem::path();
-    const auto folder = [](const QString& text) {
-        return text.isEmpty() ? std::filesystem::path() : std::filesystem::path(text.toStdU16String());
-    };
-    opts.wpilibHome = folder(services_.settings().data().wpilibHome);
-    const JdkResolution jdk = services_.toolchain().resolveJdk(services_.toolchainInput(inspection));
-    if (jdk.found) opts.javaHome = folder(jdk.home);
-
-    return host::MultiplayerRobotBridge::launchProject(reg, cfg, std::move(opts));
+    ProjectLaunchPlan plan =
+        prepareProjectLaunchPlan(services_, services_.session().path(), services_.session().inspection());
+    if (plan.blocked()) {
+        return sdk::makeError(sdk::ErrorCode::InvalidState, plan.blockedReason.toStdString());
+    }
+    return host::MultiplayerRobotBridge::launchProject(plan.registries, cfg, std::move(plan.options));
 }
 
 void MultiplayerPanelModel::teardownRobotBridge() {
@@ -565,6 +509,49 @@ QString MultiplayerPanelModel::clientStatusText() const {
 }
 
 double MultiplayerPanelModel::clientRttMs() const { return client_ ? client_->rttMs() : 0.0; }
+
+match_ui::ProjectedMultiplayerView MultiplayerPanelModel::projectRunView() const {
+    const bool isHost = hosting();
+    const auto rawRoster = host_ ? host_->roster() : (client_ ? client_->roster() : std::vector<host::RosterMemberInfo>{});
+    int players = 0;
+    int readyPlayers = 0;
+    for (const auto& m : rawRoster) {
+        if (m.role != sdk::net::ClientRole::Spectator) {
+            ++players;
+            if (m.ready && m.connected) ++readyPlayers;
+        }
+    }
+
+    match_ui::MatchViewProjectionInput in;
+    in.visible = active();
+    in.isHost = isHost;
+    in.isSpectator = false;
+    in.canEditLobby = active();
+    in.phase = matchPhase();
+    in.phaseRemainingS = phaseRemainingS();
+    in.allPlayersReady = allPlayersReady();
+    in.localReady = clientReady();
+    in.localStation = localStation();
+    in.localStartPose = localStartPose();
+    in.selectedStartOptionId = selectedStartOptionId();
+    in.setupNotice = setupNotice();
+    in.redScore = redScore();
+    in.blueScore = blueScore();
+    in.roleText = isHost ? tr("HOST") : tr("REMOTE MATCH");
+    in.statusText = isHost ? tr("Players: %1/6 (%2 ready) • %3").arg(players).arg(readyPlayers).arg(localRobotStatusText())
+                           : tr("%1 • %2").arg(clientStatusText(), localRobotStatusText());
+    in.shareCode = isHost ? shareCode() : QString();
+    in.copyLabel = tr("Copy Invite Code");
+    in.showLobbyButton = true;
+    in.leaveLabel = isHost ? tr("Close Room") : tr("Leave Match");
+    in.roster = rawRoster;
+    if (in.phase == sdk::MatchPhase::Lobby) {
+        in.legalPresets = activeLegalStartPresets();
+        in.robotConfigPositions = activeRobotConfig().startPositions;
+    }
+    in.validatePose = [this](sdk::Alliance a, const sdk::RobotStartPose& p) { return validateActiveStartPose(a, p); };
+    return match_ui::projectMultiplayerView(in);
+}
 
 std::vector<MultiplayerRosterRow> MultiplayerPanelModel::roster() const {
     if (host_) return toRows(host_->roster());

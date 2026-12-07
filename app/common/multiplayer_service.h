@@ -14,8 +14,10 @@
 #include <vector>
 
 #include "common/app_services.h"
+#include "contract/multiplayer_view_state.h"
 #include "contract/runtime_host.h"
 #include "match_ui/match_runtime_adapter.h"
+#include "match_ui/match_view_projection.h"
 #include "wpiemu/core/match/match_controller.h"
 #include "wpiemu/sdk/net/match_messages.h"
 
@@ -108,6 +110,7 @@ public:
     QString activeGamePluginId() const { return QString::fromStdString(runtimeHost_->activeGamePluginId()); }
 
     // ---- shared observation --------------------------------------------------------------
+    match_ui::ProjectedMultiplayerView projectRunView() const;
     std::vector<MultiplayerRosterRow> roster() const;
     core::match::MatchPhase matchPhase() const;
     double phaseRemainingS() const;

@@ -376,7 +376,7 @@ TEST_CASE("DriverStationPanel single-row bar keeps constant height and non-overl
         runPage->setMultiplayerPresentation(mode);
         runview::RemoteDriverStationState rs;
         rs.stationText = QStringLiteral("Blue 1");
-        rs.phaseName = QStringLiteral("Lobby");
+        rs.phase = sdk::MatchPhase::Lobby;
         rs.allPlayersReady = true;
         runPage->setRemoteDriverStationState(rs);
         QCoreApplication::processEvents();

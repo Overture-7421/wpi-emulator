@@ -10,6 +10,7 @@
 #include <QVBoxLayout>
 
 #include "client/input_map_dialog.h"
+#include "match_ui/match_view_projection.h"
 #include "ui/relay_presets.h"
 #include "ui/widget_support.h"
 #include "wpiemu/core/config/config_store.h"
@@ -21,31 +22,6 @@
 
 namespace wpiemu::app::client {
 
-sdk::RobotConfig ClientWindow::makeDefaultRobot() {
-    sdk::RobotConfig cfg;
-    cfg.name = "Standard Swerve";
-    cfg.chassis.massKg = 52.f;
-    cfg.chassis.sizeM = {0.75f, 0.75f, 0.22f};
-    cfg.chassis.groundClearanceM = 0.04f;
-    cfg.chassis.comHeightM = 0.18f;
-    cfg.drivetrain.spec.kind = sdk::drivetrain_kind::kSwerve;
-    cfg.drivetrain.spec.tireModel = "brush";
-    const sdk::Vec3 pos[4] = {{0.28f, 0.28f, 0.05f}, {0.28f, -0.28f, 0.05f},
-                              {-0.28f, 0.28f, 0.05f}, {-0.28f, -0.28f, 0.05f}};
-    const char* names[4] = {"fl", "fr", "bl", "br"};
-    for (int i = 0; i < 4; ++i) {
-        sdk::WheelSpec w;
-        w.name = names[i];
-        w.kind = sdk::WheelKind::Swerve;
-        w.positionM = pos[i];
-        w.radiusM = 0.0508f;
-        w.steered = true;
-        w.driveGearRatio = 6.75f;
-        cfg.drivetrain.spec.wheels.push_back(w);
-    }
-    return cfg;
-}
-
 ClientWindow::ClientWindow(host::HostMatchRegistries registries, QString appVersion, QWidget* parent,
                            const QString& settingsFile)
     : QMainWindow(parent),
@@ -54,7 +30,7 @@ ClientWindow::ClientWindow(host::HostMatchRegistries registries, QString appVers
                     : std::make_unique<QSettings>(settingsFile, QSettings::IniFormat)),
       appVersion_(appVersion),
       host_(registries, std::move(appVersion), this),
-      robotConfig_(makeDefaultRobot()),
+      robotConfig_(match_ui::makeDefaultSwerveRobot()),
       inputMap_(core::match::ManualInputMap::defaultFor(robotConfig_)) {
     setWindowTitle(tr("WPI Emulator Client (Remote Match)"));
     resize(1180, 760);
@@ -208,7 +184,7 @@ void ClientWindow::buildMatchPage() {
 
     runview::RunPageOptions rpOpts;
     rpOpts.settings = settings_.get();
-    runPage_ = new runview::RunPage(host_, rpOpts, page);
+    runPage_ = new runview::RunPage(host_.runtimeHost(), rpOpts, page);
     runPage_->setMultiplayerPresentation(runview::DriverStationPresentation::SimplifiedClient);
     root->addWidget(runPage_, 1);
 
@@ -278,16 +254,13 @@ void ClientWindow::updateServerFields() {
 }
 
 QString ClientWindow::activeRelayHost() const {
-    const auto preset = ui::effectiveRelayPreset(relayPresetCombo_->currentData().toInt(), appVersion_.toStdString());
-    if (preset == ui::RelayPreset::Development) return QString::fromStdString(ui::developmentRelayHost());
-    if (preset == ui::RelayPreset::Custom) return relayHostEdit_->text().trimmed();
-    return QString::fromStdString(ui::productionRelayHost());
+    return match_ui::resolveRelayHost(relayPresetCombo_->currentData().toInt(), relayHostEdit_->text(), appVersion_,
+                                      /*fallbackToProduction=*/false);
 }
 
 std::uint16_t ClientWindow::activeRelayPort() const {
-    const auto preset = ui::effectiveRelayPreset(relayPresetCombo_->currentData().toInt(), appVersion_.toStdString());
-    return preset == ui::RelayPreset::Custom ? static_cast<std::uint16_t>(relayPortSpin_->value())
-                                             : ui::kDefaultRelayPort;
+    return match_ui::resolveRelayPort(relayPresetCombo_->currentData().toInt(),
+                                      static_cast<std::uint16_t>(relayPortSpin_->value()), appVersion_);
 }
 
 void ClientWindow::pickRobotFile() {
@@ -382,103 +355,11 @@ void ClientWindow::leaveMatch() {
 }
 
 void ClientWindow::refreshMatchUi() {
-    const auto st = host_.sessionState();
-    const auto phase = host_.matchPhase();
-    const QString phaseText = QString::fromLatin1(core::match::matchPhaseName(phase));
-
-    double phaseRemainingS = 0.0;
-    QString scoreText = tr("Red 0 - 0 Blue");
-    if (const auto snap = host_.latestSnapshot()) {
-        const auto& mi = snap->matchInfo();
-        phaseRemainingS = mi.phaseRemainingS;
-        scoreText = tr("Red %1 - %2 Blue").arg(mi.redScore).arg(mi.blueScore);
-    }
-
-    const QString setupNotice = host_.lastSetupNotice();
-    QString connText;
-    bool canRejoin = false;
-    if (st == host::ClientSessionState::Joined) {
-        connText = tr("Connected (%1 ms RTT)").arg(host_.rttMs(), 0, 'f', 0);
-        if (!setupNotice.isEmpty()) connText += QStringLiteral(" • %1").arg(setupNotice);
-    } else if (st == host::ClientSessionState::Connecting) {
-        connText = host_.statusDetail();
-    } else {
-        connText = host_.statusDetail();
-        canRejoin = host_.canRejoin();
-    }
-
-    if (runPage_ != nullptr) {
-        runview::RemoteDriverStationState rs;
-        rs.phaseName = phaseText;
-        rs.phaseRemainingS = phaseRemainingS;
-        rs.matchActive = (phase != core::match::MatchPhase::Lobby && phase != core::match::MatchPhase::Ended);
-        rs.robotEnabled = core::match::isEnabledPhase(phase);
-        rs.isAuto = (phase == core::match::MatchPhase::Auto || phase == core::match::MatchPhase::FreeAuto);
-        rs.isTest = (phase == core::match::MatchPhase::FreeTest);
-        rs.isFreePlay = core::match::isFreePlayPhase(phase);
-        rs.localReady = host_.isReady();
-        rs.isSpectator = (host_.role() == sdk::net::ClientRole::Spectator);
-        const auto station = host_.assignedStation();
-        rs.stationText = rs.isSpectator
-                             ? tr("Spectator")
-                             : tr("%1 %2")
-                                   .arg(sdk::proto::allianceOf(station) == sdk::Alliance::Red ? tr("Red") : tr("Blue"))
-                                   .arg(sdk::proto::stationNumberOf(station));
-        runPage_->setRemoteDriverStationState(rs);
-
-        runview::MultiplayerLobbySetupState setup;
-        setup.visible = !rs.isSpectator;
-        setup.editable = (st == host::ClientSessionState::Joined && phase == core::match::MatchPhase::Lobby);
-        setup.alliance = sdk::proto::allianceOf(station);
-        setup.currentPose = host_.currentStartPose();
-        setup.selectedOptionId = selectedStartOptionId_;
-        setup.notice = setupNotice;
-        setup.validatePose = [this](sdk::Alliance a, const sdk::RobotStartPose& p) {
-            return host_.validateStartPose(a, p);
-        };
-        if (setup.visible && setup.editable) {
-            for (const sdk::StartPosition& sp : host_.legalStartPresets()) {
-                setup.options.push_back({QString::fromStdString(sp.id),
-                                         QString::fromStdString(sp.label.empty() ? sp.id : sp.label), sp.alliance,
-                                         sp.pose, true, true, {}});
-            }
-            for (const sdk::StartPosition& sp : robotConfig_.startPositions) {
-                const auto check = host_.validateStartPose(sp.alliance, sp.pose);
-                setup.options.push_back({QString::fromStdString(sp.id),
-                                         QString::fromStdString(sp.label.empty() ? sp.id : sp.label), sp.alliance,
-                                         sp.pose, false, check.ok(),
-                                         check.ok() ? QString() : QString::fromStdString(check.error().message)});
-            }
-        }
-        runPage_->setMultiplayerLobbySetup(setup);
-
-        runview::MatchPanelState mpState;
-        mpState.visible = (pages_->currentIndex() == 1);
-        mpState.isHost = false;
-        mpState.roleText = phaseText;
-        mpState.scoreText = scoreText;
-        mpState.statusText = connText;
-        mpState.canRejoin = canRejoin;
-        mpState.showLobbyButton = false;
-        mpState.leaveLabel = tr("Leave Match");
-        for (const auto& m : host_.roster()) {
-            runview::MatchRosterRow row;
-            row.name = QString::fromStdString(m.displayName);
-            row.role = m.role == sdk::net::ClientRole::Spectator ? tr("Spectator") : QString();
-            row.station =
-                m.role == sdk::net::ClientRole::Spectator
-                    ? tr("Spec")
-                    : QStringLiteral("%1%2")
-                          .arg(sdk::proto::allianceOf(m.station) == sdk::Alliance::Red ? QStringLiteral("R")
-                                                                                       : QStringLiteral("B"))
-                          .arg(sdk::proto::stationNumberOf(m.station));
-            row.ready = m.ready;
-            row.connected = m.connected;
-            row.rttMs = m.rttMs;
-            mpState.roster.push_back(std::move(row));
-        }
-        runPage_->setMatchPanel(mpState);
-    }
+    if (runPage_ == nullptr) return;
+    const auto view = host_.projectRunView(pages_->currentIndex() == 1, selectedStartOptionId_);
+    runPage_->setRemoteDriverStationState(view.driverStation);
+    runPage_->setMultiplayerLobbySetup(view.lobbySetup);
+    runPage_->setMatchPanel(view.matchPanel);
 }
 
 }  // namespace wpiemu::app::client

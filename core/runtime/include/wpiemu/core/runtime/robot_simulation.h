@@ -133,7 +133,7 @@ public:
     const BatteryModel& battery() const { return battery_; }
     const sdk::RobotConfig& config() const { return *config_; }
     const std::shared_ptr<sdk::RobotConfig>& sharedConfig() const { return config_; }
-    void setDriverStation(const sdk::proto::DsState& ds) { ds_ = ds; }
+    void setDriverStation(const sdk::proto::DsState& ds);
     sdk::proto::DsState& driverStation() { return ds_; }
     const sdk::proto::DsState& driverStation() const { return ds_; }
     const ChassisInfo& chassis() const { return chassis_; }
@@ -156,6 +156,7 @@ private:
     sdk::Status init(RobotSimulationParts& parts);
     void stepDrivetrain(double dt, std::span<const sdk::WheelCommand> directWheelCommands, bool forceNeutralWheels,
                         double& currentA);
+    void syncSingleRobotDirectory();
     void writeImu(double dt);
     void updateBrownoutWarning();
 
@@ -181,6 +182,8 @@ private:
     std::unique_ptr<sdk::IDrivetrain> drivetrain_;
     std::vector<std::unique_ptr<sdk::IMechanism>> mechanismInstances_;
     std::unique_ptr<Directory> directory_;
+    sdk::SingleRobotDirectory singleRobotDir_;
+    bool ownsSingleRobotDir_ = false;
     std::unique_ptr<sdk::SimContext> ctx_;
     std::unique_ptr<VisionSystem> vision_;
     std::unique_ptr<SensorSystem> sensors_;

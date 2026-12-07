@@ -29,6 +29,17 @@ struct Box3dRig {
         chassisDesc.type = sdk::BodyType::Kinematic;
         chassis = world->createBody(chassisDesc);
         ctx->bindChassisBody(chassis);
+        sdk::RobotView view;
+        view.id = sdk::RobotId{1};
+        view.displayName = "rig";
+        view.station = ds.station;
+        view.chassisBody = chassis;
+        view.config = &config;
+        view.driverStation = &ds;
+        view.connected = true;
+        view.isLocal = true;
+        robots.set(std::move(view));
+        ctx->bindRobots(&robots);
         auto f = Game2026Field::create(*world, buildFieldLayout());
         REQUIRE(f.ok());
         field = std::move(f).value();
@@ -56,6 +67,7 @@ struct Box3dRig {
     sdk::RobotConfig config;
     sdk::Rng rng{1};
     sdk::proto::DsState ds;
+    sdk::SingleRobotDirectory robots;
     std::unique_ptr<sdk::IPhysicsWorld> world;
     std::unique_ptr<sdk::SimContext> ctx;
     sdk::BodyId chassis;

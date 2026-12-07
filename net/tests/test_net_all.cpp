@@ -242,7 +242,7 @@ TEST_CASE("MatchCodec round-trips v2 messages, fits MTU snapshots, and resists h
     core.snapshotSeq = 42;
     core.hostNetTimeUs = 12'345'000;
     core.matchSimTimeUs = 5'000'000;
-    core.matchPhase = 4;
+    core.matchPhase = sdk::MatchPhase::Teleop;
     core.phaseRemainingMs = 95'000;
     core.poseEpoch = 3;
     core.redScore = 27;
@@ -371,6 +371,38 @@ TEST_CASE("MatchCodec round-trips v2 messages, fits MTU snapshots, and resists h
         REQUIRE(got.entityGroups.size() == 1);
         CHECK(got.entityGroups[0].name == "coral");
         CHECK(got.entityGroups[0].shape == "box");
+    }
+
+    // Reject out-of-range MatchPhase bytes across RosterUpdate, MatchControl, and WorldCoreSnapshot
+    {
+        RosterUpdateMsg ros;
+        ros.matchPhase = sdk::MatchPhase::Teleop;
+        std::vector<std::byte> bytes;
+        REQUIRE(encodeMatchMessage(ros, bytes).ok());
+        // Layout: [0]=type, [1..2]=hostPeerId, [3]=spectatorsEnabled, [4]=matchPhase
+        bytes[4] = static_cast<std::byte>(sdk::kMaxMatchPhaseValue + 1);
+        CHECK_FALSE(decodeMatchMessage(bytes).ok());
+    }
+    {
+        MatchControlMsg mc;
+        mc.matchPhase = sdk::MatchPhase::Countdown;
+        mc.scheduledNextPhase = sdk::MatchPhase::Auto;
+        std::vector<std::byte> bytes;
+        REQUIRE(encodeMatchMessage(mc, bytes).ok());
+        // Layout: [0]=type, [1]=matchPhase, [2..9]=hostNetTimeUs, [10..17]=matchSimTimeUs,
+        //         [18..25]=scheduledTransitionNetTimeUs, [26]=scheduledNextPhase
+        std::vector<std::byte> badPhase = bytes;
+        badPhase[1] = static_cast<std::byte>(99);
+        CHECK_FALSE(decodeMatchMessage(badPhase).ok());
+        std::vector<std::byte> badNext = bytes;
+        badNext[26] = static_cast<std::byte>(sdk::kMaxMatchPhaseValue + 1);
+        CHECK_FALSE(decodeMatchMessage(badNext).ok());
+    }
+    {
+        std::vector<std::byte> badCore = coreBytes;
+        // Layout: [0]=type, [1..4]=snapshotSeq, [5..12]=hostNetTimeUs, [13..20]=matchSimTimeUs, [21]=matchPhase
+        badCore[21] = static_cast<std::byte>(255);
+        CHECK_FALSE(decodeMatchMessage(badCore).ok());
     }
 
     // Hostile truncation at EVERY offset of JoinRequestMsg

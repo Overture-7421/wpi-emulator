@@ -1,5 +1,6 @@
 #pragma once
 
+#include "wpiemu/sdk/game/match_timing.h"
 #include "wpiemu/sdk/ipc/driver_station.h"
 
 namespace wpiemu::plugins::game_2027 {
@@ -28,16 +29,14 @@ struct MatchStatus {
 
 class MatchClock {
 public:
+    MatchClock();
+
     void reset();
     MatchStatus update(const sdk::proto::DsState& ds, double dtSeconds);
     const MatchStatus& status() const { return status_; }
 
 private:
-    double autoElapsedS_ = 0.0;
-    double teleopElapsedS_ = 0.0;
-    bool autoSeen_ = false;
-    bool teleopSeen_ = false;
-    bool lastWasAuto_ = false;
+    sdk::PeriodClock period_;
     MatchStatus status_;
 };
 

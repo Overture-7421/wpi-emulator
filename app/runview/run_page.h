@@ -52,28 +52,8 @@ struct RunPageOptions {
     DensityMode densityMode = DensityMode::Auto;
 };
 
-struct MultiplayerStartOption {
-    QString id;
-    QString label;
-    sdk::Alliance alliance = sdk::Alliance::Blue;
-    sdk::RobotStartPose pose;
-    bool isGamePreset = true;
-    bool legal = true;
-    QString reason;
-
-    bool operator==(const MultiplayerStartOption&) const = default;
-};
-
-struct MultiplayerLobbySetupState {
-    bool visible = false;     // true for playing host/client, false for spectator
-    bool editable = false;    // true in Lobby, false while match is active
-    sdk::Alliance alliance = sdk::Alliance::Blue;
-    sdk::RobotStartPose currentPose;
-    std::vector<MultiplayerStartOption> options;
-    QString selectedOptionId;  // empty = game/station default
-    QString notice;
-    std::function<sdk::Status(sdk::Alliance, const sdk::RobotStartPose&)> validatePose;
-};
+using app::MultiplayerLobbySetupState;
+using app::MultiplayerStartOption;
 
 // The run-time view: live 3D scene with game HUD, console and the built-in
 // Driver Station. All logic lives in view models; the page only wires them to an IRuntimeHost.

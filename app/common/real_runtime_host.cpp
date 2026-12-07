@@ -1,22 +1,13 @@
 #include "common/real_runtime_host.h"
 
-#include <QCoreApplication>
 #include <QDateTime>
 
 #include <algorithm>
 #include <cstdlib>
 
+#include "common/robot_launch_config.h"
 #include "host/robot_process_host.h"
 #include "ui/qt_text.h"
-#include "wpiemu/core/launcher/extension_locator.h"
-#include "wpiemu/sdk/core/environment.h"
-
-#ifndef WPIEMU_BUILD_EXTENSION_PATH
-#define WPIEMU_BUILD_EXTENSION_PATH ""
-#endif
-#ifndef WPIEMU_BUILD_EXTENSION_YEAR
-#define WPIEMU_BUILD_EXTENSION_YEAR 0
-#endif
 
 namespace wpiemu::app {
 
@@ -43,13 +34,7 @@ std::filesystem::path RealRuntimeHost::extensionPath(int wpilibYear) const {
 }
 
 std::filesystem::path RealRuntimeHost::installedExtension(int wpilibYear, const std::filesystem::path& applicationDir) {
-    const std::filesystem::path appDir = applicationDir.empty() ? std::filesystem::path(QCoreApplication::applicationDirPath().toStdU16String())
-                                                              : applicationDir;
-    const std::filesystem::path buildTree = wpilibYear == WPIEMU_BUILD_EXTENSION_YEAR
-                                                ? std::filesystem::path(WPIEMU_BUILD_EXTENSION_PATH)
-                                                : std::filesystem::path();
-    // The packaged-layout contract of docs/releasing.md (WPIEMU_EXTENSION, WPIEMU_EXTENSION_DIR, install layouts, build tree).
-    return core::launcher::locateHalsimExtension(appDir, &sdk::readEnvironment, wpilibYear, buildTree);
+    return locateInstalledHalsimExtension(wpilibYear, applicationDir);
 }
 
 std::shared_ptr<const sdk::ISimSnapshot> RealRuntimeHost::latestSnapshot() const {
@@ -138,11 +123,7 @@ void RealRuntimeHost::launch() {
         return;
     }
     o.extensionLibrary = options_.extensionPath;
-    o.extensionSearch.applicationDir = options_.appDir.empty()
-                                           ? std::filesystem::path(QCoreApplication::applicationDirPath().toStdU16String())
-                                           : options_.appDir;
-    o.extensionSearch.buildTreeLibrary = std::filesystem::path(WPIEMU_BUILD_EXTENSION_PATH);
-    o.extensionSearch.buildTreeSeason = WPIEMU_BUILD_EXTENSION_YEAR;
+    applyInstalledExtensionSearch(o, options_.appDir);
     o.scratchDir = options_.scratchDir;
     o.handshakeTimeout = options_.handshakeTimeout;
     host::applyEnvironmentLaunchOptions(o);

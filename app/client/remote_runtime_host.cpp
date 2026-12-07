@@ -7,7 +7,7 @@
 namespace wpiemu::app::client {
 
 RemoteRuntimeHost::RemoteRuntimeHost(host::HostMatchRegistries registries, QString appVersion, QObject* parent)
-    : IRuntimeHost(parent),
+    : QObject(parent),
       reg_(registries),
       appVersion_(std::move(appVersion)),
       adapter_(
@@ -24,11 +24,6 @@ RemoteRuntimeHost::RemoteRuntimeHost(host::HostMatchRegistries registries, QStri
               return cfg;
           }(),
           this) {
-    connect(&adapter_, &IRuntimeHost::statusChanged, this, &IRuntimeHost::statusChanged);
-    connect(&adapter_, &IRuntimeHost::sceneChanged, this, &IRuntimeHost::sceneChanged);
-    connect(&adapter_, &IRuntimeHost::snapshotPublished, this, &IRuntimeHost::snapshotPublished);
-    connect(&adapter_, &IRuntimeHost::logLine, this, &IRuntimeHost::logLine);
-    connect(&adapter_, &IRuntimeHost::soundCue, this, &IRuntimeHost::soundCue);
     connect(&adapter_, &match_ui::MatchRuntimeAdapter::matchStateChanged, this,
             &RemoteRuntimeHost::matchStateChanged);
 }
@@ -78,7 +73,7 @@ sdk::Status RemoteRuntimeHost::connectMatch(const net::InviteLink& invite, const
 }
 
 void RemoteRuntimeHost::disconnectMatch() {
-    const bool wasActive = client_ != nullptr || status().process != sdk::ProcessState::Idle;
+    const bool wasActive = client_ != nullptr || adapter_.status().process != sdk::ProcessState::Idle;
     if (client_) {
         savedRejoinToken_ = client_->rejoinToken();
     }
@@ -149,8 +144,8 @@ QString RemoteRuntimeHost::statusDetail() const {
 
 double RemoteRuntimeHost::rttMs() const { return client_ ? client_->rttMs() : 0.0; }
 
-core::match::MatchPhase RemoteRuntimeHost::matchPhase() const {
-    return client_ ? client_->matchPhase() : core::match::MatchPhase::Lobby;
+sdk::MatchPhase RemoteRuntimeHost::matchPhase() const {
+    return client_ ? client_->matchPhase() : sdk::MatchPhase::Lobby;
 }
 
 sdk::proto::AllianceStation RemoteRuntimeHost::assignedStation() const {
@@ -159,6 +154,60 @@ sdk::proto::AllianceStation RemoteRuntimeHost::assignedStation() const {
 
 std::vector<host::RosterMemberInfo> RemoteRuntimeHost::roster() const {
     return client_ ? client_->roster() : std::vector<host::RosterMemberInfo>{};
+}
+
+match_ui::ProjectedMultiplayerView RemoteRuntimeHost::projectRunView(bool visible,
+                                                                     const QString& selectedStartOptionId) const {
+    const auto st = sessionState();
+    const auto phase = matchPhase();
+
+    double phaseRemainingS = 0.0;
+    int redScore = 0;
+    int blueScore = 0;
+    if (const auto snap = adapter_.latestSnapshot()) {
+        const auto& mi = snap->matchInfo();
+        phaseRemainingS = mi.phaseRemainingS;
+        redScore = mi.redScore;
+        blueScore = mi.blueScore;
+    }
+
+    QString connText;
+    bool allowRejoin = false;
+    if (st == host::ClientSessionState::Joined) {
+        connText = tr("Connected (%1 ms RTT)").arg(rttMs(), 0, 'f', 0);
+    } else if (st == host::ClientSessionState::Connecting) {
+        connText = statusDetail();
+    } else {
+        connText = statusDetail();
+        allowRejoin = canRejoin();
+    }
+
+    match_ui::MatchViewProjectionInput in;
+    in.visible = visible;
+    in.isHost = false;
+    in.isSpectator = (lastRole_ == sdk::net::ClientRole::Spectator);
+    in.canEditLobby = (st == host::ClientSessionState::Joined);
+    in.phase = phase;
+    in.phaseRemainingS = phaseRemainingS;
+    in.localReady = localReady_;
+    in.localStation = assignedStation();
+    in.localStartPose = currentStartPose();
+    in.selectedStartOptionId = selectedStartOptionId;
+    in.setupNotice = lastSetupNotice();
+    in.redScore = redScore;
+    in.blueScore = blueScore;
+    in.roleText = QString::fromLatin1(sdk::matchPhaseName(phase));
+    in.statusText = connText;
+    in.canRejoin = allowRejoin;
+    in.showLobbyButton = false;
+    in.leaveLabel = tr("Leave Match");
+    in.roster = roster();
+    if (!in.isSpectator && in.canEditLobby && phase == sdk::MatchPhase::Lobby) {
+        in.legalPresets = legalStartPresets();
+        in.robotConfigPositions = lastRobotConfig_.startPositions;
+    }
+    in.validatePose = [this](sdk::Alliance a, const sdk::RobotStartPose& p) { return validateStartPose(a, p); };
+    return match_ui::projectMultiplayerView(in);
 }
 
 }  // namespace wpiemu::app::client

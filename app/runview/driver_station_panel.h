@@ -2,6 +2,7 @@
 
 #include <QWidget>
 
+#include "contract/multiplayer_view_state.h"
 #include "driver_station_model.h"
 #include "enable_switch.h"
 #include "joystick_manager.h"
@@ -21,28 +22,8 @@ namespace wpiemu::app::runview {
 class JoystickEditor;
 class StatusChip;
 
-// Controls how the Driver Station adapts to solo runs vs 3v3 multiplayer roles.
-enum class DriverStationPresentation {
-    Solo,                 // Full local Driver Station (default)
-    MultiplayerHost,      // Host in Run view: Enable starts the 3v3 Practice match; E-Stop aborts it
-    MultiplayerEmulator,  // Connected wpiemu_app client: banner explains DS is controlled by server; read-only live state + Ready + Joysticks
-    SimplifiedClient,     // Standalone wpiemu_client: simplified bar (host-controlled status, Ready toggle, Controls/Joysticks)
-};
-
-// Live server-authoritative match state reflected in multiplayer DS presentations.
-struct RemoteDriverStationState {
-    QString phaseName;        // "Lobby", "Countdown", "Auto", "Gap", "Teleop", "Ended", "Auto (Free)", "Teleop (Free)", "Test (Free)"
-    double phaseRemainingS = 0.0;
-    bool matchActive = false;
-    bool robotEnabled = false;
-    bool isAuto = false;
-    bool isTest = false;
-    bool isFreePlay = false;
-    bool allPlayersReady = false;
-    bool localReady = false;
-    bool isSpectator = false;
-    QString stationText;      // e.g. "Red 1", "Blue 2", "Spectator"
-};
+using app::DriverStationPresentation;
+using app::RemoteDriverStationState;
 
 // Compact single-row Driver Station bar: Enable switch, E-STOP, mode selector, multiplayer controls/status,
 // status chips, Match menu, drawer toggle, Joysticks popup cog, and bar hide button.

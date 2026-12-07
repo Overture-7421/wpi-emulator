@@ -277,23 +277,6 @@ void Game2027State::applyPreload(RobotGameState& rs, const sdk::RobotConfig* rob
     }
 }
 
-std::vector<RobotView> Game2027State::activeRobots(sdk::SimContext& ctx) const {
-    if (ctx.robots() != nullptr) {
-        const auto span = ctx.robots()->robots();
-        return std::vector<RobotView>(span.begin(), span.end());
-    }
-    RobotView single;
-    single.id = RobotId{1};
-    single.station = ctx.driverStation().station;
-    single.chassisBody = ctx.chassisBody();
-    single.config = &ctx.config();
-    single.mechanisms = ctx.mechanisms();
-    single.driverStation = &ctx.driverStation();
-    single.connected = true;
-    single.isLocal = true;
-    return {single};
-}
-
 void Game2027State::reset(sdk::SimContext& ctx) {
     clearDynamicBodies();
     pendingReturns_.clear();
@@ -323,12 +306,14 @@ void Game2027State::reset(sdk::SimContext& ctx) {
     if (!replicaMode_) spawnInitialPieces();
 
     robots_.clear();
-    for (const RobotView& r : activeRobots(ctx)) {
-        RobotGameState rs;
-        rs.id = r.id;
-        rs.alliance = r.alliance();
-        applyPreload(rs, r.config);
-        robots_[r.id.value] = std::move(rs);
+    if (ctx.robots() != nullptr) {
+        for (const RobotView& r : ctx.robots()->robots()) {
+            RobotGameState rs;
+            rs.id = r.id;
+            rs.alliance = r.alliance();
+            applyPreload(rs, r.config);
+            robots_[r.id.value] = std::move(rs);
+        }
     }
 }
 
@@ -380,7 +365,7 @@ void Game2027State::unlockDiamonds(sdk::SimContext& ctx) {
     }
 }
 
-void Game2027State::stepZonesAndRobots(sdk::SimContext& ctx, double dtSeconds, const std::vector<RobotView>& robots) {
+void Game2027State::stepZonesAndRobots(sdk::SimContext& ctx, double dtSeconds, std::span<const RobotView> robots) {
     double pressTorqueNm = 0.0;
     const MatchPhase phase = clock_.status().phase;
 
@@ -595,7 +580,7 @@ void Game2027State::stepZonesAndRobots(sdk::SimContext& ctx, double dtSeconds, c
     }
 }
 
-void Game2027State::stepPlank(sdk::SimContext& ctx, double dtSeconds, const std::vector<RobotView>& robots,
+void Game2027State::stepPlank(sdk::SimContext& ctx, double dtSeconds, std::span<const RobotView> robots,
                               double pressTorqueNm) {
     const MatchPhase phase = clock_.status().phase;
     const bool unlocked = !config_.lockPlankUntilEndgame || phase == MatchPhase::EndGame || phase == MatchPhase::Test;
@@ -854,7 +839,7 @@ void Game2027State::stepHumanPlayers(double dtSeconds) {
     }
 }
 
-void Game2027State::stepContainers(double dtSeconds, const std::vector<RobotView>& robots) {
+void Game2027State::stepContainers(double dtSeconds, std::span<const RobotView> robots) {
     if (!config_.containersEnabled) return;
     for (const ContainerPadSpec& pad : layout_.containers) {
         const int i = pad.index;
@@ -924,7 +909,8 @@ void Game2027State::step(sdk::SimContext& ctx, double dtSeconds) {
         ctx.requestSound(sdk::sound_cue::kEndGame);
     }
 
-    const auto robots = activeRobots(ctx);
+    const std::span<const RobotView> robots =
+        ctx.robots() != nullptr ? ctx.robots()->robots() : std::span<const RobotView>{};
     stepZonesAndRobots(ctx, dtSeconds, robots);
 
     if (!replicaMode_) {

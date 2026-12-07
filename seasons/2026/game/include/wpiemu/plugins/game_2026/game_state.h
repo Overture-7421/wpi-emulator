@@ -92,8 +92,8 @@ public:
     bool hubActive(Alliance a) const { return hub_.active(a); }
     const MatchStatus& match() const { return status_; }
     const HubRules& hubRules() const { return hub_; }
-    // Owned zones in config order (pickups and shooters), for tests and tools.
-    const std::vector<std::unique_ptr<FuelZoneRuntime>>& zones() const { return zones_; }
+    // Owned zones of the primary robot in config order (pickups and shooters), for tests and tools.
+    const std::vector<std::unique_ptr<FuelZoneRuntime>>& zones() const;
     FuelPool& pool() { return pool_; }
     const FuelPool& pool() const { return pool_; }
 
@@ -124,13 +124,9 @@ private:
 
     void handleSensorEvents(sdk::SimContext& ctx);
     void despawnOutOfPlay(sdk::SimContext& ctx);
-    void buildZones(sdk::SimContext& ctx);
     void buildRobotZones(RobotFuelState& rf, const sdk::RobotConfig& cfg);
     RobotFuelState* findRobotFuel(sdk::RobotId id);
     const RobotFuelState* findRobotFuel(sdk::RobotId id) const;
-    void stepZones(sdk::SimContext& ctx, double dt);
-    void stepShooters(sdk::SimContext& ctx);
-    void stepIntakes(sdk::SimContext& ctx);
     void stepRobotZones(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view, double dt);
     void stepRobotShooters(sdk::SimContext& ctx, RobotFuelState& rf, const sdk::RobotView& view,
                            sdk::SimTimeUs hostNowNetTimeUs);
@@ -143,7 +139,6 @@ private:
     void refreshPositions();
     // Table 5-4 cues owned by the season (seasons/2026/game/README.md).
     void requestSoundCues(sdk::SimContext& ctx, const MatchStatus& previous, bool resultEdge, bool eStop);
-    sdk::Pose3 chassisPose(sdk::SimContext& ctx) const;
 
     GameConfig config_;
     FieldLayout layout_;
@@ -163,10 +158,6 @@ private:
     std::vector<PendingRelease> pending_;
     std::array<OutpostState, 2> outposts_{};
 
-    // Runtimes of the zones this plugin owns (RobotConfig::zones); intakes_/shooters_ view into them.
-    std::vector<std::unique_ptr<FuelZoneRuntime>> zones_;
-    std::vector<IFuelIntakePort*> intakes_;
-    std::vector<IFuelShooterPort*> shooters_;
     std::vector<RobotFuelState> robotStates_;
     std::vector<SensorHit> hits_;
     std::vector<std::uint32_t> scratchIds_;

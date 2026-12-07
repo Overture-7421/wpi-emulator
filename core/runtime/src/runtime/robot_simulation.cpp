@@ -205,9 +205,11 @@ Status RobotSimulation::init(RobotSimulationParts& parts) {
         coupling_->bind(*world_, chassis_.body, chassis_.baseMass);
     }
 
+    ownsSingleRobotDir_ = (parts.robotDirectory == nullptr);
+    sdk::IRobotDirectory* activeRobotDir = ownsSingleRobotDir_ ? &singleRobotDir_ : parts.robotDirectory;
     ctx_ = std::make_unique<SimContext>(SimContextServices{
         *world_, *clock_, hub_, *logger_, *config_, *rng_, ds_, chassis_.body, nullptr,
-        coupling_ ? &coupling_->service() : nullptr, parts.sounds, parts.robotDirectory});
+        coupling_ ? &coupling_->service() : nullptr, parts.sounds, activeRobotDir});
     if (parts.gameState != nullptr) ctx_->bindGameState(parts.gameState);
 
     // 2. Drivetrain (owned local robots only; remote proxies never run local 0 V braking tires)
@@ -284,7 +286,27 @@ Status RobotSimulation::init(RobotSimulationParts& parts) {
         sensors_ = std::make_unique<SensorSystem>(*config_);
     }
 
+    if (ownsSingleRobotDir_) syncSingleRobotDirectory();
     return okStatus();
+}
+
+void RobotSimulation::syncSingleRobotDirectory() {
+    RobotView view;
+    view.id = RobotId{1};
+    view.displayName = config_->name;
+    view.station = ds_.station;
+    view.chassisBody = chassis_.body;
+    view.config = config_.get();
+    view.mechanisms = directory_.get();
+    view.driverStation = &ds_;
+    view.connected = true;
+    view.isLocal = true;
+    singleRobotDir_.set(std::move(view));
+}
+
+void RobotSimulation::setDriverStation(const proto::DsState& ds) {
+    ds_ = ds;
+    if (ownsSingleRobotDir_) syncSingleRobotDirectory();
 }
 
 void RobotSimulation::bindGameState(IGameState* gameState) {

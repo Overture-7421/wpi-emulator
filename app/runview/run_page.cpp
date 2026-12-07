@@ -496,7 +496,7 @@ void RunPage::updatePullTabAppearance() {
     if (pullTab_ == nullptr) return;
     const bool isSolo = (dsPanel_ == nullptr || dsPanel_->presentation() == DriverStationPresentation::Solo);
     const bool eStopped = isSolo && ds_.eStopped();
-    const bool enabled = isSolo ? ds_.enabled() : lastRemoteDsState_.robotEnabled;
+    const bool enabled = isSolo ? ds_.enabled() : sdk::isEnabledPhase(lastRemoteDsState_.phase);
 
     QColor bg;
     QColor fg = Qt::white;

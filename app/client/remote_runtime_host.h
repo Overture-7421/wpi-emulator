@@ -1,8 +1,8 @@
 #pragma once
 
-// IRuntimeHost implementation backed by MultiplayerClient + shared MatchRuntimeAdapter so RunPage
-// renders a live networked 3v3 match (either driving a custom robot.json via local predictive
-// replica, or spectating).
+// Client-side multiplayer session owner backed by MultiplayerClient + shared MatchRuntimeAdapter
+// so standalone wpiemu_client's RunPage renders a live networked 3v3 match without duplicating
+// IRuntimeHost pass-through overrides.
 
 #include <QObject>
 #include <QString>
@@ -15,17 +15,21 @@
 #include "contract/runtime_host.h"
 #include "host/multiplayer_client.h"
 #include "match_ui/match_runtime_adapter.h"
+#include "match_ui/match_view_projection.h"
 #include "wpiemu/core/match/manual_brain.h"
 #include "wpiemu/sdk/config/robot_config.h"
 #include "wpiemu/sdk/game/plugin_registry.h"
 
 namespace wpiemu::app::client {
 
-class RemoteRuntimeHost final : public IRuntimeHost {
+class RemoteRuntimeHost final : public QObject {
     Q_OBJECT
 public:
     RemoteRuntimeHost(host::HostMatchRegistries registries, QString appVersion, QObject* parent = nullptr);
     ~RemoteRuntimeHost() override;
+
+    IRuntimeHost& runtimeHost() { return adapter_; }
+    const IRuntimeHost& runtimeHost() const { return adapter_; }
 
     // Connects to a hosted match via invite link.
     sdk::Status connectMatch(const net::InviteLink& invite, const QString& displayName, sdk::net::ClientRole role,
@@ -53,30 +57,11 @@ public:
     host::ClientSessionState sessionState() const;
     QString statusDetail() const;
     double rttMs() const;
-    core::match::MatchPhase matchPhase() const;
+    sdk::MatchPhase matchPhase() const;
     sdk::proto::AllianceStation assignedStation() const;
     sdk::net::ClientRole role() const { return lastRole_; }
     std::vector<host::RosterMemberInfo> roster() const;
-
-    // ---- IRuntimeHost --------------------------------------------------------------------
-    HostStatus status() const override { return adapter_.status(); }
-    HostScene scene() const override { return adapter_.scene(); }
-    std::shared_ptr<const sdk::ISimSnapshot> latestSnapshot() const override { return adapter_.latestSnapshot(); }
-    QString startPosition() const override { return adapter_.startPosition(); }
-
-public slots:
-    void launch() override {}
-    void startSimulation() override {}
-    void stopSimulation() override {}
-    void stop() override { disconnectMatch(); }
-    void restart() override {}
-    // Real-time-only multiplayer policy: pause/step/reset/timeScale are intentionally disabled.
-    void resetSimulation() override {}
-    void setStartPosition(const QString&) override {}
-    void setPaused(bool) override {}
-    void stepTicks(int) override {}
-    void setTimeScale(double) override {}
-    void setDriverStation(const wpiemu::sdk::proto::DsState& state) override { adapter_.setDriverStation(state); }
+    match_ui::ProjectedMultiplayerView projectRunView(bool visible, const QString& selectedStartOptionId) const;
 
 signals:
     void matchStateChanged();

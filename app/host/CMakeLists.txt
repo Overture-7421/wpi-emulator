@@ -1,6 +1,7 @@
 # Qt-free multiplayer host & client runtime (no IPC, no launcher, no Qt, no season knowledge).
 find_package(Threads REQUIRED)
 add_library(wpiemu_match_runtime STATIC
+    client_snapshot_compositor.cpp
     multiplayer_host.cpp
     multiplayer_client.cpp)
 target_include_directories(wpiemu_match_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")

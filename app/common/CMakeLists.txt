@@ -13,6 +13,7 @@ add_library(wpiemu_app_common STATIC
     recent_projects.cpp
     real_runtime_host.cpp
     robot_basics.cpp
+    robot_launch_config.cpp
     system_probe.cpp
     theme.cpp
     toolchain_checker.cpp
@@ -77,7 +78,7 @@ endif()
 if(TARGET halsim_wpiemu)
     add_dependencies(wpiemu_app_common halsim_wpiemu)
     set(_wpiemu_build_extension_year "${WPIEMU_WPILIB_SEASON}")
-    set_property(SOURCE real_runtime_host.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    set_property(SOURCE robot_launch_config.cpp APPEND PROPERTY COMPILE_DEFINITIONS
         "WPIEMU_BUILD_EXTENSION_PATH=\"$<TARGET_FILE:halsim_wpiemu>\""
         "WPIEMU_BUILD_EXTENSION_YEAR=${_wpiemu_build_extension_year}")
 endif()
