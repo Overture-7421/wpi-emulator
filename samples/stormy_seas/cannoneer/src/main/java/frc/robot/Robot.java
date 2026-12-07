@@ -55,6 +55,12 @@ public class Robot extends TimedRobot {
         return dist <= posTolM && Math.abs(dYaw) <= yawTolRad;
     }
 
+    private boolean isAimedAt(double targetYawRad) {
+        Pose2d cur = chassis.getPoseOf(new Translation2d());
+        double err = new Rotation2d(targetYawRad).minus(cur.getRotation()).getRadians();
+        return Math.abs(err) < 0.15;
+    }
+
     private void holdStopped() {
         chassis.setTargetSpeeds(new ChassisVelocities(0.0, 0.0, 0.0));
     }
@@ -90,9 +96,10 @@ public class Robot extends TimedRobot {
                 }
             }
             case 1 -> {
-                driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.14, 0.08);
+                Pose2d aim = mirrorIfRed(3.50, 5.67, Math.PI);
+                driveTo(aim, 0.14, 0.08);
                 intakeMotor.setThrottle(0.0);
-                launcherMotor.setThrottle(0.95);
+                launcherMotor.setThrottle(isAimedAt(aim.getRotation().getRadians()) ? 0.95 : 0.0);
                 stepTimerS += 0.02;
                 if (stepTimerS >= 2.8) {
                     autoStep = 2;
@@ -187,10 +194,11 @@ public class Robot extends TimedRobot {
                 }
             }
             case 4 -> {
-                // Step 4: Fire Boulders into own High Target
-                driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.14, 0.08);
+                // Step 4: Fire Boulders into own High Target (strictly gated on facing own wall)
+                Pose2d aim = mirrorIfRed(3.50, 5.67, Math.PI);
+                driveTo(aim, 0.14, 0.08);
                 intakeMotor.setThrottle(0.0);
-                launcherMotor.setThrottle(0.95);
+                launcherMotor.setThrottle(isAimedAt(aim.getRotation().getRadians()) ? 0.95 : 0.0);
                 stepTimerS += 0.02;
                 if (stepTimerS >= 2.2) {
                     teleopStep = 5;
@@ -226,10 +234,11 @@ public class Robot extends TimedRobot {
                 }
             }
             default -> {
-                // Step 8: Fire into Corner Low Target
-                driveTo(mirrorIfRed(1.30, 7.37, Math.PI), 0.18, 0.08);
+                // Step 8: Fire into Corner Low Target (strictly gated on facing own wall)
+                Pose2d aim = mirrorIfRed(1.30, 7.37, Math.PI);
+                driveTo(aim, 0.18, 0.08);
                 intakeMotor.setThrottle(0.0);
-                launcherMotor.setThrottle(0.95);
+                launcherMotor.setThrottle(isAimedAt(aim.getRotation().getRadians()) ? 0.95 : 0.0);
                 stepTimerS += 0.02;
                 if (stepTimerS >= 2.0) {
                     teleopStep = 0;
@@ -243,13 +252,18 @@ public class Robot extends TimedRobot {
         intakeMotor.setThrottle(0.0);
         switch (endgameStep) {
             case 0 -> {
+                // Turn to face own wall BEFORE firing any remaining held Boulders (G404 + G409.B)
                 plankArmMotor.setThrottle(0.0);
-                driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.25, 0.20);
-                launcherMotor.setThrottle(0.95);
-                stepTimerS += 0.02;
-                if (stepTimerS >= 2.2) {
-                    endgameStep = 1;
-                    stepTimerS = 0.0;
+                Pose2d aim = mirrorIfRed(3.50, 5.67, Math.PI);
+                if (driveTo(aim, 0.25, 0.12)) {
+                    launcherMotor.setThrottle(0.95);
+                    stepTimerS += 0.02;
+                    if (stepTimerS >= 2.0) {
+                        endgameStep = 1;
+                        stepTimerS = 0.0;
+                    }
+                } else {
+                    launcherMotor.setThrottle(0.0);
                 }
             }
             case 1 -> {
