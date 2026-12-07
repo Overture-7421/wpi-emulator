@@ -143,7 +143,7 @@ private:
     std::uint32_t spawnPiece(PieceKind kind, sdk::Alliance origin, const sdk::Vec3& pos, const sdk::Vec3& vel,
                              const sdk::Quat& rot, bool isStatic, bool allowSleep = true);
     void removePieceByIndex(std::size_t idx);
-    void applyPreload(RobotGameState& rs);
+    void applyPreload(RobotGameState& rs, const sdk::RobotConfig* robotCfg = nullptr);
     void stepZonesAndRobots(sdk::SimContext& ctx, double dtSeconds, const std::vector<sdk::RobotView>& robots);
     void stepSensorsAndScoring(sdk::SimContext& ctx, double dtSeconds);
     void stepFlags(sdk::SimContext& ctx, double dtSeconds, AllianceScoring& sc);

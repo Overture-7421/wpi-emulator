@@ -245,15 +245,36 @@ void Game2027State::spawnInitialPieces() {
                {}, Quat::identity(), true, true);
 }
 
-void Game2027State::applyPreload(RobotGameState& rs) {
+void Game2027State::applyPreload(RobotGameState& rs, const sdk::RobotConfig* robotCfg) {
     rs.heldBoulders = 0;
     rs.heldGoldOrigins.clear();
     rs.holdingBlueDiamond = false;
     rs.holdingRedDiamond = false;
-    const int n = std::clamp(config_.preloadCount, 0, 3);
-    if (config_.preloadPiece == "boulder") {
+    std::string piece = config_.preloadPiece;
+    int count = config_.preloadCount;
+    if (robotCfg != nullptr) {
+        if (const sdk::PluginSection* sec = robotCfg->findPlugin(pluginId())) {
+            const GameConfig rcfg = parseConfig(sec->data);
+            piece = rcfg.preloadPiece;
+            count = rcfg.preloadCount;
+        } else {
+            bool hasDoubloon = false;
+            bool hasBoulder = false;
+            for (const sdk::ZoneConfig& z : robotCfg->zones) {
+                if (z.kind == zone_kind::kLauncher) {
+                    const auto lp = parseLauncherProps(z.properties);
+                    if (lp.pieceType == "doubloon") hasDoubloon = true;
+                    if (lp.pieceType == "boulder") hasBoulder = true;
+                }
+            }
+            if (hasDoubloon && !hasBoulder) piece = "gold";
+            else if (hasBoulder && !hasDoubloon) piece = "boulder";
+        }
+    }
+    const int n = std::clamp(count, 0, 3);
+    if (piece == "boulder") {
         rs.heldBoulders = n;
-    } else if (config_.preloadPiece == "gold") {
+    } else if (piece == "gold") {
         const Alliance opp = sdk::otherAlliance(rs.alliance);
         rs.heldGoldOrigins.assign(static_cast<std::size_t>(n), opp);
     }
@@ -309,7 +330,7 @@ void Game2027State::reset(sdk::SimContext& ctx) {
         RobotGameState rs;
         rs.id = r.id;
         rs.alliance = r.alliance();
-        applyPreload(rs);
+        applyPreload(rs, r.config);
         robots_[r.id.value] = std::move(rs);
     }
 }
@@ -323,7 +344,7 @@ void Game2027State::onRobotAdded(sdk::SimContext&, const RobotView& robot) {
     RobotGameState rs;
     rs.id = robot.id;
     rs.alliance = robot.alliance();
-    applyPreload(rs);
+    applyPreload(rs, robot.config);
     robots_[robot.id.value] = std::move(rs);
 }
 

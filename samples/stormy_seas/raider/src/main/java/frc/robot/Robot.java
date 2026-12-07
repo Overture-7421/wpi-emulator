@@ -50,7 +50,8 @@ public class Robot extends TimedRobot {
 
     private void syncStartPose() {
         isRed = UtilityFunctions.isRedAlliance();
-        chassis.resetOdometry(mirrorIfRed(2.44, 2.0, 0.0));
+        // Matches game_2027 legalStartPresets for station 1 (Blue1 = (2.44, 6.0, 0), Red1 = (14.10, 2.0, pi))
+        chassis.resetOdometry(mirrorIfRed(2.44, 6.0, 0.0));
     }
 
     @Override
