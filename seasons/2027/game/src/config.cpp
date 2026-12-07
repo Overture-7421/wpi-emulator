@@ -40,7 +40,7 @@ sdk::ConfigBindings<GameConfig> bindings() {
           &GameConfig::flag1DurationS);
 
     b.add(props::flag("humanPlayersEnabled", "Scripted human players", kGroupHp, true,
-                      "Human players in Crow's Nests toss reserve Boulders during AUTO/TELEOP (stopped at ENDGAME)."),
+                      "Human players in Crow's Nests toss reserve Boulders during TELEOP only (stopped at ENDGAME)."),
           &GameConfig::humanPlayersEnabled);
     b.add(props::integer("hpReserveBoulders", "Reserve Boulders per nest", kGroupHp, 6, 0, 24,
                          "Reserve Boulders available to each Crow's Nest."),

@@ -188,7 +188,7 @@ TEST_CASE("game_2027 real Box3D field build, repeated reset, Plank press/tilt, 2
     }
     CHECK(bouldersOnRail == 44);
 
-    // Enter AUTO: Plank remains locked level even with press zone near deck end
+    // Enter AUTO: Plank remains locked level and Human Players do NOT toss during AUTO
     env.driverStation.enabled = true;
     env.driverStation.mode = proto::RobotMode::Autonomous;
     env.driverStation.matchTimeS = 19.0;
@@ -198,9 +198,19 @@ TEST_CASE("game_2027 real Box3D field build, repeated reset, Plank press/tilt, 2
         state.step(ctx, 0.005);
     }
     CHECK(state.plankAngleRad() == doctest::Approx(0.0));
-    CHECK(state.milestones().hpTossed);
+    CHECK_FALSE(state.milestones().hpTossed);
     CHECK(state.milestones().leftLine);
     CHECK(state.scoring(Alliance::Red).autoScore >= 4);
+
+    // Enter TELEOP: Human Players toss reserve Boulders during TELEOP
+    env.driverStation.mode = proto::RobotMode::Teleop;
+    env.driverStation.matchTimeS = 120.0;
+    for (int i = 0; i < 60; ++i) {
+        world->step(0.005f);
+        state.step(ctx, 0.005);
+    }
+    CHECK(state.milestones().hpTossed);
+    CHECK(state.plankAngleRad() == doctest::Approx(0.0));
 
     // Enter ENDGAME: Red presses +X end down -> Plank tilts toward +kPlankMaxTiltRad
     env.driverStation.mode = proto::RobotMode::Teleop;

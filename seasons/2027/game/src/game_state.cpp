@@ -833,8 +833,8 @@ void Game2027State::stepReturns(double dtSeconds) {
 void Game2027State::stepHumanPlayers(double dtSeconds) {
     if (!config_.humanPlayersEnabled) return;
     const MatchPhase phase = clock_.status().phase;
-    // G407: toss during AUTO and TELEOP only; stop immediately at ENDGAME start
-    if (phase != MatchPhase::Auto && phase != MatchPhase::Teleop) return;
+    // Human players only toss reserve Boulders during TELEOP (not AUTO, and cut off at ENDGAME per G407)
+    if (phase != MatchPhase::Teleop) return;
 
     for (int a = 0; a < 2; ++a) {
         if (hpReserve_[a] <= 0) continue;
