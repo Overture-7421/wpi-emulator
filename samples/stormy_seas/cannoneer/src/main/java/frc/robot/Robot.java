@@ -48,9 +48,9 @@ public class Robot extends TimedRobot {
         double dy = target.getY() - cur.getY();
         double dist = Math.hypot(dx, dy);
         double dYaw = target.getRotation().minus(cur.getRotation()).getRadians();
-        double vx = Math.max(-2.4, Math.min(2.4, dx * 2.0));
-        double vy = Math.max(-2.4, Math.min(2.4, dy * 2.0));
-        double omega = Math.max(-2.8, Math.min(2.8, dYaw * 3.0));
+        double vx = Math.max(-3.0, Math.min(3.0, dx * 2.4));
+        double vy = Math.max(-3.0, Math.min(3.0, dy * 2.4));
+        double omega = Math.max(-3.2, Math.min(3.2, dYaw * 3.2));
         chassis.setTargetSpeeds(chassis.fieldToRobotRelative(new ChassisVelocities(vx, vy, omega)));
         return dist <= posTolM && Math.abs(dYaw) <= yawTolRad;
     }
@@ -146,67 +146,88 @@ public class Robot extends TimedRobot {
         plankArmMotor.setThrottle(0.0);
         switch (teleopStep) {
             case 0 -> {
+                // Step 0: Move to open lane y = 0.65 (Red) / 7.35 (Blue) south of Gold Doubloons
                 launcherMotor.setThrottle(0.0);
-                intakeMotor.setThrottle(0.95);
-                if (driveTo(mirrorIfRed(5.22, 7.45, Math.PI * 0.5), 0.20, 0.15)) {
-                    stepTimerS += 0.02;
-                    if (stepTimerS >= 1.4) {
-                        teleopStep = 1;
-                        stepTimerS = 0.0;
-                    }
+                intakeMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(3.50, 7.35, Math.PI), 0.25, 0.20)) {
+                    teleopStep = 1;
                 }
             }
             case 1 -> {
+                // Step 1: Trigger external Boulder container pad along open lane (Red: X=11.32, Y=0.60)
                 launcherMotor.setThrottle(0.0);
                 intakeMotor.setThrottle(0.95);
-                if (driveTo(mirrorIfRed(5.40, 5.33, 0.0), 0.20, 0.15)) {
+                if (driveTo(mirrorIfRed(5.22, 7.40, Math.PI * 0.5), 0.22, 0.15)) {
                     stepTimerS += 0.02;
-                    if (stepTimerS >= 1.2) {
+                    if (stepTimerS >= 1.5) {
                         teleopStep = 2;
                         stepTimerS = 0.0;
                     }
                 }
             }
             case 2 -> {
-                intakeMotor.setThrottle(0.0);
+                // Step 2: Sweep East wing Boulders cleanly from x = 11.35 (Red) without hitting the railing
                 launcherMotor.setThrottle(0.0);
-                if (driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.14, 0.08)) {
-                    teleopStep = 3;
-                    stepTimerS = 0.0;
+                intakeMotor.setThrottle(0.95);
+                if (driveTo(mirrorIfRed(5.20, 5.33, 0.0), 0.20, 0.15)) {
+                    stepTimerS += 0.02;
+                    if (stepTimerS >= 1.2) {
+                        teleopStep = 3;
+                        stepTimerS = 0.0;
+                    }
                 }
             }
             case 3 -> {
-                driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.14, 0.08);
+                // Step 3: Return to High Target shooting spot (Red: 13.04, 2.33, yaw = 0)
                 intakeMotor.setThrottle(0.0);
-                launcherMotor.setThrottle(0.95);
-                stepTimerS += 0.02;
-                if (stepTimerS >= 2.2) {
+                launcherMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.14, 0.08)) {
                     teleopStep = 4;
                     stepTimerS = 0.0;
                 }
             }
             case 4 -> {
+                // Step 4: Fire Boulders into own High Target
+                driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.14, 0.08);
+                intakeMotor.setThrottle(0.0);
+                launcherMotor.setThrottle(0.95);
+                stepTimerS += 0.02;
+                if (stepTimerS >= 2.2) {
+                    teleopStep = 5;
+                    stepTimerS = 0.0;
+                }
+            }
+            case 5 -> {
+                // Step 5: Pick up from upper East wing Boulders (Red: X=11.35, Y=5.33)
                 launcherMotor.setThrottle(0.0);
                 intakeMotor.setThrottle(0.95);
-                if (driveTo(mirrorIfRed(5.40, 2.67, 0.0), 0.20, 0.15)) {
+                if (driveTo(mirrorIfRed(5.20, 2.67, 0.0), 0.20, 0.15)) {
                     stepTimerS += 0.02;
                     if (stepTimerS >= 1.2) {
-                        teleopStep = 5;
+                        teleopStep = 6;
                         stepTimerS = 0.0;
                     }
                 }
             }
-            case 5 -> {
+            case 6 -> {
+                // Step 6: Line up on clear corner lane (Red: 13.50, 0.63 -> 15.20, 0.63, south of Gold stacks)
                 intakeMotor.setThrottle(0.0);
                 launcherMotor.setThrottle(0.0);
-                // 1.15 m from wall so parabolic arc hits dead-center of Corner Low Target (Z = 0.99..1.45 m)
-                if (driveTo(mirrorIfRed(1.15, 7.37, Math.PI), 0.16, 0.08)) {
-                    teleopStep = 6;
+                if (driveTo(mirrorIfRed(3.04, 7.37, Math.PI), 0.25, 0.15)) {
+                    teleopStep = 7;
+                }
+            }
+            case 7 -> {
+                intakeMotor.setThrottle(0.0);
+                launcherMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(1.30, 7.37, Math.PI), 0.18, 0.08)) {
+                    teleopStep = 8;
                     stepTimerS = 0.0;
                 }
             }
             default -> {
-                driveTo(mirrorIfRed(1.15, 7.37, Math.PI), 0.16, 0.08);
+                // Step 8: Fire into Corner Low Target
+                driveTo(mirrorIfRed(1.30, 7.37, Math.PI), 0.18, 0.08);
                 intakeMotor.setThrottle(0.0);
                 launcherMotor.setThrottle(0.95);
                 stepTimerS += 0.02;
