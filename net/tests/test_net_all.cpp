@@ -315,7 +315,7 @@ TEST_CASE("MatchCodec round-trips v2 messages, fits MTU snapshots, and resists h
     for (std::size_t i = 0; i < kMaxEntitiesPerChunk; ++i) {
         chunk.entities.push_back(
             {static_cast<std::uint32_t>(i + 1), 0, false, {8.0f + static_cast<float>(i) * 0.05f, 4.0f, 0.1f},
-             {0.5f, 0.f, 0.f}});
+             {0.5f, 0.f, 0.f}, false, {}});
     }
     std::vector<std::byte> chunkBytes;
     REQUIRE(encodeMatchMessage(chunk, chunkBytes).ok());
@@ -327,7 +327,7 @@ TEST_CASE("MatchCodec round-trips v2 messages, fits MTU snapshots, and resists h
         EntityLifecycleMsg lc;
         lc.hostNetTimeUs = 500'000;
         lc.resetAll = true;
-        lc.spawns.push_back({10u, 1u, {5.f, 3.f, 0.2f}, {1.f, 0.f, 2.f}});
+        lc.spawns.push_back({10u, 1u, {5.f, 3.f, 0.2f}, {1.f, 0.f, 2.f}, false, {}});
         lc.despawnedIds = {2u, 3u};
         std::vector<std::byte> bytes;
         REQUIRE(encodeMatchMessage(lc, bytes).ok());
@@ -361,7 +361,7 @@ TEST_CASE("MatchCodec round-trips v2 messages, fits MTU snapshots, and resists h
         acc.assignedRobotId = sdk::RobotId{2};
         acc.hostNetTimeUs = 9'000'000;
         acc.poseEpoch = 4;
-        acc.entityGroups.push_back({0u, "coral", "box", 0.1f, {0.15f, 0.05f, 0.05f}, "#ffffff", 0.05f});
+        acc.entityGroups.push_back({0u, "coral", "box", 0.1f, {0.15f, 0.05f, 0.05f}, "#ffffff", 0.05f, false});
         std::vector<std::byte> bytes;
         REQUIRE(encodeMatchMessage(acc, bytes).ok());
         auto dec = decodeMatchMessage(bytes);
@@ -509,7 +509,7 @@ TEST_CASE("SnapshotBroadcaster and SnapshotInterpolator deliver reliable lifecyc
 
     std::vector<sdk::ReplicatedEntity> live;
     for (std::uint32_t i = 1; i <= 456; ++i) {
-        live.push_back({i, 0, {5.f + (i % 24) * 0.25f, 1.f + (i / 24) * 0.25f, 0.1f}, {}, true});
+        live.push_back({i, 0, {5.f + (i % 24) * 0.25f, 1.f + (i / 24) * 0.25f, 0.1f}, {}, true, {}});
     }
 
     // Initial full lifecycle delivers all 456 entities reliably in one message.
@@ -547,12 +547,12 @@ TEST_CASE("SnapshotBroadcaster and SnapshotInterpolator deliver reliable lifecyc
     shotLc.hostNetTimeUs = 2'000'000;
     shotLc.resetAll = true;
     // Launched at t=0 from z=0.5 m with vz=+4.0 m/s; at t=0.1s: z = 0.5 + 0.4 - 0.5*9.81*0.01 = 0.85095, vz = 3.019
-    shotLc.spawns.push_back({1u, 0u, {2.0f, 3.0f, 0.5f}, {5.0f, 0.f, 4.0f}});
+    shotLc.spawns.push_back({1u, 0u, {2.0f, 3.0f, 0.5f}, {5.0f, 0.f, 4.0f}, false, {}});
     interp.applyLifecycle(shotLc);
     WorldEntityChunkMsg nextCh;
     nextCh.snapshotSeq = 10;
     nextCh.hostNetTimeUs = 2'100'000;
-    nextCh.entities.push_back({1u, 0u, false, {2.5f, 3.0f, 0.85095f}, {5.0f, 0.f, 3.019f}});
+    nextCh.entities.push_back({1u, 0u, false, {2.5f, 3.0f, 0.85095f}, {5.0f, 0.f, 3.019f}, false, {}});
     interp.pushEntityChunk(nextCh);
 
     std::vector<sdk::ReplicatedEntity> sampled;

@@ -219,10 +219,10 @@ struct SoundCueEventMsg {
 struct EntitySpawnWire {
     std::uint32_t id = 0;
     std::uint8_t group = 0;
-    Vec3 position;
-    Vec3 velocity;
+    Vec3 position{};
+    Vec3 velocity{};
     bool hasOrientation = false;
-    Quat orientation;
+    Quat orientation{};
 };
 
 // Reliable-ordered dynamic game-piece lifecycle updates (zero dropped despawns / phantom entities).
@@ -322,10 +322,10 @@ struct EntityStateWire {
     std::uint32_t id = 0;
     std::uint8_t group = 0;
     bool sleeping = false;
-    Vec3 position;
-    Vec3 velocity;
+    Vec3 position{};
+    Vec3 velocity{};
     bool hasOrientation = false;
-    Quat orientation;
+    Quat orientation{};
 };
 
 // 50 Hz unreliable motion updates + guaranteed sleeping-entity sweep.

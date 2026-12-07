@@ -242,9 +242,9 @@ TEST_CASE("2026 REBUILT preserves Auto score across the Auto-to-Teleop Gap") {
     // Drop 3 fuel balls directly above the Red hub opening so they score during Auto
     // (Red hub center x = 11.915 m, y = 4.035 m, opening height ~1.83 m)
     std::vector<sdk::ReplicatedEntity> drop = {
-        {901, 0, {11.915f, 4.035f, 2.15f}, {0.f, 0.f, -2.5f}, false},
-        {902, 0, {11.850f, 4.035f, 2.30f}, {0.f, 0.f, -2.5f}, false},
-        {903, 0, {11.980f, 4.035f, 2.45f}, {0.f, 0.f, -2.5f}, false},
+        {901, 0, {11.915f, 4.035f, 2.15f}, {0.f, 0.f, -2.5f}, false, {}},
+        {902, 0, {11.850f, 4.035f, 2.30f}, {0.f, 0.f, -2.5f}, false, {}},
+        {903, 0, {11.980f, 4.035f, 2.45f}, {0.f, 0.f, -2.5f}, false, {}},
     };
     mw->applyEntities(drop, false);
 

@@ -193,8 +193,8 @@ TEST_CASE("game_2027 real Box3D field build, repeated reset, Plank press/tilt, 2
     BodyId blueBody = makeChassis({dim::kBlueStartLineXM, 4.0f, 0.15f});
 
     MultiRobotDir dir;
-    dir.list.push_back({RobotId{1}, "RedBot", proto::AllianceStation::Red1, redBody, &redCfg, nullptr, &env.driverStation, true, true});
-    dir.list.push_back({RobotId{2}, "BlueBot", proto::AllianceStation::Blue1, blueBody, &blueCfg, nullptr, &env.driverStation, true, false});
+    dir.list.push_back({RobotId{1}, "RedBot", proto::AllianceStation::Red1, redBody, &redCfg, nullptr, &env.driverStation, true, true, false, {}, {}, 0});
+    dir.list.push_back({RobotId{2}, "BlueBot", proto::AllianceStation::Blue1, blueBody, &blueCfg, nullptr, &env.driverStation, true, false, false, {}, {}, 0});
 
     GameConfig gcfg;
     gcfg.preloadCount = 0;  // unloaded so G409 is satisfied on the Plank

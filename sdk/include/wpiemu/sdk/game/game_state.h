@@ -22,10 +22,10 @@ class SnapshotBuilder;
 struct ReplicatedEntity {
     std::uint32_t id = 0;        // stable entity id while alive
     std::uint8_t group = 0;      // plugin-defined group index (e.g. 0 = primary game piece)
-    Vec3 position;               // world frame, metres
-    Vec3 velocity;               // world frame, m/s
+    Vec3 position{};             // world frame, metres
+    Vec3 velocity{};             // world frame, m/s
     bool sleeping = false;
-    Quat orientation;            // world frame, unit quaternion (identity for unoriented groups)
+    Quat orientation{};          // world frame, unit quaternion (identity for unoriented groups)
 };
 
 // Visual & ballistic metadata for one replicated game-piece group so clients and spectators

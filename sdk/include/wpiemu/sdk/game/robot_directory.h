@@ -32,8 +32,8 @@ struct RobotView {
     // on an authoritative match host. Game plugins can use these for accurate shoot-on-the-move
     // spawning and lag-compensated pickup arbitration without knowing anything about networking.
     bool hasOwnerKinematics = false;
-    Pose3 ownerPose;
-    Vec3 ownerLinearVelocity;
+    Pose3 ownerPose{};
+    Vec3 ownerLinearVelocity{};
     SimTimeUs actionNetTimeUs = 0;
 
     Alliance alliance() const { return proto::allianceOf(station); }

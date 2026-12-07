@@ -481,7 +481,7 @@ TEST_CASE("2026 fuel rolling off the bump replicates smoothly via ballistic inte
         client->stepOnce(true);
     }
     // Place fuel #1 on the Blue bump so it rolls down onto the carpet, and despawn fuel #2 on the host.
-    const sdk::ReplicatedEntity bumpFuel{1u, 0u, {4.66f, 2.51f, 0.25f}, {0.35f, 0.f, 0.f}, false};
+    const sdk::ReplicatedEntity bumpFuel{1u, 0u, {4.66f, 2.51f, 0.25f}, {0.35f, 0.f, 0.f}, false, {}};
     host->world().applyEntities({&bumpFuel, 1}, false);
     const std::uint32_t dropId = 2u;
     host->world().despawnEntities({&dropId, 1});
@@ -1347,7 +1347,7 @@ TEST_CASE("Remote EmulatorClient intakes and shoots fuel on host with TorqueCurr
     // 1. Place a fuel ball right inside the remote robot's intake zone on the host and run reversed TorqueCurrentFOC intake!
     const sdk::Pose3 hostBotPose = host->world().poseOf(botId);
     const sdk::Vec3 intakeWorldPos = hostBotPose.transformPoint({0.45f, 0.f, 0.12f});
-    const sdk::ReplicatedEntity bait{950u, 0u, intakeWorldPos, {}, true};
+    const sdk::ReplicatedEntity bait{950u, 0u, intakeWorldPos, {}, true, {}};
     host->world().applyEntities({&bait, 1}, false);
     const std::uint16_t heldBeforeIntake = host->world().gameState()->robotHeldPieceCount(botId);
     REQUIRE(heldBeforeIntake == 2);
@@ -1662,9 +1662,9 @@ TEST_CASE("2026 multiplayer server keeps active hub shift HUD and FMS game data 
 
     // Blue scores 3 fuel in Blue Hub (x = 4.6256 m, y = 4.035 m) -> Red LOSES Auto!
     std::vector<sdk::ReplicatedEntity> blueAutoDrop = {
-        {901, 0, {4.6256f, 4.035f, 2.15f}, {0.f, 0.f, -2.5f}, false},
-        {902, 0, {4.5600f, 4.035f, 2.30f}, {0.f, 0.f, -2.5f}, false},
-        {903, 0, {4.6900f, 4.035f, 2.45f}, {0.f, 0.f, -2.5f}, false},
+        {901, 0, {4.6256f, 4.035f, 2.15f}, {0.f, 0.f, -2.5f}, false, {}},
+        {902, 0, {4.5600f, 4.035f, 2.30f}, {0.f, 0.f, -2.5f}, false, {}},
+        {903, 0, {4.6900f, 4.035f, 2.45f}, {0.f, 0.f, -2.5f}, false, {}},
     };
     host->world().applyEntities(blueAutoDrop, false);
 
@@ -1711,9 +1711,9 @@ TEST_CASE("2026 multiplayer server keeps active hub shift HUD and FMS game data 
     REQUIRE(host->matchPhase() == core::match::MatchPhase::Auto);
 
     std::vector<sdk::ReplicatedEntity> redAutoDrop = {
-        {911, 0, {11.915f, 4.035f, 2.15f}, {0.f, 0.f, -2.5f}, false},
-        {912, 0, {11.850f, 4.035f, 2.30f}, {0.f, 0.f, -2.5f}, false},
-        {913, 0, {11.980f, 4.035f, 2.45f}, {0.f, 0.f, -2.5f}, false},
+        {911, 0, {11.915f, 4.035f, 2.15f}, {0.f, 0.f, -2.5f}, false, {}},
+        {912, 0, {11.850f, 4.035f, 2.30f}, {0.f, 0.f, -2.5f}, false, {}},
+        {913, 0, {11.980f, 4.035f, 2.45f}, {0.f, 0.f, -2.5f}, false, {}},
     };
     host->world().applyEntities(redAutoDrop, false);
     stepAll(2600);
