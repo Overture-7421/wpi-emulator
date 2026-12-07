@@ -88,6 +88,40 @@ TEST_CASE("game_2027 registers cleanly, declares 20/3/100+60 timing, 16 AprilTag
     CHECK(mod->matchTiming()->endgameS == doctest::Approx(60.0));
     CHECK(mod->matchTiming()->teleopTotalS() == doctest::Approx(160.0));
 
+    // Verify no AprilTag panel or front viewing corridor intersects any field visual box.
+    const FieldLayout layout = buildFieldLayout();
+    const AprilTagLayout tagLayout = game2027AprilTagLayout();
+    REQUIRE(tagLayout.tags.size() == 16);
+    constexpr float kPanelHalfSideM = static_cast<float>(kFrcAprilTagSizeM) * (10.5f / 6.5f) * 0.5f;
+    constexpr float kPanelBackDepthM = 0.008f;  // 7 mm panel + 1 mm gap behind decal
+    constexpr float kFrontClearanceM = 0.15f;   // clear space directly in front of the tag face
+    for (const AprilTag& tag : tagLayout.tags) {
+        const Vec3 normal = tag.pose.transformVector({1.f, 0.f, 0.f});
+        const Vec3 uAxis = tag.pose.transformVector({0.f, 1.f, 0.f});
+        const Vec3 vAxis = tag.pose.transformVector({0.f, 0.f, 1.f});
+        const Vec3 pMin = tag.pose.position - normal * kPanelBackDepthM -
+                          Vec3{std::abs(uAxis.x) + std::abs(vAxis.x), std::abs(uAxis.y) + std::abs(vAxis.y),
+                               std::abs(uAxis.z) + std::abs(vAxis.z)} *
+                              kPanelHalfSideM;
+        const Vec3 pMax = tag.pose.position + normal * kFrontClearanceM +
+                          Vec3{std::abs(uAxis.x) + std::abs(vAxis.x), std::abs(uAxis.y) + std::abs(vAxis.y),
+                               std::abs(uAxis.z) + std::abs(vAxis.z)} *
+                              kPanelHalfSideM;
+        const Vec3 tagMin{std::min(pMin.x, pMax.x), std::min(pMin.y, pMax.y), std::min(pMin.z, pMax.z)};
+        const Vec3 tagMax{std::max(pMin.x, pMax.x), std::max(pMin.y, pMax.y), std::max(pMin.z, pMax.z)};
+
+        for (const FieldVisual& v : layout.description.visuals) {
+            if (v.kind != FieldVisual::Kind::Box) continue;
+            const Vec3 vMin = v.pose.position - v.sizeM * 0.5f;
+            const Vec3 vMax = v.pose.position + v.sizeM * 0.5f;
+            const bool overlaps = (tagMin.x < vMax.x && tagMax.x > vMin.x) &&
+                                  (tagMin.y < vMax.y && tagMax.y > vMin.y) &&
+                                  (tagMin.z < vMax.z && tagMax.z > vMin.z);
+            INFO("Tag " << tag.id << " overlaps visual " << v.name);
+            CHECK_FALSE(overlaps);
+        }
+    }
+
     const AprilTagLayout tags = mod->aprilTagLayout();
     CHECK(tags.tags.size() == 16);
     CHECK(tags.fieldLengthM == doctest::Approx(dim::kFieldLengthM));

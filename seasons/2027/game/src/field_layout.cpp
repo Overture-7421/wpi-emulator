@@ -159,7 +159,7 @@ FieldLayout buildFieldLayout() {
             const float targetX = (isBlue ? 0.f : d::kFieldLengthM) + inward * 0.08f;
             vis.push_back(makeBoxVisual(pfx + "high_target_hood_" + std::to_string(c),
                                         {(isBlue ? -0.18f : d::kFieldLengthM + 0.18f), highYs[c], 2.31f},
-                                        {0.56f, 1.22f, 0.66f}, color));
+                                        {0.56f, 1.22f, 0.58f}, color));
             vis.push_back(makeBoxVisual(pfx + "high_target_" + std::to_string(c),
                                         {targetX, highYs[c], d::kHighTargetCenterZM},
                                         {0.16f, d::kHighTargetWidthM, d::kHighTargetMaxZM - d::kHighTargetMinZM},
