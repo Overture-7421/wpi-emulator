@@ -34,6 +34,7 @@ public class Robot extends TimedRobot {
 
     private boolean isRed = false;
     private int autoStep = 0;
+    private int autoSettleTicks = 0;
     private int teleopStep = 0;
     private int endgameStep = 0;
     private double stepTimerS = 0.0;
@@ -75,12 +76,22 @@ public class Robot extends TimedRobot {
     public void autonomousInit() {
         syncStartPose();
         autoStep = 0;
+        autoSettleTicks = 0;
         stepTimerS = 0.0;
     }
 
     @Override
     public void autonomousPeriodic() {
         plankArmMotor.setThrottle(0.0);
+        // Wait 15 ticks (0.3 s) so Pigeon2 receives the true post-reset spawn yaw before locking odometry
+        if (autoSettleTicks < 15) {
+            ++autoSettleTicks;
+            syncStartPose();
+            holdStopped();
+            intakeMotor.setThrottle(0.0);
+            vaultLauncherMotor.setThrottle(0.0);
+            return;
+        }
         switch (autoStep) {
             case 0 -> {
                 intakeMotor.setThrottle(0.0);

@@ -578,6 +578,13 @@ void Game2027State::stepZonesAndRobots(sdk::SimContext& ctx, double dtSeconds, c
                 if (id != 0 && !pieces_.empty()) {
                     pieces_.back().ghostRemainingS = lp.shotGhostS;
                     pieces_.back().shooterRobot = r.id;
+                    char buf[192];
+                    std::snprintf(buf, sizeof(buf),
+                                  "SHOT alliance=%s pos=(%.2f,%.2f) yawDeg=%.1f vel=(%.2f,%.2f,%.2f)",
+                                  rs.alliance == Alliance::Red ? "RED" : "BLUE", chassisPose.position.x,
+                                  chassisPose.position.y, chassisPose.rotation.yaw() * 180.0 / sdk::kPi, launchVel.x,
+                                  launchVel.y, launchVel.z);
+                    ctx.logger().log(sdk::LogLevel::Info, "game_2027", buf);
                 }
                 rs.launchCooldownS = lp.fireRateHz > 0.0 ? (1.0 / lp.fireRateHz) : 0.25;
             }
