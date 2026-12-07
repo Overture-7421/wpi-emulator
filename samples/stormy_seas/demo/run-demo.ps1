@@ -23,6 +23,17 @@ if (-not (Test-Path $AppExe)) {
     throw "wpiemu_app.exe not found. Pass -AppExe <path> or build the emulator first."
 }
 
+if ([string]::IsNullOrWhiteSpace($env:WPIEMU_EXTENSION)) {
+    $extCandidates = @(
+        (Join-Path $RepoRoot "build\season-2027-alpha8\bin\Release\halsim_wpiemu.dll"),
+        (Join-Path (Split-Path $AppExe -Parent) "extensions\2027\halsim_wpiemu.dll"),
+        (Join-Path (Split-Path (Split-Path $AppExe -Parent) -Parent) "extensions\2027\halsim_wpiemu.dll")
+    )
+    foreach ($ec in $extCandidates) {
+        if (Test-Path $ec) { $env:WPIEMU_EXTENSION = $ec; break }
+    }
+}
+
 $m2Jar = Join-Path $env:USERPROFILE ".m2\repository\com\overture\lib\OvertureLib-java\2027.0.0-v5\OvertureLib-java-2027.0.0-v5.jar"
 if (-not (Test-Path $m2Jar)) {
     Write-Warning "OvertureLib 2027.0.0-v5 not found in mavenLocal ($m2Jar). Publish it first from overturelib (2027-Migration)."
