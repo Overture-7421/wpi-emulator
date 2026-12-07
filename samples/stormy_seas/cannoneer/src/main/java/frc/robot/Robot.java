@@ -1,14 +1,20 @@
 package frc.robot;
 
 import com.overture.lib.robots.OvertureLoop;
+import com.overture.lib.subsystems.vision.CameraConfig;
+import com.overture.lib.subsystems.vision.OverVision;
+import java.util.List;
 import org.wpilib.drivers.motor.PWMSparkMax;
 import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.framework.TimedRobot;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Rotation3d;
+import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.util.Units;
 import org.wpilib.system.Timer;
 
 /**
@@ -27,6 +33,20 @@ public class Robot extends TimedRobot {
     private static final double kFieldWidthM = 8.00;
 
     private final Chassis chassis = new Chassis();
+    @SuppressWarnings("unused")
+    private final OverVision vision = new OverVision(
+            StormySeasField.layout(),
+            chassis,
+            new OverVision.Defaults(),
+            List.of(
+                    CameraConfig.photon(
+                            "photon_left",
+                            new Transform3d(0.28, 0.20, 0.35,
+                                    new Rotation3d(0.0, Units.degreesToRadians(-15.0), Units.degreesToRadians(15.0)))),
+                    CameraConfig.photon(
+                            "photon_right",
+                            new Transform3d(0.28, -0.20, 0.35,
+                                    new Rotation3d(0.0, Units.degreesToRadians(-15.0), Units.degreesToRadians(-15.0))))));
     private final PWMSparkMax intakeMotor = new PWMSparkMax(0);
     private final PWMSparkMax launcherMotor = new PWMSparkMax(1);
     private final PWMSparkMax plankArmMotor = new PWMSparkMax(2);

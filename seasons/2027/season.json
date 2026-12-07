@@ -12,8 +12,8 @@
   "vendors": {
     "photonvision": {
       "schema": "photon-ns",
-      "defaultVersion": "dev-v2027.0.0-alpha-2-86-gda55d785",
-      "verified": ["dev-v2027.0.0-alpha-2-86-gda55d785"]
+      "defaultVersion": "dev-v2027.0.0-alpha-2-90-g36248706",
+      "verified": ["dev-v2027.0.0-alpha-2-86-gda55d785", "dev-v2027.0.0-alpha-2-90-g36248706"]
     }
   },
   "game": { "plugin": "game_2027" },

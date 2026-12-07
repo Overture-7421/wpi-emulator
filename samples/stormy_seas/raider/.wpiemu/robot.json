@@ -805,7 +805,66 @@
       }
     }
   ],
-  "cameras": [],
+  "cameras": [
+    {
+      "id": "limelight-left",
+      "label": "limelight-left",
+      "name": "limelight-left",
+      "kind": "limelight",
+      "attachment": {
+        "parentMechanismId": "chassis",
+        "parentLink": "root"
+      },
+      "pose": {
+        "position": {
+          "x": 0.28,
+          "y": 0.2,
+          "z": 0.35
+        },
+        "rotation": {
+          "x": 0.01703708685546585,
+          "y": -0.12940952255126037,
+          "z": 0.12940952255126037,
+          "w": 0.9829629131445341
+        }
+      },
+      "hFovDeg": 80.0,
+      "vFovDeg": 55.0,
+      "maxRangeM": 6.5,
+      "maxIncidenceDeg": 75.0,
+      "fps": 30.0,
+      "latencyMs": 30.0
+    },
+    {
+      "id": "limelight-right",
+      "label": "limelight-right",
+      "name": "limelight-right",
+      "kind": "limelight",
+      "attachment": {
+        "parentMechanismId": "chassis",
+        "parentLink": "root"
+      },
+      "pose": {
+        "position": {
+          "x": 0.28,
+          "y": -0.2,
+          "z": 0.35
+        },
+        "rotation": {
+          "x": -0.01703708685546585,
+          "y": -0.12940952255126037,
+          "z": -0.12940952255126037,
+          "w": 0.9829629131445341
+        }
+      },
+      "hFovDeg": 80.0,
+      "vFovDeg": 55.0,
+      "maxRangeM": 6.5,
+      "maxIncidenceDeg": 75.0,
+      "fps": 30.0,
+      "latencyMs": 30.0
+    }
+  ],
   "sensors": [],
   "startPositions": [
     {
