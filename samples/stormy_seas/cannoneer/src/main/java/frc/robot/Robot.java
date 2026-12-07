@@ -100,9 +100,10 @@ public class Robot extends TimedRobot {
                 }
             }
             case 2 -> {
+                // Step 2: Drive beside East railing Boulder row and intake
                 launcherMotor.setThrottle(0.0);
                 intakeMotor.setThrottle(0.95);
-                if (driveTo(mirrorIfRed(5.15, 5.10, 0.0), 0.18, 0.15)) {
+                if (driveTo(mirrorIfRed(5.45, 5.10, 0.0), 0.18, 0.15)) {
                     stepTimerS += 0.02;
                     if (stepTimerS >= 1.2) {
                         autoStep = 3;
@@ -158,7 +159,7 @@ public class Robot extends TimedRobot {
             case 1 -> {
                 launcherMotor.setThrottle(0.0);
                 intakeMotor.setThrottle(0.95);
-                if (driveTo(mirrorIfRed(5.15, 4.30, 0.0), 0.20, 0.15)) {
+                if (driveTo(mirrorIfRed(5.45, 4.30, 0.0), 0.20, 0.15)) {
                     stepTimerS += 0.02;
                     if (stepTimerS >= 1.2) {
                         teleopStep = 2;
@@ -187,7 +188,7 @@ public class Robot extends TimedRobot {
             case 4 -> {
                 launcherMotor.setThrottle(0.0);
                 intakeMotor.setThrottle(0.95);
-                if (driveTo(mirrorIfRed(5.15, 3.00, 0.0), 0.20, 0.15)) {
+                if (driveTo(mirrorIfRed(5.45, 3.00, 0.0), 0.20, 0.15)) {
                     stepTimerS += 0.02;
                     if (stepTimerS >= 1.2) {
                         teleopStep = 5;

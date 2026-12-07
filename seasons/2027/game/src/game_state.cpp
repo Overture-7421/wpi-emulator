@@ -198,19 +198,23 @@ void Game2027State::removePieceByIndex(std::size_t idx) {
 }
 
 void Game2027State::spawnInitialPieces() {
-    // 44 Boulders in field (22 per side: 2 non-overlapping rows of 11 along West and East enclosure edges,
-    // >= 0.30 m spacing > 0.2794 m diameter so they rest stably on carpet without exploding off the rails).
-    const float boulderZ = d::kBoulderRadiusM + 0.002f;
-    const float westXs[2] = {d::kEnclosureMinXM - 0.35f, d::kEnclosureMinXM - 0.70f};
-    const float eastXs[2] = {d::kEnclosureMaxXM + 0.35f, d::kEnclosureMaxXM + 0.70f};
-    for (int row = 0; row < 2; ++row) {
-        for (int i = 0; i < 11; ++i) {
-            const float by = 2.35f + static_cast<float>(i) * 0.33f;  // 2.35 .. 5.65 m (0.33 m > 0.2794 m diameter)
-            spawnPiece(PieceKind::Boulder, Alliance::Blue, {westXs[row], by, boulderZ}, {}, Quat::identity(), false,
-                       true);
-            spawnPiece(PieceKind::Boulder, Alliance::Red, {eastXs[row], by, boulderZ}, {}, Quat::identity(), false,
-                       true);
-        }
+    // 44 Boulders sitting cleanly on top of all 4 Plank Enclosure railings (11 per rail,
+    // >= 0.33 m center-to-center spacing > 0.2794 m diameter so zero overlap and zero roll-off).
+    const float boulderZ = d::kEnclosureBarHeightM + d::kBoulderRadiusM + 0.001f;
+    const float westX = d::kEnclosureMinXM + d::kEnclosureBarWidthM * 0.5f;
+    const float eastX = d::kEnclosureMaxXM - d::kEnclosureBarWidthM * 0.5f;
+    const float southY = d::kEnclosureMinYM + d::kEnclosureBarWidthM * 0.5f;
+    const float northY = d::kEnclosureMaxYM - d::kEnclosureBarWidthM * 0.5f;
+    for (int i = 0; i < 11; ++i) {
+        const float by = 2.40f + static_cast<float>(i) * 0.32f;  // 2.40 .. 5.60 m (0.32 m > 0.2794 m)
+        spawnPiece(PieceKind::Boulder, Alliance::Blue, {westX, by, boulderZ}, {}, Quat::identity(), false, true);
+        spawnPiece(PieceKind::Boulder, Alliance::Red, {eastX, by, boulderZ}, {}, Quat::identity(), false, true);
+    }
+    for (int i = 0; i < 11; ++i) {
+        const float bx = 6.27f + static_cast<float>(i) * 0.40f;  // 6.27 .. 10.27 m (0.40 m > 0.2794 m)
+        const Alliance side = bx < d::kHalfLengthM ? Alliance::Blue : Alliance::Red;
+        spawnPiece(PieceKind::Boulder, side, {bx, southY, boulderZ}, {}, Quat::identity(), false, true);
+        spawnPiece(PieceKind::Boulder, side, {bx, northY, boulderZ}, {}, Quat::identity(), false, true);
     }
 
     // 64 Gold Doubloons (32 per side: 2 clusters x 4 cols x 2 rows x 2-high stacks)

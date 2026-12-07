@@ -178,6 +178,16 @@ TEST_CASE("game_2027 real Box3D field build, repeated reset, Plank press/tilt, 2
     CHECK(state.plankAngleRad() == doctest::Approx(0.0));
     CHECK_FALSE(state.diamondsUnlocked());
 
+    // Verify all 44 Boulders stay seated on top of the enclosure railings (none fall off on spawn)
+    for (int i = 0; i < 100; ++i) world->step(0.005f);
+    std::vector<ReplicatedEntity> settled;
+    state.exportEntities(settled);
+    int bouldersOnRail = 0;
+    for (const ReplicatedEntity& e : settled) {
+        if (e.group == 0 && e.position.z > 0.25f) ++bouldersOnRail;
+    }
+    CHECK(bouldersOnRail == 44);
+
     // Enter AUTO: Plank remains locked level even with press zone near deck end
     env.driverStation.enabled = true;
     env.driverStation.mode = proto::RobotMode::Autonomous;

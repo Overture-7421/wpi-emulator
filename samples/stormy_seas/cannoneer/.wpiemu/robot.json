@@ -516,9 +516,9 @@
           "device": {
             "family": "hal",
             "type": "pwm",
-            "id": -1,
+            "id": 0,
             "bus": "rio",
-            "channel": 0
+            "channel": -1
           }
         }
       ]
@@ -579,9 +579,9 @@
           "device": {
             "family": "hal",
             "type": "pwm",
-            "id": -1,
+            "id": 1,
             "bus": "rio",
-            "channel": 1
+            "channel": -1
           }
         }
       ]
@@ -642,9 +642,9 @@
           "device": {
             "family": "hal",
             "type": "pwm",
-            "id": -1,
+            "id": 2,
             "bus": "rio",
-            "channel": 2
+            "channel": -1
           }
         }
       ]
@@ -676,7 +676,7 @@
         "position": {
           "x": 0.48,
           "y": 0.0,
-          "z": 0.2
+          "z": 0.28
         },
         "rotation": {
           "x": 0.0,
@@ -688,7 +688,7 @@
       "sizeM": {
         "x": 0.5,
         "y": 0.72,
-        "z": 0.45
+        "z": 0.55
       },
       "properties": {
         "pieceType": "boulder",

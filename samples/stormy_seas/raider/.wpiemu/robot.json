@@ -516,9 +516,9 @@
           "device": {
             "family": "hal",
             "type": "pwm",
-            "id": -1,
+            "id": 0,
             "bus": "rio",
-            "channel": 0
+            "channel": -1
           }
         }
       ]
@@ -579,9 +579,9 @@
           "device": {
             "family": "hal",
             "type": "pwm",
-            "id": -1,
+            "id": 1,
             "bus": "rio",
-            "channel": 1
+            "channel": -1
           }
         }
       ]
@@ -642,9 +642,9 @@
           "device": {
             "family": "hal",
             "type": "pwm",
-            "id": -1,
+            "id": 2,
             "bus": "rio",
-            "channel": 2
+            "channel": -1
           }
         }
       ]
