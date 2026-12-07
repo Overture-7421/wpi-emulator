@@ -700,9 +700,9 @@
         "conditions": [
           {
             "mechanism": "intake",
-            "value": "velocity",
+            "value": "voltage",
             "op": "above",
-            "threshold": 5.0,
+            "threshold": 6.0,
             "tolerance": 0.1,
             "absolute": true
           }
@@ -752,9 +752,9 @@
         "conditions": [
           {
             "mechanism": "launcher",
-            "value": "velocity",
+            "value": "voltage",
             "op": "above",
-            "threshold": 5.0,
+            "threshold": 6.0,
             "tolerance": 0.1,
             "absolute": true
           }
@@ -795,9 +795,9 @@
         "conditions": [
           {
             "mechanism": "plank_arm",
-            "value": "velocity",
+            "value": "voltage",
             "op": "above",
-            "threshold": 2.0,
+            "threshold": 6.0,
             "tolerance": 0.1,
             "absolute": true
           }
