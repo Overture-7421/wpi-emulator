@@ -483,7 +483,7 @@
       },
       "geometry": [],
       "properties": {
-        "motion": "roller",
+        "motion": "rotary",
         "motorModel": "neo",
         "gearRatio": 3.0,
         "motorCount": 1,
@@ -546,7 +546,7 @@
       },
       "geometry": [],
       "properties": {
-        "motion": "roller",
+        "motion": "rotary",
         "motorModel": "kraken_x60",
         "gearRatio": 1.0,
         "motorCount": 1,
@@ -609,7 +609,7 @@
       },
       "geometry": [],
       "properties": {
-        "motion": "roller",
+        "motion": "rotary",
         "motorModel": "neo",
         "gearRatio": 10.0,
         "motorCount": 1,
