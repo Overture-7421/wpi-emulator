@@ -65,7 +65,20 @@ TEST_CASE("built-in plugins aggregate through the seam") {
     const IGameModule* g = registry.findByYear(2026);
     REQUIRE(g != nullptr);
     CHECK(g->metadata().id == "game_2026");
+    REQUIRE(g->matchTiming().has_value());
+    CHECK(g->matchTiming()->autoS == doctest::Approx(20.0));
+    CHECK(g->matchTiming()->gapS == doctest::Approx(3.0));
+    CHECK(g->matchTiming()->teleopTotalS() == doctest::Approx(140.0));
+    CHECK(g->matchTiming()->endgameS == doctest::Approx(30.0));
     CHECK(registry.find("_template") == nullptr);  // the template is never built in
+}
+
+TEST_CASE("MatchTiming validates finite nonnegative durations") {
+    CHECK(kDefaultMatchTiming.validate().ok());
+    CHECK(MatchTiming{20.0, 3.0, 100.0, 60.0}.teleopTotalS() == doctest::Approx(160.0));
+    CHECK_FALSE(MatchTiming{0.0, 3.0, 100.0, 60.0}.validate().ok());
+    CHECK_FALSE(MatchTiming{20.0, -1.0, 100.0, 60.0}.validate().ok());
+    CHECK_FALSE(MatchTiming{20.0, 3.0, 0.0, 0.0}.validate().ok());
 }
 
 TEST_CASE("template and game_2026 stubs implement the whole contract") {

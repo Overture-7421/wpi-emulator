@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "wpiemu/sdk/core/units.h"
+#include "wpiemu/sdk/game/match_timing.h"
 #include "wpiemu/sdk/game/sound_cue.h"
 #include "wpiemu/sdk/ipc/driver_station.h"
 #include "wpiemu/sdk/telemetry/snapshot.h"
@@ -54,6 +55,10 @@ struct MatchTimelineConfig {
     double autoSeconds = 20.0;
     double gapSeconds = 3.0;
     double teleopSeconds = 140.0;
+
+    static MatchTimelineConfig fromTiming(const sdk::MatchTiming& timing, double countdownSeconds = 3.0) {
+        return {countdownSeconds, timing.autoS, timing.gapS, timing.teleopTotalS()};
+    }
 };
 
 class MatchController {

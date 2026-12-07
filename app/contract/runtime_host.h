@@ -121,6 +121,7 @@ struct HostScene {
     std::vector<sdk::GameValueInfo> gameValues;           // the game module's contributeGameValues() (labels/units for sensor sources)
     std::vector<sdk::SoundCueInfo> soundCues;             // the game module's contributeSoundCues() (the plugin's own cues)
     sdk::AprilTagLayout tags;                             // the game module's aprilTagLayout()
+    std::optional<sdk::MatchTiming> matchTiming;          // the game module's matchTiming() (nullopt = generic defaults)
     QString gameName;
     QString gameId;                                       // the game module's plugin id; its sound files are plugins/<gameId>/assets/sfx
     QString projectPath;                                  // empty = no project; a different path means a project switch
@@ -150,6 +151,7 @@ inline HostScene makeHostScene(const HostProject& project) {
         scene.gameValues = game->contributeGameValues();
         scene.soundCues = game->contributeSoundCues();
         scene.tags = game->aprilTagLayout();
+        scene.matchTiming = game->matchTiming();
         scene.gameName = QString::fromStdString(game->metadata().displayName);
         scene.gameId = QString::fromStdString(game->metadata().id);
     } else {

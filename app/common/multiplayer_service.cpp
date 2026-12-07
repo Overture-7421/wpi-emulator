@@ -196,6 +196,13 @@ sdk::Status MultiplayerPanelModel::startHosting(const QString& displayName, bool
     opts.hostStartPose = hostStartPose;
     opts.hostRobotConfig = robotConfig;
     opts.gamePluginId = gamePluginId.toStdString();
+    if (!opts.gamePluginId.empty()) {
+        if (const sdk::IGameModule* mod = services_.plugins().find(opts.gamePluginId)) {
+            if (const auto timing = mod->matchTiming()) {
+                opts.timeline = core::match::MatchTimelineConfig::fromTiming(*timing);
+            }
+        }
+    }
     opts.spectatorsEnabled = spectatorsEnabled;
     opts.useRelay = useRelay;
     const QString effectiveHost = relayHost.trimmed().isEmpty() ? configuredRelayHost() : relayHost.trimmed();

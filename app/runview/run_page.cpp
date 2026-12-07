@@ -862,6 +862,7 @@ void RunPage::onSceneChanged() {
     lastPolledSnapshot_.reset();
     hasPolledSnapshot_ = false;
     const HostScene info = host_.scene();
+    ds_.setSeasonTiming(info.matchTiming, info.gameId);
     applyProjectDefaults(info);
     startPositions_ = info.config ? info.config->startPositions : std::vector<sdk::StartPosition>{};
     scene_.setSceneInfo(info);

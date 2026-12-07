@@ -1,0 +1,39 @@
+plugins {
+    id "java"
+    id "application"
+    id "org.wpilib.GradleRIO" version "2027.0.0-alpha-8"
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
+}
+
+def overtureLibVersion = project.findProperty('overtureLibVersion') ?: '2027.0.0-v5'
+
+repositories {
+    mavenLocal()
+    mavenCentral()
+}
+
+application.mainClass = "frc.robot.Main"
+wpi.java.runSimWithDebugJni = false
+
+dependencies {
+    annotationProcessor wpi.java.deps.wpilibAnnotations()
+    implementation wpi.java.deps.wpilib()
+    implementation wpi.java.vendor.java()
+    implementation("com.overture.lib:OvertureLib-java:${overtureLibVersion}") {
+        transitive = false
+    }
+    implementation "com.fasterxml.jackson.core:jackson-databind:2.19.2"
+
+    nativeDebug wpi.java.deps.wpilibJniDebug(wpi.platforms.desktop)
+    nativeDebug wpi.java.vendor.jniDebug(wpi.platforms.desktop)
+    nativeRelease wpi.java.deps.wpilibJniRelease(wpi.platforms.desktop)
+    nativeRelease wpi.java.vendor.jniRelease(wpi.platforms.desktop)
+    simulationDebug wpi.sim.enableDebug()
+    simulationRelease wpi.sim.enableRelease()
+}
+
+wpi.java.configureApplication(application)

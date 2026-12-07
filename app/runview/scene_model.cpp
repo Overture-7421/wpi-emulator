@@ -17,19 +17,36 @@ using ui::toQt;
 // ---- EntityInstancing --------------------------------------------------------------------------
 EntityInstancing::EntityInstancing(QObject* parent) : QQuick3DInstancing(nullptr) { setParent(parent); }
 
-void EntityInstancing::setPositions(const std::vector<sdk::Vec3>& positions) {
-    if (positions.size() == lastPositions_.size() &&
-        std::equal(positions.begin(), positions.end(), lastPositions_.begin(), [](const sdk::Vec3& a, const sdk::Vec3& b) {
-            return a.x == b.x && a.y == b.y && a.z == b.z;
-        })) {
-        return;
-    }
+void EntityInstancing::setInstances(const std::vector<sdk::Vec3>& positions,
+                                    const std::vector<sdk::Quat>& orientations) {
+    const bool hasRot = orientations.size() == positions.size() && !orientations.empty();
+    const bool posEqual = positions.size() == lastPositions_.size() &&
+                          std::equal(positions.begin(), positions.end(), lastPositions_.begin(),
+                                     [](const sdk::Vec3& a, const sdk::Vec3& b) {
+                                         return a.x == b.x && a.y == b.y && a.z == b.z;
+                                     });
+    const bool rotEqual =
+        (!hasRot && lastOrientations_.empty()) ||
+        (hasRot && orientations.size() == lastOrientations_.size() &&
+         std::equal(orientations.begin(), orientations.end(), lastOrientations_.begin(),
+                    [](const sdk::Quat& a, const sdk::Quat& b) {
+                        return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
+                    }));
+    if (posEqual && rotEqual) return;
     lastPositions_ = positions;
+    if (hasRot) lastOrientations_ = orientations;
+    else lastOrientations_.clear();
     const auto entrySize = static_cast<qsizetype>(sizeof(InstanceTableEntry));
     buffer_.resize(entrySize * static_cast<qsizetype>(positions.size()));
     auto* out = reinterpret_cast<InstanceTableEntry*>(buffer_.data());
-    for (std::size_t i = 0; i < positions.size(); ++i)
-        out[i] = calculateTableEntry(toQt(positions[i]), QVector3D(1, 1, 1), QVector3D(0, 0, 0), Qt::white);
+    for (std::size_t i = 0; i < positions.size(); ++i) {
+        if (hasRot) {
+            out[i] = calculateTableEntryFromQuaternion(toQt(positions[i]), QVector3D(1, 1, 1),
+                                                       toQt(orientations[i]), Qt::white);
+        } else {
+            out[i] = calculateTableEntry(toQt(positions[i]), QVector3D(1, 1, 1), QVector3D(0, 0, 0), Qt::white);
+        }
+    }
     count_ = static_cast<int>(positions.size());
     markDirty();
 }
@@ -215,7 +232,7 @@ void EntityGroupModel::update(std::span<const sdk::EntityGroupSample> groups) {
             const QModelIndex idx = index(static_cast<int>(i));
             emit dataChanged(idx, idx, {ScaleRole, ColorRole});
         }
-        g.instancing->setPositions(groups[i].positions);
+        g.instancing->setInstances(groups[i].positions, groups[i].orientations);
     }
 }
 

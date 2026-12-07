@@ -220,6 +220,8 @@ struct EntitySpawnWire {
     std::uint8_t group = 0;
     Vec3 position;
     Vec3 velocity;
+    bool hasOrientation = false;
+    Quat orientation;
 };
 
 // Reliable-ordered dynamic game-piece lifecycle updates (zero dropped despawns / phantom entities).
@@ -321,6 +323,8 @@ struct EntityStateWire {
     bool sleeping = false;
     Vec3 position;
     Vec3 velocity;
+    bool hasOrientation = false;
+    Quat orientation;
 };
 
 // 50 Hz unreliable motion updates + guaranteed sleeping-entity sweep.

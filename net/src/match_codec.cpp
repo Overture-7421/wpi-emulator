@@ -297,6 +297,7 @@ void writeEntityGroupDesc(Writer& w, const ReplicatedEntityGroupDesc& g) {
     w.f32(g.halfExtentsM.z);
     w.str(g.color, 24, "group.color");
     w.f32(g.floorMinZM);
+    w.flag(g.oriented);
 }
 
 ReplicatedEntityGroupDesc readEntityGroupDesc(Reader& r) {
@@ -310,6 +311,7 @@ ReplicatedEntityGroupDesc readEntityGroupDesc(Reader& r) {
     g.halfExtentsM.z = r.f32();
     g.color = r.str(24, "group.color");
     g.floorMinZM = r.f32();
+    g.oriented = r.flag();
     return g;
 }
 
@@ -462,8 +464,10 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 for (const EntitySpawnWire& sp : m.spawns) {
                     w.u16(static_cast<std::uint16_t>(sp.id));
                     w.u8(sp.group);
+                    w.flag(sp.hasOrientation);
                     w.quantPos(sp.position);
                     w.quantVel(sp.velocity);
+                    if (sp.hasOrientation) w.quantQuat(sp.orientation);
                 }
                 w.u16(static_cast<std::uint16_t>(m.despawnedIds.size()));
                 for (std::uint32_t id : m.despawnedIds) w.u16(static_cast<std::uint16_t>(id));
@@ -574,9 +578,11 @@ Status encodeMatchMessage(const MatchMessage& msg, std::vector<std::byte>& out) 
                 for (const EntityStateWire& e : m.entities) {
                     w.u16(static_cast<std::uint16_t>(e.id));
                     w.u8(e.group);
-                    w.flag(e.sleeping);
+                    const std::uint8_t flags = (e.sleeping ? 1u : 0u) | (e.hasOrientation ? 2u : 0u);
+                    w.u8(flags);
                     w.quantPos(e.position);
                     w.quantVel(e.velocity);
+                    if (e.hasOrientation) w.quantQuat(e.orientation);
                 }
             }
         },
@@ -775,8 +781,10 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
                 EntitySpawnWire sp;
                 sp.id = r.u16();
                 sp.group = r.u8();
+                sp.hasOrientation = r.flag();
                 sp.position = r.quantPos();
                 sp.velocity = r.quantVel();
+                if (sp.hasOrientation) sp.orientation = r.quantQuat();
                 m.spawns.push_back(sp);
             }
             const std::uint16_t nd = r.u16();
@@ -925,9 +933,12 @@ Result<MatchMessage> decodeMatchMessage(std::span<const std::byte> bytes) {
                 EntityStateWire e;
                 e.id = r.u16();
                 e.group = r.u8();
-                e.sleeping = r.flag();
+                const std::uint8_t flags = r.u8();
+                e.sleeping = (flags & 1u) != 0;
+                e.hasOrientation = (flags & 2u) != 0;
                 e.position = r.quantPos();
                 e.velocity = r.quantVel();
+                if (e.hasOrientation) e.orientation = r.quantQuat();
                 m.entities.push_back(e);
             }
             result = std::move(m);

@@ -70,6 +70,10 @@ public:
         return {dim::kFieldLengthM, dim::kFieldWidthM, sdk::FieldSymmetry::Rotational};
     }
 
+    std::optional<sdk::MatchTiming> matchTiming() const override {
+        return sdk::MatchTiming{20.0, 3.0, 110.0, 30.0};
+    }
+
     // 2026 REBUILT rule G303: bumpers must overlap the alliance's ROBOT STARTING LINE and must not
     // contact the BUMP, HUB, TRENCH supports, or field perimeter.
     sdk::Status validateStartPose(sdk::Alliance alliance, const sdk::RobotStartPose& pose,

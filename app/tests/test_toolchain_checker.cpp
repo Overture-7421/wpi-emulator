@@ -156,12 +156,12 @@ TEST_CASE("gradle wrapper and wpilib install checks") {
 
     const ToolchainChecker c = f.checker();
     CHECK(c.defaultWpilibHome(2026) == QStringLiteral("C:/Users/Public/wpilib/2026"));
-    CHECK(c.defaultWpilibHome(2027) == QStringLiteral("C:/Users/Public/wpilib/2027_alpha7"));
+    CHECK(c.defaultWpilibHome(2027) == QStringLiteral("C:/Users/Public/wpilib/2027_alpha8"));
     CHECK(c.checkWpilibInstall(inputFor(QStringLiteral("java"), 2026)).status == CheckStatus::Warning);
     f.probe.dirs.insert(QStringLiteral("C:/Users/Public/wpilib/2026"));
     CHECK(c.checkWpilibInstall(inputFor(QStringLiteral("java"), 2026)).status == CheckStatus::Ok);
-    f.probe.dirs.insert(QStringLiteral("C:/Users/Public/wpilib/2027_alpha7"));
-    CHECK(c.findWpilibHome(inputFor(QStringLiteral("java"), 2027)) == QStringLiteral("C:/Users/Public/wpilib/2027_alpha7"));
+    f.probe.dirs.insert(QStringLiteral("C:/Users/Public/wpilib/2027_alpha8"));
+    CHECK(c.findWpilibHome(inputFor(QStringLiteral("java"), 2027)) == QStringLiteral("C:/Users/Public/wpilib/2027_alpha8"));
     CHECK(c.checkWpilibInstall(inputFor(QStringLiteral("java"), 2027)).status == CheckStatus::Ok);
 }
 
@@ -363,8 +363,8 @@ TEST_CASE("jdk order: another installed season's JDK is a validated fallback; th
     Fixture f;
     f.probe.dirs.insert(QStringLiteral("/home/user/wpilib/2025"));
     f.probe.addJava(QStringLiteral("/home/user/wpilib/2025/jdk/bin/java"), kJava17);
-    f.probe.dirs.insert(QStringLiteral("/home/user/wpilib/2027_alpha7"));
-    f.probe.addJava(QStringLiteral("/home/user/wpilib/2027_alpha7/jdk/bin/java"), kJava25);   // too new: passed over
+    f.probe.dirs.insert(QStringLiteral("/home/user/wpilib/2027_alpha8"));
+    f.probe.addJava(QStringLiteral("/home/user/wpilib/2027_alpha8/jdk/bin/java"), kJava25);   // too new: passed over
     ToolchainInput in = inputFor(QStringLiteral("java"), 2026);
     in.managedJdkHome = QStringLiteral("/managed");
     f.probe.addJava(QStringLiteral("/managed/bin/java"), kJava17);

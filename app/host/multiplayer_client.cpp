@@ -800,6 +800,7 @@ void MultiplayerClient::appendInterpolatedEntityGroupsLocked(SimTimeUs renderHos
     // Group dynamically by ReplicatedEntity::group using game-provided ReplicatedEntityGroupDesc metadata
     // so ANY future game plugin (spheres, boxes, multiple piece kinds) renders automatically!
     std::map<std::uint8_t, std::size_t> groupToIndex;
+    std::map<std::uint8_t, bool> groupOriented;
     for (const ReplicatedEntityGroupDesc& desc : entityGroups_) {
         EntityGroupSample s;
         s.group = desc.name.empty() ? ("group_" + std::to_string(desc.group)) : desc.name;
@@ -808,6 +809,7 @@ void MultiplayerClient::appendInterpolatedEntityGroupsLocked(SimTimeUs renderHos
         s.halfExtentsM = desc.halfExtentsM;
         s.color = desc.color.empty() ? "#ffd000" : desc.color;
         groupToIndex[desc.group] = out.entityGroups.size();
+        groupOriented[desc.group] = desc.oriented;
         out.entityGroups.push_back(std::move(s));
     }
     for (const ReplicatedEntity& e : ents) {
@@ -819,12 +821,14 @@ void MultiplayerClient::appendInterpolatedEntityGroupsLocked(SimTimeUs renderHos
             s.radiusM = 0.075f;
             s.color = "#ffd000";
             groupToIndex[e.group] = out.entityGroups.size();
+            groupOriented[e.group] = false;
             out.entityGroups.push_back(std::move(s));
             it = groupToIndex.find(e.group);
         }
         EntityGroupSample& g = out.entityGroups[it->second];
         g.positions.push_back(e.position);
         g.entityIds.push_back(e.id);
+        if (groupOriented[e.group]) g.orientations.push_back(e.orientation);
     }
 }
 

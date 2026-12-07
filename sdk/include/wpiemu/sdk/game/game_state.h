@@ -25,6 +25,7 @@ struct ReplicatedEntity {
     Vec3 position;               // world frame, metres
     Vec3 velocity;               // world frame, m/s
     bool sleeping = false;
+    Quat orientation;            // world frame, unit quaternion (identity for unoriented groups)
 };
 
 // Visual & ballistic metadata for one replicated game-piece group so clients and spectators
@@ -37,6 +38,7 @@ struct ReplicatedEntityGroupDesc {
     Vec3 halfExtentsM{0.1f, 0.1f, 0.1f};
     std::string color = "#ffd000";
     float floorMinZM = 0.075f;      // resting center height above carpet for ballistic clamping
+    bool oriented = false;          // true => replicate & render per-instance 3D orientations
 };
 
 // Game entities and rules (fuel, hubs, scoring, active/inactive state...) for the loaded game

@@ -687,6 +687,50 @@ TEST_CASE("Worst-case WorldEntityChunkMsg with 60 entities fits inside kMaxRelay
     CHECK(1 + sealed.size() <= kMaxRelayPayloadBytes);
 }
 
+TEST_CASE("Oriented entities round-trip through codec, slerp in interpolator, and stay within MTU budget") {
+    BroadcastCipher bc;
+    const auto sec = InviteSecret::generate().value();
+    REQUIRE(bc.initHost(sec.roomId()).ok());
+
+    wpiemu::sdk::ReplicatedEntityGroupDesc g;
+    g.group = 1;
+    g.name = "cubes";
+    g.shape = "box";
+    g.oriented = true;
+    std::vector<wpiemu::sdk::ReplicatedEntityGroupDesc> groups{g};
+
+    SnapshotBroadcaster broadcaster;
+    broadcaster.setEntityGroupDescs(groups);
+    SnapshotInterpolator interp;
+    interp.setEntityGroupDescs(groups);
+
+    std::vector<wpiemu::sdk::ReplicatedEntity> live;
+    for (std::uint32_t i = 1; i <= 55; ++i) {
+        live.push_back({i, 1, {static_cast<float>(i) * 0.2f, 2.f, 0.2f}, {0.f, 0.f, 0.f}, false,
+                        wpiemu::sdk::Quat::fromAxisAngle({0.f, 1.f, 0.f}, 0.25f)});
+    }
+    const auto full = broadcaster.buildFullLifecycle(1'000'000, live, true);
+    interp.applyLifecycle(full);
+
+    for (auto& e : live) e.orientation = wpiemu::sdk::Quat::fromAxisAngle({0.f, 1.f, 0.f}, 0.75f);
+    const auto batch = broadcaster.buildEntityUpdates(1, 1'100'000, live);
+    REQUIRE(batch.chunks.size() >= 2);
+    for (const auto& ch : batch.chunks) {
+        std::vector<std::byte> encoded, sealed;
+        REQUIRE(encodeMatchMessage(ch, encoded).ok());
+        REQUIRE(bc.seal(encoded, sealed).ok());
+        CHECK(1 + sealed.size() <= kMaxRelayPayloadBytes);
+        auto dec = decodeMatchMessage(encoded);
+        REQUIRE(dec.ok());
+        interp.pushEntityChunk(std::get<WorldEntityChunkMsg>(dec.value()));
+    }
+
+    std::vector<wpiemu::sdk::ReplicatedEntity> sampled;
+    interp.sampleEntities(1'050'000, sampled);
+    REQUIRE(!sampled.empty());
+    CHECK(sampled[0].orientation.toEuler().pitchRad == doctest::Approx(0.5f).epsilon(0.03f));
+}
+
 TEST_CASE("HostNetLink automatically re-registers its relay room after a relay restart or missing KeepAlive echoes") {
     ManualClock clock;
     ImpairedPacketHub hub(clock);

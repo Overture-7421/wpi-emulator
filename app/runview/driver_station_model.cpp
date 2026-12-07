@@ -66,14 +66,55 @@ bool equalDsState(const sdk::proto::DsState& a, const sdk::proto::DsState& b) {
 
 DriverStationModel::DriverStationModel(QSettings* settings, QObject* parent) : QObject(parent), settings_(settings) { load(); }
 
+MatchSettings DriverStationModel::defaultMatchSettings() const {
+    if (seasonTiming_ && seasonTiming_->validate().ok()) {
+        return {
+            std::clamp(seasonTiming_->autoS, kAutoSecondsRange.min, kAutoSecondsRange.max),
+            std::clamp(seasonTiming_->gapS, kGapSecondsRange.min, kGapSecondsRange.max),
+            std::clamp(seasonTiming_->teleopTotalS(), kTeleopSecondsRange.min, kTeleopSecondsRange.max),
+            std::max(0.0, seasonTiming_->endgameS),
+        };
+    }
+    return {sdk::kDefaultMatchTiming.autoS, sdk::kDefaultMatchTiming.gapS,
+            sdk::kDefaultMatchTiming.teleopTotalS(), sdk::kDefaultMatchTiming.endgameS};
+}
+
+QString DriverStationModel::timingSettingsPrefix() const {
+    if (!seasonKey_.isEmpty()) return QStringLiteral("runview/ds/season/%1/").arg(seasonKey_);
+    return QStringLiteral("runview/ds/");
+}
+
+void DriverStationModel::loadMatchSettings() {
+    const MatchSettings def = defaultMatchSettings();
+    matchSettings_ = def;
+    if (settings_ == nullptr) return;
+    const QString prefix = timingSettingsPrefix();
+    matchSettings_.autoSeconds =
+        std::clamp(settings_->value(prefix + QStringLiteral("autoSeconds"), def.autoSeconds).toDouble(),
+                   kAutoSecondsRange.min, kAutoSecondsRange.max);
+    matchSettings_.teleopSeconds =
+        std::clamp(settings_->value(prefix + QStringLiteral("teleopSeconds"), def.teleopSeconds).toDouble(),
+                   kTeleopSecondsRange.min, kTeleopSecondsRange.max);
+    matchSettings_.gapSeconds =
+        std::clamp(settings_->value(prefix + QStringLiteral("gapSeconds"), def.gapSeconds).toDouble(),
+                   kGapSecondsRange.min, kGapSecondsRange.max);
+    matchSettings_.endgameSeconds = std::clamp(def.endgameSeconds, 0.0, matchSettings_.teleopSeconds);
+}
+
+void DriverStationModel::saveMatchSettings() const {
+    if (settings_ == nullptr) return;
+    const QString prefix = timingSettingsPrefix();
+    settings_->setValue(prefix + QStringLiteral("autoSeconds"), matchSettings_.autoSeconds);
+    settings_->setValue(prefix + QStringLiteral("teleopSeconds"), matchSettings_.teleopSeconds);
+    settings_->setValue(prefix + QStringLiteral("gapSeconds"), matchSettings_.gapSeconds);
+}
+
 void DriverStationModel::load() {
     if (settings_ == nullptr) return;
     alliance_ = settings_->value(QStringLiteral("runview/ds/alliance"), 0).toInt() == 1 ? sdk::Alliance::Blue : sdk::Alliance::Red;
     station_ = std::clamp(settings_->value(QStringLiteral("runview/ds/station"), 1).toInt(), 1, 3);
     gameMessage_ = settings_->value(QStringLiteral("runview/ds/gameMessage")).toString();
-    matchSettings_.autoSeconds = std::clamp(settings_->value(QStringLiteral("runview/ds/autoSeconds"), 20.0).toDouble(), kAutoSecondsRange.min, kAutoSecondsRange.max);
-    matchSettings_.teleopSeconds = std::clamp(settings_->value(QStringLiteral("runview/ds/teleopSeconds"), 140.0).toDouble(), kTeleopSecondsRange.min, kTeleopSecondsRange.max);
-    matchSettings_.gapSeconds = std::clamp(settings_->value(QStringLiteral("runview/ds/gapSeconds"), 3.0).toDouble(), kGapSecondsRange.min, kGapSecondsRange.max);
+    loadMatchSettings();
 }
 
 void DriverStationModel::save() const {
@@ -81,9 +122,14 @@ void DriverStationModel::save() const {
     settings_->setValue(QStringLiteral("runview/ds/alliance"), alliance_ == sdk::Alliance::Blue ? 1 : 0);
     settings_->setValue(QStringLiteral("runview/ds/station"), station_);
     settings_->setValue(QStringLiteral("runview/ds/gameMessage"), gameMessage_);
-    settings_->setValue(QStringLiteral("runview/ds/autoSeconds"), matchSettings_.autoSeconds);
-    settings_->setValue(QStringLiteral("runview/ds/teleopSeconds"), matchSettings_.teleopSeconds);
-    settings_->setValue(QStringLiteral("runview/ds/gapSeconds"), matchSettings_.gapSeconds);
+    saveMatchSettings();
+}
+
+bool DriverStationModel::hasSeasonOverride() const {
+    const MatchSettings def = defaultMatchSettings();
+    return std::abs(matchSettings_.autoSeconds - def.autoSeconds) > 1e-6 ||
+           std::abs(matchSettings_.gapSeconds - def.gapSeconds) > 1e-6 ||
+           std::abs(matchSettings_.teleopSeconds - def.teleopSeconds) > 1e-6;
 }
 
 // Between Practice runs the DS sits on Autonomous, ready for the next Enable.
@@ -105,7 +151,11 @@ QString DriverStationModel::matchPhaseText() const {
     const MatchSegment* seg = match_.current();
     if (seg == nullptr) return {};
     if (!seg->enabled) return tr("Transition");
-    return seg->mode == sdk::proto::RobotMode::Autonomous ? tr("Autonomous") : tr("Teleoperated");
+    if (seg->mode == sdk::proto::RobotMode::Autonomous) return tr("Autonomous");
+    if (matchSettings_.endgameSeconds > 0.0 && match_.remainingS() <= matchSettings_.endgameSeconds) {
+        return tr("Endgame");
+    }
+    return tr("Teleoperated");
 }
 
 sdk::proto::DsState DriverStationModel::state() const {
@@ -201,8 +251,31 @@ void DriverStationModel::setGameMessage(const QString& message) {
 }
 
 void DriverStationModel::setMatchSettings(const MatchSettings& settings) {
-    matchSettings_ = settings;
-    save();
+    matchSettings_.autoSeconds = std::clamp(settings.autoSeconds, kAutoSecondsRange.min, kAutoSecondsRange.max);
+    matchSettings_.gapSeconds = std::clamp(settings.gapSeconds, kGapSecondsRange.min, kGapSecondsRange.max);
+    matchSettings_.teleopSeconds = std::clamp(settings.teleopSeconds, kTeleopSecondsRange.min, kTeleopSecondsRange.max);
+    matchSettings_.endgameSeconds = std::clamp(defaultMatchSettings().endgameSeconds, 0.0, matchSettings_.teleopSeconds);
+    saveMatchSettings();
+    emit changed();
+}
+
+void DriverStationModel::setSeasonTiming(std::optional<sdk::MatchTiming> timing, const QString& seasonKey) {
+    if (timing && !timing->validate().ok()) timing.reset();
+    if (seasonTiming_ == timing && seasonKey_ == seasonKey) return;
+    seasonTiming_ = timing;
+    seasonKey_ = seasonKey;
+    loadMatchSettings();
+    emit changed();
+}
+
+void DriverStationModel::resetToSeasonTiming() {
+    if (settings_ != nullptr) {
+        const QString prefix = timingSettingsPrefix();
+        settings_->remove(prefix + QStringLiteral("autoSeconds"));
+        settings_->remove(prefix + QStringLiteral("teleopSeconds"));
+        settings_->remove(prefix + QStringLiteral("gapSeconds"));
+    }
+    matchSettings_ = defaultMatchSettings();
     emit changed();
 }
 

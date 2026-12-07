@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "wpiemu/plugins/game_2026/plugin.h"
+#include "wpiemu/plugins/game_2027/plugin.h"
 #include "wpiemu/sdk/game/builtin_plugins.h"
 #include "wpiemu/sdk/game/plugin_registry.h"
 
@@ -17,7 +18,7 @@ Status registerBuiltinGamePlugins(GamePluginRegistry& registry) {
     };
 
     keepFirstError(plugins::game_2026::registerPlugin(registry));
-    // keepFirstError(plugins::game_2027::registerPlugin(registry));
+    keepFirstError(plugins::game_2027::registerPlugin(registry));
 
     return first;
 }

@@ -3,9 +3,9 @@
   "channel": "preview",
   "default": false,
   "wpilib": {
-    "version": "2027.0.0-alpha-7",
-    "verified": ["2027.0.0-alpha-7"],
-    "installFolder": "2027_alpha7"
+    "version": "2027.0.0-alpha-8",
+    "verified": ["2027.0.0-alpha-7", "2027.0.0-alpha-8"],
+    "installFolder": "2027_alpha8"
   },
   "platform": { "abi": "systemcore", "launch": "gradlerio-modern" },
   "toolchain": { "javaMajor": 25 },
@@ -16,13 +16,15 @@
       "verified": ["dev-v2027.0.0-alpha-2-86-gda55d785"]
     }
   },
-  "game": null,
+  "game": { "plugin": "game_2027" },
   "probes": "samples/season_2027",
   "samples": [
     "samples/season_2027/java",
     "samples/season_2027/cpp",
     "samples/season_2027/vendor_java",
     "samples/season_2027/vision_java",
-    "samples/season_2027/vision_cpp"
+    "samples/season_2027/vision_cpp",
+    "samples/stormy_seas/cannoneer",
+    "samples/stormy_seas/raider"
   ]
 }

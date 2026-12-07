@@ -143,7 +143,7 @@ struct World {
 
 TEST_CASE("a new season registers beside the built-ins without touching either") {
     World w;
-    REQUIRE(w.reg.plugins.size() == 2);
+    REQUIRE(w.reg.plugins.size() >= 2);
     REQUIRE(w.reg.plugins.findByYear(2026) != nullptr);
     REQUIRE(w.reg.plugins.findByYear(2998) != nullptr);
     CHECK(w.reg.plugins.findByYear(2026)->metadata().id == "game_2026");

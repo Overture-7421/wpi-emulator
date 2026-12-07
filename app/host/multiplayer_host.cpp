@@ -170,6 +170,7 @@ Status MultiplayerHost::init() {
     // Seed broadcaster tracking from initial live field entities so the first diff doesn't re-spawn them.
     std::vector<sdk::ReplicatedEntity> initialEntities;
     world_->exportEntities(initialEntities);
+    broadcaster_.setEntityGroupDescs(world_->replicatedEntityGroups());
     (void)broadcaster_.buildFullLifecycle(hostNetTimeUs_, initialEntities, /*syncTracking=*/true);
 
     // 3. Open UDP socket & HostNetLink

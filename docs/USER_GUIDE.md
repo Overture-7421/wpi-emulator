@@ -33,7 +33,9 @@ For example, in PowerShell:
 
 `--project <folder>` opens a project at startup. Otherwise, **Reopen the last project when the
 app starts** is enabled by default. `--demo` opens the scripted demo without launching robot
-code. `--version` prints the SDK, IPC, core, and plugin version summary; it is not the
+code. `--auto-host <port>` (with `--invite-file`, `--alliance`, `--name`, `--auto-start`,
+`--expect-players`) and `--auto-join <invite-or-file>` (with `--alliance`, `--name`, `--auto-ready`)
+automate local Direct-IP multiplayer demos. `--version` prints the SDK, IPC, core, and plugin version summary; it is not the
 product-release version. An installed copy can update itself; see [Updates](#updates).
 
 ## Set up a robot
