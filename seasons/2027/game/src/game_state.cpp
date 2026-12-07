@@ -198,24 +198,18 @@ void Game2027State::removePieceByIndex(std::size_t idx) {
 }
 
 void Game2027State::spawnInitialPieces() {
-    // 44 Boulders in field (22 per side: 18 along West/East enclosure bars + 4 along North/South bars)
-    const float boulderZ = d::kEnclosureBarHeightM + d::kBoulderRadiusM + 0.005f;
-    for (int side = 0; side < 2; ++side) {
-        const float bx = (side == 0) ? (d::kEnclosureMinXM + d::kEnclosureBarWidthM * 0.5f)
-                                     : (d::kEnclosureMaxXM - d::kEnclosureBarWidthM * 0.5f);
-        for (int i = 0; i < 18; ++i) {
-            const float frac = (static_cast<float>(i) + 0.5f) / 18.f;
-            const float by = (d::kEnclosureMinYM + 0.16f) + frac * (d::kEnclosureMaxYM - d::kEnclosureMinYM - 0.32f);
-            spawnPiece(PieceKind::Boulder, side == 0 ? Alliance::Blue : Alliance::Red, {bx, by, boulderZ}, {},
-                       Quat::identity(), false, true);
-        }
-    }
-    const float nsXs[4] = {6.35f, 6.95f, 9.59f, 10.19f};
-    for (float by : {d::kEnclosureMinYM + d::kEnclosureBarWidthM * 0.5f,
-                     d::kEnclosureMaxYM - d::kEnclosureBarWidthM * 0.5f}) {
-        for (float bx : nsXs) {
-            spawnPiece(PieceKind::Boulder, bx < d::kHalfLengthM ? Alliance::Blue : Alliance::Red, {bx, by, boulderZ},
-                       {}, Quat::identity(), false, true);
+    // 44 Boulders in field (22 per side: 2 non-overlapping rows of 11 along West and East enclosure edges,
+    // >= 0.30 m spacing > 0.2794 m diameter so they rest stably on carpet without exploding off the rails).
+    const float boulderZ = d::kBoulderRadiusM + 0.002f;
+    const float westXs[2] = {d::kEnclosureMinXM - 0.35f, d::kEnclosureMinXM - 0.70f};
+    const float eastXs[2] = {d::kEnclosureMaxXM + 0.35f, d::kEnclosureMaxXM + 0.70f};
+    for (int row = 0; row < 2; ++row) {
+        for (int i = 0; i < 11; ++i) {
+            const float by = 2.35f + static_cast<float>(i) * 0.33f;  // 2.35 .. 5.65 m (0.33 m > 0.2794 m diameter)
+            spawnPiece(PieceKind::Boulder, Alliance::Blue, {westXs[row], by, boulderZ}, {}, Quat::identity(), false,
+                       true);
+            spawnPiece(PieceKind::Boulder, Alliance::Red, {eastXs[row], by, boulderZ}, {}, Quat::identity(), false,
+                       true);
         }
     }
 

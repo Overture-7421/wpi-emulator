@@ -1,8 +1,9 @@
 package frc.robot;
 
 import com.overture.lib.robots.OvertureLoop;
-import com.overture.lib.utils.UtilityFunctions;
 import org.wpilib.drivers.motor.PWMSparkMax;
+import org.wpilib.driverstation.Alliance;
+import org.wpilib.driverstation.MatchState;
 import org.wpilib.framework.TimedRobot;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -13,11 +14,12 @@ import org.wpilib.system.Timer;
 /**
  * STORMY SEAS Raider specialist (Blue 1 in the demo match).
  *
- * <p>Fully self-driving 180 s match director:
+ * <p>Uses waypoint-sequenced autonomous routines during AUTO, TELEOP, and ENDGAME:
  * <ul>
- *   <li>AUTO (20 s): Leaves the starting line (+4) and launches preloaded stolen Gold Doubloons into the Blue Vault.
- *   <li>TELEOP (100 s): Crosses the Blue Corridor, steals Gold Doubloons from the Red side, and vaults them to raise Power-Up Flags 1-3.
- *   <li>ENDGAME (60 s): Clears held pieces (G409), presses/boards THE PLANK with Cannoneer to balance (+15 + Diamond unlock),
+ *   <li>AUTO: Clears Starting Line (+4 LEAVE), lines up at Blue Vault, launches all 3 preloaded stolen Gold Doubloons.
+ *   <li>TELEOP: Autonomously transits the clear upper lane of Blue Corridor (Y=7.30, avoiding Crow's Nest),
+ *       steals opposing Gold Doubloons, and returns to launch them into Blue Vault to raise Power-Up Flags 1-3.
+ *   <li>ENDGAME: Clears held Doubloons (G409.B), presses &amp; boards THE PLANK to balance with Cannoneer,
  *       then collects and vaults the unlocked Blue Diamond Doubloon (+8).
  * </ul>
  */
@@ -31,25 +33,35 @@ public class Robot extends TimedRobot {
     private final PWMSparkMax plankArmMotor = new PWMSparkMax(2);
 
     private boolean isRed = false;
+    private int autoStep = 0;
+    private int teleopStep = 0;
+    private int endgameStep = 0;
+    private double stepTimerS = 0.0;
 
     private Pose2d mirrorIfRed(double blueX, double blueY, double blueYawRad) {
         if (!isRed) return new Pose2d(blueX, blueY, new Rotation2d(blueYawRad));
         return new Pose2d(kFieldLengthM - blueX, kFieldWidthM - blueY, new Rotation2d(blueYawRad + Math.PI));
     }
 
-    private void driveToward(Pose2d target) {
+    private boolean driveTo(Pose2d target, double posTolM, double yawTolRad) {
         Pose2d cur = chassis.getPoseOf(new Translation2d());
         double dx = target.getX() - cur.getX();
         double dy = target.getY() - cur.getY();
+        double dist = Math.hypot(dx, dy);
         double dYaw = target.getRotation().minus(cur.getRotation()).getRadians();
-        double vx = Math.max(-2.6, Math.min(2.6, dx * 2.2));
-        double vy = Math.max(-2.6, Math.min(2.6, dy * 2.2));
-        double omega = Math.max(-3.0, Math.min(3.0, dYaw * 3.0));
+        double vx = Math.max(-2.4, Math.min(2.4, dx * 2.0));
+        double vy = Math.max(-2.4, Math.min(2.4, dy * 2.0));
+        double omega = Math.max(-2.8, Math.min(2.8, dYaw * 3.0));
         chassis.setTargetSpeeds(chassis.fieldToRobotRelative(new ChassisVelocities(vx, vy, omega)));
+        return dist <= posTolM && Math.abs(dYaw) <= yawTolRad;
+    }
+
+    private void holdStopped() {
+        chassis.setTargetSpeeds(new ChassisVelocities(0.0, 0.0, 0.0));
     }
 
     private void syncStartPose() {
-        isRed = UtilityFunctions.isRedAlliance();
+        isRed = MatchState.getAlliance().map(a -> a == Alliance.RED).orElse(false);
         // Matches game_2027 legalStartPresets for station 1 (Blue1 = (2.44, 6.0, 0), Red1 = (14.10, 2.0, pi))
         chassis.resetOdometry(mirrorIfRed(2.44, 6.0, 0.0));
     }
@@ -62,29 +74,36 @@ public class Robot extends TimedRobot {
     @Override
     public void autonomousInit() {
         syncStartPose();
+        autoStep = 0;
+        stepTimerS = 0.0;
     }
 
     @Override
     public void autonomousPeriodic() {
-        double rem = Timer.getMatchTime();
-        double elapsed = rem >= 0.0 ? Math.max(0.0, 20.0 - rem) : 0.0;
         plankArmMotor.setThrottle(0.0);
-        if (elapsed < 6.0) {
-            // Clear starting line (+4 LEAVE) and align at Blue Vault (X=3.47, Y=0.75 facing -Y)
-            driveToward(mirrorIfRed(3.47, 0.85, -Math.PI * 0.5));
-            intakeMotor.setThrottle(0.0);
-            vaultLauncherMotor.setThrottle(0.0);
-        } else {
-            // Launch preloaded Gold Doubloons over the guardrail into Blue Vault
-            driveToward(mirrorIfRed(3.47, 0.85, -Math.PI * 0.5));
-            intakeMotor.setThrottle(0.0);
-            vaultLauncherMotor.setThrottle(0.95);
+        switch (autoStep) {
+            case 0 -> {
+                intakeMotor.setThrottle(0.0);
+                vaultLauncherMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.16, 0.08)) {
+                    autoStep = 1;
+                    stepTimerS = 0.0;
+                }
+            }
+            default -> {
+                driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.16, 0.08);
+                intakeMotor.setThrottle(0.0);
+                vaultLauncherMotor.setThrottle(0.95);
+            }
         }
     }
 
     @Override
     public void teleopInit() {
-        isRed = UtilityFunctions.isRedAlliance();
+        isRed = MatchState.getAlliance().map(a -> a == Alliance.RED).orElse(false);
+        teleopStep = 0;
+        endgameStep = 0;
+        stepTimerS = 0.0;
     }
 
     @Override
@@ -93,70 +112,151 @@ public class Robot extends TimedRobot {
         if (rem < 0.0) rem = 120.0;
 
         if (rem > 60.0) {
-            // TELEOP (160 -> 60 s remaining): Raid opposing Gold Doubloons via Blue Corridor -> Blue Vault
-            plankArmMotor.setThrottle(0.0);
-            double phase = (160.0 - rem) % 28.0;
-            if (phase < 7.0) {
-                // Transit Blue Corridor (Y ~= 6.9) toward opposing side
-                driveToward(mirrorIfRed(11.5, 6.9, 0.0));
-                intakeMotor.setThrottle(0.0);
-                vaultLauncherMotor.setThrottle(0.0);
-            } else if (phase < 14.0) {
-                // Intake opposing Gold Doubloons (Red side X ~= 15.0, Y ~= 6.2)
-                driveToward(mirrorIfRed(14.8, 6.2, 0.0));
-                intakeMotor.setThrottle(0.90);
-                vaultLauncherMotor.setThrottle(0.0);
-            } else if (phase < 22.0) {
-                // Return through Blue Corridor to Blue Vault
-                driveToward(mirrorIfRed(3.47, 0.90, -Math.PI * 0.5));
-                intakeMotor.setThrottle(0.0);
-                vaultLauncherMotor.setThrottle(0.0);
-            } else {
-                // Launch stolen Gold Doubloons into Blue Vault
-                driveToward(mirrorIfRed(3.47, 0.85, -Math.PI * 0.5));
-                intakeMotor.setThrottle(0.0);
-                vaultLauncherMotor.setThrottle(0.95);
-            }
+            runTeleopAutoRoutine();
         } else {
-            // ENDGAME (60 -> 0 s remaining): Coopertition Plank balance + Blue Diamond retrieval
-            double egElapsed = 60.0 - rem;
-            if (egElapsed < 5.0) {
-                // Dump any held Doubloons into Vault before boarding THE PLANK (G409.B)
-                driveToward(mirrorIfRed(3.47, 0.85, -Math.PI * 0.5));
+            runEndgameAutoRoutine();
+        }
+    }
+
+    private void runTeleopAutoRoutine() {
+        plankArmMotor.setThrottle(0.0);
+        switch (teleopStep) {
+            case 0 -> {
+                intakeMotor.setThrottle(0.0);
+                vaultLauncherMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(4.60, 7.30, 0.0), 0.25, 0.20)) {
+                    teleopStep = 1;
+                }
+            }
+            case 1 -> {
+                intakeMotor.setThrottle(0.0);
+                vaultLauncherMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(11.80, 7.30, 0.0), 0.25, 0.20)) {
+                    teleopStep = 2;
+                }
+            }
+            case 2 -> {
+                vaultLauncherMotor.setThrottle(0.0);
+                intakeMotor.setThrottle(0.95);
+                if (driveTo(mirrorIfRed(14.90, 6.25, 0.0), 0.22, 0.18)) {
+                    stepTimerS += 0.02;
+                    if (stepTimerS >= 1.4) {
+                        teleopStep = 3;
+                        stepTimerS = 0.0;
+                    }
+                }
+            }
+            case 3 -> {
+                intakeMotor.setThrottle(0.0);
+                vaultLauncherMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(11.80, 7.30, Math.PI), 0.25, 0.20)) {
+                    teleopStep = 4;
+                }
+            }
+            case 4 -> {
+                intakeMotor.setThrottle(0.0);
+                vaultLauncherMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(4.50, 7.30, -Math.PI * 0.5), 0.25, 0.20)) {
+                    teleopStep = 5;
+                }
+            }
+            case 5 -> {
+                intakeMotor.setThrottle(0.0);
+                vaultLauncherMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.16, 0.08)) {
+                    teleopStep = 6;
+                    stepTimerS = 0.0;
+                }
+            }
+            default -> {
+                driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.16, 0.08);
                 intakeMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.95);
+                stepTimerS += 0.02;
+                if (stepTimerS >= 2.2) {
+                    teleopStep = 0;
+                    stepTimerS = 0.0;
+                }
+            }
+        }
+    }
+
+    private void runEndgameAutoRoutine() {
+        switch (endgameStep) {
+            case 0 -> {
+                intakeMotor.setThrottle(0.0);
                 plankArmMotor.setThrottle(0.0);
-            } else if (egElapsed < 14.0) {
-                // Approach Blue end of THE PLANK and press down with plank arm
-                driveToward(mirrorIfRed(6.20, 4.0, 0.0));
+                if (driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.22, 0.15)) {
+                    vaultLauncherMotor.setThrottle(0.95);
+                    stepTimerS += 0.02;
+                    if (stepTimerS >= 2.0) {
+                        endgameStep = 1;
+                        stepTimerS = 0.0;
+                    }
+                } else {
+                    vaultLauncherMotor.setThrottle(0.0);
+                }
+            }
+            case 1 -> {
                 intakeMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.0);
-                plankArmMotor.setThrottle(0.90);
-            } else if (egElapsed < 32.0) {
-                // Board THE PLANK and balance symmetrically with Cannoneer
-                driveToward(mirrorIfRed(7.37, 4.0, 0.0));
+                if (driveTo(mirrorIfRed(6.24, 4.00, 0.0), 0.18, 0.10)) {
+                    plankArmMotor.setThrottle(0.95);
+                    stepTimerS += 0.02;
+                    if (stepTimerS >= 3.0) {
+                        endgameStep = 2;
+                        stepTimerS = 0.0;
+                    }
+                } else {
+                    plankArmMotor.setThrottle(0.0);
+                }
+            }
+            case 2 -> {
                 intakeMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.0);
                 plankArmMotor.setThrottle(0.0);
-            } else if (egElapsed < 44.0) {
-                // Disembark to collect the unlocked Blue Diamond Doubloon (8.27, 2.81)
-                driveToward(mirrorIfRed(8.27, 2.81, -Math.PI * 0.5));
-                intakeMotor.setThrottle(0.90);
+                if (driveTo(mirrorIfRed(7.37, 4.00, 0.0), 0.14, 0.10)) {
+                    holdStopped();
+                    stepTimerS += 0.02;
+                    if (stepTimerS >= 12.0) {
+                        endgameStep = 3;
+                        stepTimerS = 0.0;
+                    }
+                }
+            }
+            case 3 -> {
                 vaultLauncherMotor.setThrottle(0.0);
                 plankArmMotor.setThrottle(0.0);
-            } else {
-                // Deliver unlocked Blue Diamond Doubloon to Blue Vault (+8 pts)
-                driveToward(mirrorIfRed(3.47, 0.85, -Math.PI * 0.5));
+                intakeMotor.setThrottle(0.95);
+                if (driveTo(mirrorIfRed(8.27, 2.81, -Math.PI * 0.5), 0.20, 0.15)) {
+                    stepTimerS += 0.02;
+                    if (stepTimerS >= 1.2) {
+                        endgameStep = 4;
+                        stepTimerS = 0.0;
+                    }
+                }
+            }
+            case 4 -> {
                 intakeMotor.setThrottle(0.0);
+                vaultLauncherMotor.setThrottle(0.0);
+                plankArmMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.16, 0.08)) {
+                    endgameStep = 5;
+                    stepTimerS = 0.0;
+                }
+            }
+            default -> {
+                driveTo(mirrorIfRed(3.47, 1.00, -Math.PI * 0.5), 0.16, 0.08);
+                intakeMotor.setThrottle(0.0);
+                plankArmMotor.setThrottle(0.0);
                 vaultLauncherMotor.setThrottle(0.95);
-                plankArmMotor.setThrottle(0.0);
             }
         }
     }
 
     @Override
     public void disabledInit() {
-        chassis.setTargetSpeeds(new ChassisVelocities(0, 0, 0));
+        holdStopped();
         intakeMotor.stopMotor();
         vaultLauncherMotor.stopMotor();
         plankArmMotor.stopMotor();

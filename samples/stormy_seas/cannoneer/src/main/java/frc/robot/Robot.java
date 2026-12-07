@@ -1,8 +1,9 @@
 package frc.robot;
 
 import com.overture.lib.robots.OvertureLoop;
-import com.overture.lib.utils.UtilityFunctions;
 import org.wpilib.drivers.motor.PWMSparkMax;
+import org.wpilib.driverstation.Alliance;
+import org.wpilib.driverstation.MatchState;
 import org.wpilib.framework.TimedRobot;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -13,12 +14,12 @@ import org.wpilib.system.Timer;
 /**
  * STORMY SEAS Cannoneer specialist (Red 1 in the demo match).
  *
- * <p>Fully self-driving 180 s match director:
+ * <p>Uses waypoint-sequenced autonomous routines during AUTO, TELEOP, and ENDGAME:
  * <ul>
- *   <li>AUTO (20 s): Leaves the starting line (+4), aims at own Alliance Wall High &amp; Low targets and fires preloaded Boulders.
- *   <li>TELEOP (100 s): Triggers the external Boulder container, collects field Boulders, and scores into own wall targets.
- *   <li>ENDGAME (60 s): Empties held pieces (G409), presses THE PLANK's Red end down with the plank arm, boards to balance with Raider,
- *       then retrieves the unlocked Red Diamond Doubloon.
+ *   <li>AUTO: Clears Starting Line (+4 LEAVE), lines up at own High Target, fires all 3 preloaded Boulders.
+ *   <li>TELEOP: Autonomously cycles between the external Boulder container pad, the East Enclosure Boulder row,
+ *       and own High/Low Targets.
+ *   <li>ENDGAME: Clears held Boulders (G409.B), presses THE PLANK's East end down, boards, and balances with Raider.
  * </ul>
  */
 public class Robot extends TimedRobot {
@@ -31,25 +32,35 @@ public class Robot extends TimedRobot {
     private final PWMSparkMax plankArmMotor = new PWMSparkMax(2);
 
     private boolean isRed = true;
+    private int autoStep = 0;
+    private int teleopStep = 0;
+    private int endgameStep = 0;
+    private double stepTimerS = 0.0;
 
     private Pose2d mirrorIfRed(double blueX, double blueY, double blueYawRad) {
         if (!isRed) return new Pose2d(blueX, blueY, new Rotation2d(blueYawRad));
         return new Pose2d(kFieldLengthM - blueX, kFieldWidthM - blueY, new Rotation2d(blueYawRad + Math.PI));
     }
 
-    private void driveToward(Pose2d target) {
+    private boolean driveTo(Pose2d target, double posTolM, double yawTolRad) {
         Pose2d cur = chassis.getPoseOf(new Translation2d());
         double dx = target.getX() - cur.getX();
         double dy = target.getY() - cur.getY();
+        double dist = Math.hypot(dx, dy);
         double dYaw = target.getRotation().minus(cur.getRotation()).getRadians();
-        double vx = Math.max(-2.6, Math.min(2.6, dx * 2.2));
-        double vy = Math.max(-2.6, Math.min(2.6, dy * 2.2));
-        double omega = Math.max(-3.0, Math.min(3.0, dYaw * 3.0));
+        double vx = Math.max(-2.4, Math.min(2.4, dx * 2.0));
+        double vy = Math.max(-2.4, Math.min(2.4, dy * 2.0));
+        double omega = Math.max(-2.8, Math.min(2.8, dYaw * 3.0));
         chassis.setTargetSpeeds(chassis.fieldToRobotRelative(new ChassisVelocities(vx, vy, omega)));
+        return dist <= posTolM && Math.abs(dYaw) <= yawTolRad;
+    }
+
+    private void holdStopped() {
+        chassis.setTargetSpeeds(new ChassisVelocities(0.0, 0.0, 0.0));
     }
 
     private void syncStartPose() {
-        isRed = UtilityFunctions.isRedAlliance();
+        isRed = MatchState.getAlliance().map(a -> a == Alliance.RED).orElse(true);
         // Matches game_2027 legalStartPresets for station 1 (Blue1 = (2.44, 6.0, 0), Red1 = (14.10, 2.0, pi))
         chassis.resetOdometry(mirrorIfRed(2.44, 6.0, 0.0));
     }
@@ -62,34 +73,60 @@ public class Robot extends TimedRobot {
     @Override
     public void autonomousInit() {
         syncStartPose();
+        autoStep = 0;
+        stepTimerS = 0.0;
     }
 
     @Override
     public void autonomousPeriodic() {
-        double rem = Timer.getMatchTime();
-        double elapsed = rem >= 0.0 ? Math.max(0.0, 20.0 - rem) : 0.0;
         plankArmMotor.setThrottle(0.0);
-        if (elapsed < 5.0) {
-            // Clear starting line (+4 LEAVE) and line up facing own wall High Target
-            driveToward(mirrorIfRed(3.8, 2.33, Math.PI));
-            intakeMotor.setThrottle(0.0);
-            launcherMotor.setThrottle(0.0);
-        } else if (elapsed < 12.0) {
-            // Fire preloaded Boulders into own wall High Target
-            driveToward(mirrorIfRed(3.6, 2.33, Math.PI));
-            intakeMotor.setThrottle(0.0);
-            launcherMotor.setThrottle(0.95);
-        } else {
-            // Shift toward corner Low Target for remaining shots
-            driveToward(mirrorIfRed(3.2, 0.65, Math.PI));
-            intakeMotor.setThrottle(0.75);
-            launcherMotor.setThrottle(0.85);
+        switch (autoStep) {
+            case 0 -> {
+                intakeMotor.setThrottle(0.0);
+                launcherMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.14, 0.08)) {
+                    autoStep = 1;
+                    stepTimerS = 0.0;
+                }
+            }
+            case 1 -> {
+                driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.14, 0.08);
+                intakeMotor.setThrottle(0.0);
+                launcherMotor.setThrottle(0.95);
+                stepTimerS += 0.02;
+                if (stepTimerS >= 2.8) {
+                    autoStep = 2;
+                    stepTimerS = 0.0;
+                }
+            }
+            case 2 -> {
+                launcherMotor.setThrottle(0.0);
+                intakeMotor.setThrottle(0.95);
+                if (driveTo(mirrorIfRed(5.15, 5.10, 0.0), 0.18, 0.15)) {
+                    stepTimerS += 0.02;
+                    if (stepTimerS >= 1.2) {
+                        autoStep = 3;
+                        stepTimerS = 0.0;
+                    }
+                }
+            }
+            default -> {
+                intakeMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.16, 0.10)) {
+                    launcherMotor.setThrottle(0.95);
+                } else {
+                    launcherMotor.setThrottle(0.0);
+                }
+            }
         }
     }
 
     @Override
     public void teleopInit() {
-        isRed = UtilityFunctions.isRedAlliance();
+        isRed = MatchState.getAlliance().map(a -> a == Alliance.RED).orElse(true);
+        teleopStep = 0;
+        endgameStep = 0;
+        stepTimerS = 0.0;
     }
 
     @Override
@@ -98,56 +135,126 @@ public class Robot extends TimedRobot {
         if (rem < 0.0) rem = 120.0;
 
         if (rem > 60.0) {
-            // TELEOP (160 -> 60 s remaining): cycle between container/enclosure Boulders and own wall targets
-            plankArmMotor.setThrottle(0.0);
-            double phase = (160.0 - rem) % 24.0;
-            if (phase < 6.0) {
-                // Trigger container pad (Red half low-Y container at X=11.32, Y=0.25)
-                driveToward(mirrorIfRed(5.22, 7.70, Math.PI * 0.5));
-                intakeMotor.setThrottle(0.85);
+            runTeleopAutoRoutine();
+        } else {
+            runEndgameAutoRoutine();
+        }
+    }
+
+    private void runTeleopAutoRoutine() {
+        plankArmMotor.setThrottle(0.0);
+        switch (teleopStep) {
+            case 0 -> {
                 launcherMotor.setThrottle(0.0);
-            } else if (phase < 14.0) {
-                // Sweep Boulders along enclosure edge
-                driveToward(mirrorIfRed(5.70, 3.20, 0.0));
-                intakeMotor.setThrottle(0.85);
+                intakeMotor.setThrottle(0.95);
+                if (driveTo(mirrorIfRed(5.22, 7.45, Math.PI * 0.5), 0.20, 0.15)) {
+                    stepTimerS += 0.02;
+                    if (stepTimerS >= 1.4) {
+                        teleopStep = 1;
+                        stepTimerS = 0.0;
+                    }
+                }
+            }
+            case 1 -> {
                 launcherMotor.setThrottle(0.0);
-            } else {
-                // Return to shooting spot and launch at own Alliance Wall High Target
-                driveToward(mirrorIfRed(3.6, 2.33, Math.PI));
+                intakeMotor.setThrottle(0.95);
+                if (driveTo(mirrorIfRed(5.15, 4.30, 0.0), 0.20, 0.15)) {
+                    stepTimerS += 0.02;
+                    if (stepTimerS >= 1.2) {
+                        teleopStep = 2;
+                        stepTimerS = 0.0;
+                    }
+                }
+            }
+            case 2 -> {
+                intakeMotor.setThrottle(0.0);
+                launcherMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.14, 0.08)) {
+                    teleopStep = 3;
+                    stepTimerS = 0.0;
+                }
+            }
+            case 3 -> {
+                driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.14, 0.08);
                 intakeMotor.setThrottle(0.0);
                 launcherMotor.setThrottle(0.95);
+                stepTimerS += 0.02;
+                if (stepTimerS >= 2.2) {
+                    teleopStep = 4;
+                    stepTimerS = 0.0;
+                }
             }
-        } else {
-            // ENDGAME (60 -> 0 s remaining): Coopertition Plank choreography!
-            double egElapsed = 60.0 - rem;
-            intakeMotor.setThrottle(0.0);
-            if (egElapsed < 5.0) {
-                // Clear any remaining held Boulders before approaching THE PLANK (G409.B)
-                driveToward(mirrorIfRed(4.2, 4.0, Math.PI));
+            case 4 -> {
+                launcherMotor.setThrottle(0.0);
+                intakeMotor.setThrottle(0.95);
+                if (driveTo(mirrorIfRed(5.15, 3.00, 0.0), 0.20, 0.15)) {
+                    stepTimerS += 0.02;
+                    if (stepTimerS >= 1.2) {
+                        teleopStep = 5;
+                        stepTimerS = 0.0;
+                    }
+                }
+            }
+            case 5 -> {
+                intakeMotor.setThrottle(0.0);
+                launcherMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(2.40, 7.37, Math.PI), 0.16, 0.08)) {
+                    teleopStep = 6;
+                    stepTimerS = 0.0;
+                }
+            }
+            default -> {
+                driveTo(mirrorIfRed(2.40, 7.37, Math.PI), 0.16, 0.08);
+                intakeMotor.setThrottle(0.0);
                 launcherMotor.setThrottle(0.95);
+                stepTimerS += 0.02;
+                if (stepTimerS >= 2.0) {
+                    teleopStep = 0;
+                    stepTimerS = 0.0;
+                }
+            }
+        }
+    }
+
+    private void runEndgameAutoRoutine() {
+        intakeMotor.setThrottle(0.0);
+        switch (endgameStep) {
+            case 0 -> {
                 plankArmMotor.setThrottle(0.0);
-            } else if (egElapsed < 14.0) {
-                // Approach own end of THE PLANK and activate plank-press arm to tilt deck down
-                driveToward(mirrorIfRed(6.20, 4.0, 0.0));
+                driveTo(mirrorIfRed(3.50, 5.67, Math.PI), 0.20, 0.15);
+                launcherMotor.setThrottle(0.95);
+                stepTimerS += 0.02;
+                if (stepTimerS >= 2.5) {
+                    endgameStep = 1;
+                    stepTimerS = 0.0;
+                }
+            }
+            case 1 -> {
                 launcherMotor.setThrottle(0.0);
-                plankArmMotor.setThrottle(0.90);
-            } else if (egElapsed < 40.0) {
-                // Drive onto THE PLANK and hold balance position symmetrically with Raider
-                driveToward(mirrorIfRed(7.37, 4.0, 0.0));
+                if (driveTo(mirrorIfRed(6.24, 4.00, 0.0), 0.18, 0.10)) {
+                    plankArmMotor.setThrottle(0.95);
+                    stepTimerS += 0.02;
+                    if (stepTimerS >= 3.0) {
+                        endgameStep = 2;
+                        stepTimerS = 0.0;
+                    }
+                } else {
+                    plankArmMotor.setThrottle(0.0);
+                }
+            }
+            default -> {
                 launcherMotor.setThrottle(0.0);
                 plankArmMotor.setThrottle(0.0);
-            } else {
-                // Hold steady on THE PLANK until match end
-                driveToward(mirrorIfRed(7.37, 4.0, 0.0));
-                launcherMotor.setThrottle(0.0);
-                plankArmMotor.setThrottle(0.0);
+                if (driveTo(mirrorIfRed(7.37, 4.00, 0.0), 0.12, 0.10)) {
+                    holdStopped();
+                }
             }
         }
     }
 
     @Override
     public void disabledInit() {
-        chassis.setTargetSpeeds(new ChassisVelocities(0, 0, 0));
+        holdStopped();
         intakeMotor.stopMotor();
         launcherMotor.stopMotor();
         plankArmMotor.stopMotor();
