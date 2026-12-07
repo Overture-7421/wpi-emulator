@@ -89,6 +89,11 @@ bool MultiplayerPanelModel::hasOpenProject() const {
     return services_.session().hasProject() && services_.session().hasConfig();
 }
 
+bool MultiplayerPanelModel::localRobotReady() const {
+    if (!robotBridge_) return true;
+    return robotBridge_->status().programStarted;
+}
+
 QString MultiplayerPanelModel::openProjectName() const {
     return hasOpenProject() ? QFileInfo(services_.session().path()).fileName() : QString();
 }

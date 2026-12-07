@@ -119,17 +119,16 @@ void Game2027State::createPlankDeck() {
     mainDeck.mask = sdk::layer::All;
     plankShape_ = world_.addShape(plankBody_, mainDeck);
 
-    // Subtle tapered toe lips at both X ends so wheels transition cleanly from the carpet onto a lowered end.
-    const float toeAngle = 0.25f;
+    // Exact 7.6-degree transition apron at both X ends: inner edge flush with deck top (z_world = +0.047 m at 21.1 deg),
+    // outer edge flush with carpet (z_world = 0.000 m) so FRC bumpers climb cleanly onto the deck.
     for (float sign : {-1.f, 1.f}) {
-        ShapeDesc toe;
-        toe.geometry = BoxShape{{0.18f, d::kPlankWidthYM * 0.49f, 0.025f}};
-        toe.local = Pose3{{sign * (d::kPlankLengthXM * 0.5f + 0.14f), 0.f, -0.028f},
-                          Quat::fromAxisAngle({0.f, 1.f, 0.f}, sign * toeAngle)};
-        toe.material = sdk::materials::kCarpet;
-        toe.category = sdk::layer::Field;
-        toe.mask = sdk::layer::All;
-        world_.addShape(plankBody_, toe);
+        ShapeDesc apron;
+        apron.geometry = BoxShape{{0.19f, d::kPlankWidthYM * 0.49f, 0.015f}};
+        apron.local = Pose3{{sign * 2.005f, 0.f, 0.081f}, Quat::fromAxisAngle({0.f, 1.f, 0.f}, sign * -0.235f)};
+        apron.material = sdk::materials::kCarpet;
+        apron.category = sdk::layer::Field;
+        apron.mask = sdk::layer::All;
+        world_.addShape(plankBody_, apron);
     }
 }
 
@@ -639,9 +638,10 @@ void Game2027State::stepPlank(sdk::SimContext& ctx, double dtSeconds, const std:
         }
     }
 
-    // Moment of inertia of deck + gentle centering restoring torque so balanced loads naturally level
+    // Moment of inertia of deck: stays down when pressed to the floor (real seesaw resting on its end),
+    // and gently self-centers only when both opposing robots are aboard for Coopertition balance.
     const double deckI = std::max(10.0, config_.plankMassKg * d::kPlankLengthXM * d::kPlankLengthXM / 12.0);
-    const double restoring = -220.0 * std::sin(plankAngleRad_);
+    const double restoring = (redAboard == 1 && blueAboard == 1) ? (-220.0 * std::sin(plankAngleRad_)) : 0.0;
     const double damping = -config_.plankDampingNms * plankOmegaRadPerS_;
     const double alpha = (torqueNm + restoring + damping) / deckI;
     plankOmegaRadPerS_ += alpha * dtSeconds;

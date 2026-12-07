@@ -64,6 +64,7 @@ public:
     void stopHosting();
     bool hosting() const { return host_ != nullptr; }
     bool hostingWithBuiltInRelay() const { return host_ != nullptr && hostUsesBuiltInRelay_; }
+    bool localRobotReady() const;
     QString roomCode() const;
     QString shareCode() const;
     QString inviteLink() const;

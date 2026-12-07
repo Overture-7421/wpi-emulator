@@ -178,7 +178,8 @@ int main(int argc, char* argv[]) {
                         }
                     }
                 } else if (doAutoStart && !*matchStarted) {
-                    if (static_cast<int>(mp.roster().size()) >= expectPlayers && mp.allPlayersReady()) {
+                    if (mp.localRobotReady() && static_cast<int>(mp.roster().size()) >= expectPlayers &&
+                        mp.allPlayersReady()) {
                         *matchStarted = mp.startMatch();
                         if (*matchStarted) poll->stop();
                     }
@@ -206,7 +207,7 @@ int main(int argc, char* argv[]) {
                     }
                     *started = true;
                 } else if (doAutoReady && !*readySent && mp.joinedAsClient()) {
-                    if (!mp.roster().empty()) {
+                    if (mp.localRobotReady() && !mp.roster().empty()) {
                         mp.setClientReady(true);
                         *readySent = true;
                         poll->stop();
