@@ -8,101 +8,834 @@
   },
   "gamePluginId": "game_2027",
   "chassis": {
-    "sizeM": { "x": 0.72, "y": 0.72, "z": 0.14 },
+    "sizeM": {
+      "x": 0.72,
+      "y": 0.72,
+      "z": 0.14
+    },
     "massKg": 52.0,
-    "comHeightM": 0.20,
+    "comHeightM": 0.2,
+    "comOffsetM": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
     "groundClearanceM": 0.04,
-    "material": { "friction": 0.3, "restitution": 0.1, "rollingResistance": 0.0 },
+    "inertiaDiagKgM2": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "material": {
+      "friction": 0.3,
+      "restitution": 0.1,
+      "rollingResistance": 0.0
+    },
     "primitives": [
-      { "name": "bumper_front", "kind": "box", "local": { "position": { "x": 0.40, "y": 0.0, "z": -0.07 }, "rotation": { "x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0 } }, "sizeM": { "x": 0.08, "y": 0.88, "z": 0.13 }, "color": "#1a73e8", "collides": true, "massKg": 0.0 },
-      { "name": "bumper_back",  "kind": "box", "local": { "position": { "x": -0.40, "y": 0.0, "z": -0.07 }, "rotation": { "x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0 } }, "sizeM": { "x": 0.08, "y": 0.88, "z": 0.13 }, "color": "#1a73e8", "collides": true, "massKg": 0.0 },
-      { "name": "bumper_left",  "kind": "box", "local": { "position": { "x": 0.0, "y": 0.40, "z": -0.07 }, "rotation": { "x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0 } }, "sizeM": { "x": 0.72, "y": 0.08, "z": 0.13 }, "color": "#1a73e8", "collides": true, "massKg": 0.0 },
-      { "name": "bumper_right", "kind": "box", "local": { "position": { "x": 0.0, "y": -0.40, "z": -0.07 }, "rotation": { "x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0 } }, "sizeM": { "x": 0.72, "y": 0.08, "z": 0.13 }, "color": "#1a73e8", "collides": true, "massKg": 0.0 }
+      {
+        "name": "bumper_front",
+        "kind": "box",
+        "local": {
+          "position": {
+            "x": 0.4,
+            "y": 0.0,
+            "z": -0.07
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        },
+        "sizeM": {
+          "x": 0.08,
+          "y": 0.88,
+          "z": 0.13
+        },
+        "radiusM": 0.05,
+        "heightM": 0.1,
+        "color": "#1a73e8",
+        "collides": true,
+        "massKg": 0.0
+      },
+      {
+        "name": "bumper_back",
+        "kind": "box",
+        "local": {
+          "position": {
+            "x": -0.4,
+            "y": 0.0,
+            "z": -0.07
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        },
+        "sizeM": {
+          "x": 0.08,
+          "y": 0.88,
+          "z": 0.13
+        },
+        "radiusM": 0.05,
+        "heightM": 0.1,
+        "color": "#1a73e8",
+        "collides": true,
+        "massKg": 0.0
+      },
+      {
+        "name": "bumper_left",
+        "kind": "box",
+        "local": {
+          "position": {
+            "x": 0.0,
+            "y": 0.4,
+            "z": -0.07
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        },
+        "sizeM": {
+          "x": 0.72,
+          "y": 0.08,
+          "z": 0.13
+        },
+        "radiusM": 0.05,
+        "heightM": 0.1,
+        "color": "#1a73e8",
+        "collides": true,
+        "massKg": 0.0
+      },
+      {
+        "name": "bumper_right",
+        "kind": "box",
+        "local": {
+          "position": {
+            "x": 0.0,
+            "y": -0.4,
+            "z": -0.07
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        },
+        "sizeM": {
+          "x": 0.72,
+          "y": 0.08,
+          "z": 0.13
+        },
+        "radiusM": 0.05,
+        "heightM": 0.1,
+        "color": "#1a73e8",
+        "collides": true,
+        "massKg": 0.0
+      }
     ]
   },
   "drivetrain": {
     "kind": "swerve",
+    "tireModel": "brush",
+    "loadTransferTauS": 0.02,
     "wheels": [
-      { "name": "fl", "kind": "swerve", "positionM": { "x": 0.282575, "y": 0.276225, "z": 0.0508 }, "radiusM": 0.0508, "widthM": 0.038, "inertiaKgM2": 0.0015, "steered": true, "driveMotor": { "name": "Kraken X60 (FOC)", "nominalVoltageV": 12.0, "stallTorqueNm": 9.37, "stallCurrentA": 483.0, "freeCurrentA": 2.0, "freeSpeedRadPerSec": 607.37 }, "driveMotorCount": 1, "driveGearRatio": 7.03, "driveEfficiency": 0.9, "driveCurrentLimitA": 120.0, "steerMotor": { "name": "Kraken X44 (FOC)", "nominalVoltageV": 12.0, "stallTorqueNm": 5.01, "stallCurrentA": 329.0, "freeCurrentA": 2.0, "freeSpeedRadPerSec": 771.58 }, "steerGearRatio": 26.090908, "steerInertiaKgM2": 0.004 },
-      { "name": "fr", "kind": "swerve", "positionM": { "x": 0.282575, "y": -0.276225, "z": 0.0508 }, "radiusM": 0.0508, "widthM": 0.038, "inertiaKgM2": 0.0015, "steered": true, "driveMotor": { "name": "Kraken X60 (FOC)", "nominalVoltageV": 12.0, "stallTorqueNm": 9.37, "stallCurrentA": 483.0, "freeCurrentA": 2.0, "freeSpeedRadPerSec": 607.37 }, "driveMotorCount": 1, "driveGearRatio": 7.03, "driveEfficiency": 0.9, "driveCurrentLimitA": 120.0, "steerMotor": { "name": "Kraken X44 (FOC)", "nominalVoltageV": 12.0, "stallTorqueNm": 5.01, "stallCurrentA": 329.0, "freeCurrentA": 2.0, "freeSpeedRadPerSec": 771.58 }, "steerGearRatio": 26.090908, "steerInertiaKgM2": 0.004 },
-      { "name": "bl", "kind": "swerve", "positionM": { "x": -0.282575, "y": 0.276225, "z": 0.0508 }, "radiusM": 0.0508, "widthM": 0.038, "inertiaKgM2": 0.0015, "steered": true, "driveMotor": { "name": "Kraken X60 (FOC)", "nominalVoltageV": 12.0, "stallTorqueNm": 9.37, "stallCurrentA": 483.0, "freeCurrentA": 2.0, "freeSpeedRadPerSec": 607.37 }, "driveMotorCount": 1, "driveGearRatio": 7.03, "driveEfficiency": 0.9, "driveCurrentLimitA": 120.0, "steerMotor": { "name": "Kraken X44 (FOC)", "nominalVoltageV": 12.0, "stallTorqueNm": 5.01, "stallCurrentA": 329.0, "freeCurrentA": 2.0, "freeSpeedRadPerSec": 771.58 }, "steerGearRatio": 26.090908, "steerInertiaKgM2": 0.004 },
-      { "name": "br", "kind": "swerve", "positionM": { "x": -0.282575, "y": -0.276225, "z": 0.0508 }, "radiusM": 0.0508, "widthM": 0.038, "inertiaKgM2": 0.0015, "steered": true, "driveMotor": { "name": "Kraken X60 (FOC)", "nominalVoltageV": 12.0, "stallTorqueNm": 9.37, "stallCurrentA": 483.0, "freeCurrentA": 2.0, "freeSpeedRadPerSec": 607.37 }, "driveMotorCount": 1, "driveGearRatio": 7.03, "driveEfficiency": 0.9, "driveCurrentLimitA": 120.0, "steerMotor": { "name": "Kraken X44 (FOC)", "nominalVoltageV": 12.0, "stallTorqueNm": 5.01, "stallCurrentA": 329.0, "freeCurrentA": 2.0, "freeSpeedRadPerSec": 771.58 }, "steerGearRatio": 26.090908, "steerInertiaKgM2": 0.004 }
+      {
+        "name": "fl",
+        "kind": "swerve",
+        "positionM": {
+          "x": 0.282575,
+          "y": 0.276225,
+          "z": 0.0508
+        },
+        "radiusM": 0.0508,
+        "widthM": 0.038,
+        "inertiaKgM2": 0.0015,
+        "tire": {
+          "mu": 1.1,
+          "slideRatio": 0.85,
+          "peakSlipLong": 0.15,
+          "peakSlipLat": 0.2,
+          "vRefMps": 0.5,
+          "lateralScale": 1.0,
+          "tractionAngleRad": 0.0
+        },
+        "steered": true,
+        "driveMotor": {
+          "name": "Kraken X60 (FOC)",
+          "nominalVoltageV": 12.0,
+          "stallTorqueNm": 9.37,
+          "stallCurrentA": 483.0,
+          "freeCurrentA": 2.0,
+          "freeSpeedRadPerSec": 607.37
+        },
+        "driveMotorCount": 1,
+        "driveGearRatio": 7.03,
+        "driveEfficiency": 0.9,
+        "driveCurrentLimitA": 120.0,
+        "steerMotor": {
+          "name": "Kraken X44 (FOC)",
+          "nominalVoltageV": 12.0,
+          "stallTorqueNm": 5.01,
+          "stallCurrentA": 329.0,
+          "freeCurrentA": 2.0,
+          "freeSpeedRadPerSec": 771.58
+        },
+        "steerGearRatio": 26.090908,
+        "steerInertiaKgM2": 0.004
+      },
+      {
+        "name": "fr",
+        "kind": "swerve",
+        "positionM": {
+          "x": 0.282575,
+          "y": -0.276225,
+          "z": 0.0508
+        },
+        "radiusM": 0.0508,
+        "widthM": 0.038,
+        "inertiaKgM2": 0.0015,
+        "tire": {
+          "mu": 1.1,
+          "slideRatio": 0.85,
+          "peakSlipLong": 0.15,
+          "peakSlipLat": 0.2,
+          "vRefMps": 0.5,
+          "lateralScale": 1.0,
+          "tractionAngleRad": 0.0
+        },
+        "steered": true,
+        "driveMotor": {
+          "name": "Kraken X60 (FOC)",
+          "nominalVoltageV": 12.0,
+          "stallTorqueNm": 9.37,
+          "stallCurrentA": 483.0,
+          "freeCurrentA": 2.0,
+          "freeSpeedRadPerSec": 607.37
+        },
+        "driveMotorCount": 1,
+        "driveGearRatio": 7.03,
+        "driveEfficiency": 0.9,
+        "driveCurrentLimitA": 120.0,
+        "steerMotor": {
+          "name": "Kraken X44 (FOC)",
+          "nominalVoltageV": 12.0,
+          "stallTorqueNm": 5.01,
+          "stallCurrentA": 329.0,
+          "freeCurrentA": 2.0,
+          "freeSpeedRadPerSec": 771.58
+        },
+        "steerGearRatio": 26.090908,
+        "steerInertiaKgM2": 0.004
+      },
+      {
+        "name": "bl",
+        "kind": "swerve",
+        "positionM": {
+          "x": -0.282575,
+          "y": 0.276225,
+          "z": 0.0508
+        },
+        "radiusM": 0.0508,
+        "widthM": 0.038,
+        "inertiaKgM2": 0.0015,
+        "tire": {
+          "mu": 1.1,
+          "slideRatio": 0.85,
+          "peakSlipLong": 0.15,
+          "peakSlipLat": 0.2,
+          "vRefMps": 0.5,
+          "lateralScale": 1.0,
+          "tractionAngleRad": 0.0
+        },
+        "steered": true,
+        "driveMotor": {
+          "name": "Kraken X60 (FOC)",
+          "nominalVoltageV": 12.0,
+          "stallTorqueNm": 9.37,
+          "stallCurrentA": 483.0,
+          "freeCurrentA": 2.0,
+          "freeSpeedRadPerSec": 607.37
+        },
+        "driveMotorCount": 1,
+        "driveGearRatio": 7.03,
+        "driveEfficiency": 0.9,
+        "driveCurrentLimitA": 120.0,
+        "steerMotor": {
+          "name": "Kraken X44 (FOC)",
+          "nominalVoltageV": 12.0,
+          "stallTorqueNm": 5.01,
+          "stallCurrentA": 329.0,
+          "freeCurrentA": 2.0,
+          "freeSpeedRadPerSec": 771.58
+        },
+        "steerGearRatio": 26.090908,
+        "steerInertiaKgM2": 0.004
+      },
+      {
+        "name": "br",
+        "kind": "swerve",
+        "positionM": {
+          "x": -0.282575,
+          "y": -0.276225,
+          "z": 0.0508
+        },
+        "radiusM": 0.0508,
+        "widthM": 0.038,
+        "inertiaKgM2": 0.0015,
+        "tire": {
+          "mu": 1.1,
+          "slideRatio": 0.85,
+          "peakSlipLong": 0.15,
+          "peakSlipLat": 0.2,
+          "vRefMps": 0.5,
+          "lateralScale": 1.0,
+          "tractionAngleRad": 0.0
+        },
+        "steered": true,
+        "driveMotor": {
+          "name": "Kraken X60 (FOC)",
+          "nominalVoltageV": 12.0,
+          "stallTorqueNm": 9.37,
+          "stallCurrentA": 483.0,
+          "freeCurrentA": 2.0,
+          "freeSpeedRadPerSec": 607.37
+        },
+        "driveMotorCount": 1,
+        "driveGearRatio": 7.03,
+        "driveEfficiency": 0.9,
+        "driveCurrentLimitA": 120.0,
+        "steerMotor": {
+          "name": "Kraken X44 (FOC)",
+          "nominalVoltageV": 12.0,
+          "stallTorqueNm": 5.01,
+          "stallCurrentA": 329.0,
+          "freeCurrentA": 2.0,
+          "freeSpeedRadPerSec": 771.58
+        },
+        "steerGearRatio": 26.090908,
+        "steerInertiaKgM2": 0.004
+      }
     ],
     "mappings": [
-      { "owner": "drivetrain", "slot": "fl.drive", "device": { "family": "phoenix6", "type": "talonfx", "id": 4, "bus": "rio", "channel": -1 } },
-      { "owner": "drivetrain", "slot": "fl.steer", "device": { "family": "phoenix6", "type": "talonfx", "id": 3, "bus": "rio", "channel": -1 } },
-      { "owner": "drivetrain", "slot": "fl.steerEncoder", "device": { "family": "phoenix6", "type": "cancoder", "id": 12, "bus": "rio", "channel": -1 } },
-      { "owner": "drivetrain", "slot": "fr.drive", "device": { "family": "phoenix6", "type": "talonfx", "id": 8, "bus": "rio", "channel": -1 } },
-      { "owner": "drivetrain", "slot": "fr.steer", "device": { "family": "phoenix6", "type": "talonfx", "id": 7, "bus": "rio", "channel": -1 } },
-      { "owner": "drivetrain", "slot": "fr.steerEncoder", "device": { "family": "phoenix6", "type": "cancoder", "id": 11, "bus": "rio", "channel": -1 } },
-      { "owner": "drivetrain", "slot": "bl.drive", "device": { "family": "phoenix6", "type": "talonfx", "id": 2, "bus": "rio", "channel": -1 } },
-      { "owner": "drivetrain", "slot": "bl.steer", "device": { "family": "phoenix6", "type": "talonfx", "id": 1, "bus": "rio", "channel": -1 } },
-      { "owner": "drivetrain", "slot": "bl.steerEncoder", "device": { "family": "phoenix6", "type": "cancoder", "id": 9, "bus": "rio", "channel": -1 } },
-      { "owner": "drivetrain", "slot": "br.drive", "device": { "family": "phoenix6", "type": "talonfx", "id": 6, "bus": "rio", "channel": -1 } },
-      { "owner": "drivetrain", "slot": "br.steer", "device": { "family": "phoenix6", "type": "talonfx", "id": 5, "bus": "rio", "channel": -1 } },
-      { "owner": "drivetrain", "slot": "br.steerEncoder", "device": { "family": "phoenix6", "type": "cancoder", "id": 10, "bus": "rio", "channel": -1 } }
+      {
+        "owner": "drivetrain",
+        "slot": "fl.drive",
+        "device": {
+          "family": "phoenix6",
+          "type": "talonfx",
+          "id": 4,
+          "bus": "rio",
+          "channel": -1
+        }
+      },
+      {
+        "owner": "drivetrain",
+        "slot": "fl.steer",
+        "device": {
+          "family": "phoenix6",
+          "type": "talonfx",
+          "id": 3,
+          "bus": "rio",
+          "channel": -1
+        }
+      },
+      {
+        "owner": "drivetrain",
+        "slot": "fl.steerEncoder",
+        "device": {
+          "family": "phoenix6",
+          "type": "cancoder",
+          "id": 12,
+          "bus": "rio",
+          "channel": -1
+        }
+      },
+      {
+        "owner": "drivetrain",
+        "slot": "fr.drive",
+        "device": {
+          "family": "phoenix6",
+          "type": "talonfx",
+          "id": 8,
+          "bus": "rio",
+          "channel": -1
+        }
+      },
+      {
+        "owner": "drivetrain",
+        "slot": "fr.steer",
+        "device": {
+          "family": "phoenix6",
+          "type": "talonfx",
+          "id": 7,
+          "bus": "rio",
+          "channel": -1
+        }
+      },
+      {
+        "owner": "drivetrain",
+        "slot": "fr.steerEncoder",
+        "device": {
+          "family": "phoenix6",
+          "type": "cancoder",
+          "id": 11,
+          "bus": "rio",
+          "channel": -1
+        }
+      },
+      {
+        "owner": "drivetrain",
+        "slot": "bl.drive",
+        "device": {
+          "family": "phoenix6",
+          "type": "talonfx",
+          "id": 2,
+          "bus": "rio",
+          "channel": -1
+        }
+      },
+      {
+        "owner": "drivetrain",
+        "slot": "bl.steer",
+        "device": {
+          "family": "phoenix6",
+          "type": "talonfx",
+          "id": 1,
+          "bus": "rio",
+          "channel": -1
+        }
+      },
+      {
+        "owner": "drivetrain",
+        "slot": "bl.steerEncoder",
+        "device": {
+          "family": "phoenix6",
+          "type": "cancoder",
+          "id": 9,
+          "bus": "rio",
+          "channel": -1
+        }
+      },
+      {
+        "owner": "drivetrain",
+        "slot": "br.drive",
+        "device": {
+          "family": "phoenix6",
+          "type": "talonfx",
+          "id": 6,
+          "bus": "rio",
+          "channel": -1
+        }
+      },
+      {
+        "owner": "drivetrain",
+        "slot": "br.steer",
+        "device": {
+          "family": "phoenix6",
+          "type": "talonfx",
+          "id": 5,
+          "bus": "rio",
+          "channel": -1
+        }
+      },
+      {
+        "owner": "drivetrain",
+        "slot": "br.steerEncoder",
+        "device": {
+          "family": "phoenix6",
+          "type": "cancoder",
+          "id": 10,
+          "bus": "rio",
+          "channel": -1
+        }
+      }
     ]
   },
-  "robotMappings": [
-    { "owner": "robot", "slot": "imu", "device": { "family": "phoenix6", "type": "pigeon2", "id": 13, "bus": "rio", "channel": -1 } }
-  ],
   "mechanisms": [
     {
       "id": "intake",
       "type": "mechanism",
       "label": "Wide Cube Intake",
-      "properties": { "motion": "roller", "motorModel": "neo", "gearRatio": 3.0 },
+      "attachment": {
+        "parentMechanismId": "chassis",
+        "parentLink": "root"
+      },
+      "mount": {
+        "position": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0,
+          "w": 1.0
+        }
+      },
+      "geometry": [],
+      "properties": {
+        "motion": "roller",
+        "motorModel": "neo",
+        "gearRatio": 3.0,
+        "motorCount": 1,
+        "neutralMode": "brake",
+        "statorCurrentLimitA": 0.0,
+        "efficiency": 1.0,
+        "reportMotorLimits": false,
+        "momentOfInertiaKgM2": 0.01,
+        "massKg": 2.0,
+        "lengthM": 0.3,
+        "drumRadiusM": 0.02,
+        "simulateGravity": true,
+        "comFraction": 0.5,
+        "viscousFrictionNmS": 0.001,
+        "coulombFrictionNm": 0.0,
+        "minPosition": 0.0,
+        "maxPosition": 0.0,
+        "startPosition": 0.0,
+        "limitMargin": 1e-06,
+        "limitPressedValue": true,
+        "sensorRatio": 1.0,
+        "sensorInverted": false,
+        "sensorOffsetRot": 0.0,
+        "axis": "z"
+      },
       "mappings": [
-        { "owner": "intake", "slot": "motor", "device": { "family": "hal", "type": "pwm", "id": -1, "channel": 0 } }
+        {
+          "owner": "intake",
+          "slot": "motor",
+          "device": {
+            "family": "hal",
+            "type": "pwm",
+            "id": -1,
+            "bus": "rio",
+            "channel": 0
+          }
+        }
       ]
     },
     {
       "id": "vault_launcher",
       "type": "mechanism",
       "label": "Vault Launcher",
-      "properties": { "motion": "roller", "motorModel": "kraken_x60", "gearRatio": 1.0 },
+      "attachment": {
+        "parentMechanismId": "chassis",
+        "parentLink": "root"
+      },
+      "mount": {
+        "position": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0,
+          "w": 1.0
+        }
+      },
+      "geometry": [],
+      "properties": {
+        "motion": "roller",
+        "motorModel": "kraken_x60",
+        "gearRatio": 1.0,
+        "motorCount": 1,
+        "neutralMode": "brake",
+        "statorCurrentLimitA": 0.0,
+        "efficiency": 1.0,
+        "reportMotorLimits": false,
+        "momentOfInertiaKgM2": 0.01,
+        "massKg": 2.0,
+        "lengthM": 0.3,
+        "drumRadiusM": 0.02,
+        "simulateGravity": true,
+        "comFraction": 0.5,
+        "viscousFrictionNmS": 0.001,
+        "coulombFrictionNm": 0.0,
+        "minPosition": 0.0,
+        "maxPosition": 0.0,
+        "startPosition": 0.0,
+        "limitMargin": 1e-06,
+        "limitPressedValue": true,
+        "sensorRatio": 1.0,
+        "sensorInverted": false,
+        "sensorOffsetRot": 0.0,
+        "axis": "z"
+      },
       "mappings": [
-        { "owner": "vault_launcher", "slot": "motor", "device": { "family": "hal", "type": "pwm", "id": -1, "channel": 1 } }
+        {
+          "owner": "vault_launcher",
+          "slot": "motor",
+          "device": {
+            "family": "hal",
+            "type": "pwm",
+            "id": -1,
+            "bus": "rio",
+            "channel": 1
+          }
+        }
       ]
     },
     {
       "id": "plank_arm",
       "type": "mechanism",
       "label": "Plank Press Arm",
-      "properties": { "motion": "roller", "motorModel": "neo", "gearRatio": 10.0 },
+      "attachment": {
+        "parentMechanismId": "chassis",
+        "parentLink": "root"
+      },
+      "mount": {
+        "position": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0,
+          "w": 1.0
+        }
+      },
+      "geometry": [],
+      "properties": {
+        "motion": "roller",
+        "motorModel": "neo",
+        "gearRatio": 10.0,
+        "motorCount": 1,
+        "neutralMode": "brake",
+        "statorCurrentLimitA": 0.0,
+        "efficiency": 1.0,
+        "reportMotorLimits": false,
+        "momentOfInertiaKgM2": 0.01,
+        "massKg": 2.0,
+        "lengthM": 0.3,
+        "drumRadiusM": 0.02,
+        "simulateGravity": true,
+        "comFraction": 0.5,
+        "viscousFrictionNmS": 0.001,
+        "coulombFrictionNm": 0.0,
+        "minPosition": 0.0,
+        "maxPosition": 0.0,
+        "startPosition": 0.0,
+        "limitMargin": 1e-06,
+        "limitPressedValue": true,
+        "sensorRatio": 1.0,
+        "sensorInverted": false,
+        "sensorOffsetRot": 0.0,
+        "axis": "z"
+      },
       "mappings": [
-        { "owner": "plank_arm", "slot": "motor", "device": { "family": "hal", "type": "pwm", "id": -1, "channel": 2 } }
+        {
+          "owner": "plank_arm",
+          "slot": "motor",
+          "device": {
+            "family": "hal",
+            "type": "pwm",
+            "id": -1,
+            "bus": "rio",
+            "channel": 2
+          }
+        }
       ]
+    }
+  ],
+  "robotMappings": [
+    {
+      "owner": "robot",
+      "slot": "imu",
+      "device": {
+        "family": "phoenix6",
+        "type": "pigeon2",
+        "id": 13,
+        "bus": "rio",
+        "channel": -1
+      }
     }
   ],
   "zones": [
     {
       "id": "doubloon_intake",
       "kind": "game_2027.pickup",
-      "local": { "position": { "x": 0.52, "y": 0.0, "z": 0.25 }, "rotation": { "x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0 } },
-      "sizeM": { "x": 0.65, "y": 0.85, "z": 0.55 },
-      "activation": { "mode": "all", "conditions": [ { "mechanismId": "intake", "value": "velocity", "op": "above", "threshold": 5.0 } ] },
-      "properties": { "pieceType": "doubloon", "maxCapacity": 3, "intakeRateHz": 6.0 }
+      "label": "",
+      "attachment": {
+        "parentMechanismId": "chassis",
+        "parentLink": "root"
+      },
+      "pose": {
+        "position": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0,
+          "w": 1.0
+        }
+      },
+      "sizeM": {
+        "x": 0.65,
+        "y": 0.85,
+        "z": 0.55
+      },
+      "properties": {
+        "pieceType": "doubloon",
+        "maxCapacity": 3,
+        "intakeRateHz": 6.0
+      },
+      "activation": {
+        "mode": "all",
+        "conditions": [
+          {
+            "mechanism": "",
+            "value": "velocity",
+            "op": "above",
+            "threshold": 5.0,
+            "tolerance": 0.1,
+            "absolute": true
+          }
+        ]
+      }
     },
     {
       "id": "vault_shooter",
       "kind": "game_2027.launcher",
-      "local": { "position": { "x": 0.30, "y": 0.0, "z": 0.72 }, "rotation": { "x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0 } },
-      "activation": { "mode": "all", "conditions": [ { "mechanismId": "vault_launcher", "value": "velocity", "op": "above", "threshold": 5.0 } ] },
-      "properties": { "pieceType": "doubloon", "fixedExitSpeedMps": 5.4, "fireRateHz": 2.0, "pitchRad": 0.65 }
+      "label": "",
+      "attachment": {
+        "parentMechanismId": "chassis",
+        "parentLink": "root"
+      },
+      "pose": {
+        "position": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0,
+          "w": 1.0
+        }
+      },
+      "sizeM": {
+        "x": 0.3,
+        "y": 0.3,
+        "z": 0.3
+      },
+      "properties": {
+        "pieceType": "doubloon",
+        "fixedExitSpeedMps": 5.4,
+        "fireRateHz": 2.0,
+        "pitchRad": 0.65,
+        "flywheelMechanism": "",
+        "wheelRadiusM": 0.05,
+        "efficiency": 0.85,
+        "hoodMechanism": "",
+        "minExitSpeedMps": 1.0,
+        "shotGhostS": 0.25
+      },
+      "activation": {
+        "mode": "all",
+        "conditions": [
+          {
+            "mechanism": "",
+            "value": "velocity",
+            "op": "above",
+            "threshold": 5.0,
+            "tolerance": 0.1,
+            "absolute": true
+          }
+        ]
+      }
     },
     {
       "id": "plank_press",
       "kind": "game_2027.plank_press",
-      "local": { "position": { "x": 0.55, "y": 0.0, "z": 0.50 }, "rotation": { "x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0 } },
-      "sizeM": { "x": 0.45, "y": 0.50, "z": 0.45 },
-      "activation": { "mode": "all", "conditions": [ { "mechanismId": "plank_arm", "value": "velocity", "op": "above", "threshold": 2.0 } ] },
-      "properties": { "pressForceN": 900.0 }
+      "label": "",
+      "attachment": {
+        "parentMechanismId": "chassis",
+        "parentLink": "root"
+      },
+      "pose": {
+        "position": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0,
+          "w": 1.0
+        }
+      },
+      "sizeM": {
+        "x": 0.45,
+        "y": 0.5,
+        "z": 0.45
+      },
+      "properties": {
+        "pressForceN": 900.0
+      },
+      "activation": {
+        "mode": "all",
+        "conditions": [
+          {
+            "mechanism": "",
+            "value": "velocity",
+            "op": "above",
+            "threshold": 2.0,
+            "tolerance": 0.1,
+            "absolute": true
+          }
+        ]
+      }
     }
   ],
+  "cameras": [],
+  "sensors": [],
   "startPositions": [
-    { "id": "blue_right", "label": "Blue Right", "alliance": "blue", "pose": { "xM": 2.44, "yM": 2.0, "headingRad": 0.0 } }
+    {
+      "id": "blue_right",
+      "label": "Blue Right",
+      "alliance": "blue",
+      "xM": 2.44,
+      "yM": 2.0,
+      "headingRad": 0.0
+    }
   ],
+  "motionLinks": [],
+  "battery": {
+    "nominalVoltageV": 12.6,
+    "internalResistanceOhm": 0.015,
+    "brownoutVoltageV": 6.8
+  },
+  "sim": {
+    "stepUs": 5000,
+    "seed": 1,
+    "physics": {
+      "subSteps": 4,
+      "sleeping": true,
+      "gravity": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": -9.81
+      }
+    }
+  },
   "plugins": {
     "game_2027": {
       "schemaVersion": 1,
@@ -111,7 +844,24 @@
         "preloadCount": 3,
         "flag1Threshold": 2,
         "flag2Threshold": 4,
-        "flag3Threshold": 6
+        "flag3Threshold": 6,
+        "flag1DurationS": 15.0,
+        "humanPlayersEnabled": true,
+        "hpReserveBoulders": 6,
+        "hpFirstTossS": 2.0,
+        "hpTossIntervalS": 8.0,
+        "containersEnabled": true,
+        "containerBoulders": 6,
+        "containerTriggerHoldS": 0.5,
+        "containerCooldownS": 2.0,
+        "recycleScoredBoulders": true,
+        "boulderReturnDelayS": 1.5,
+        "lockPlankUntilEndgame": true,
+        "plankMassKg": 35.0,
+        "plankDampingNms": 120.0,
+        "plankBalanceToleranceDeg": 3.0,
+        "plankBalanceHoldS": 2.0,
+        "assessObjectiveFouls": true
       }
     }
   }
