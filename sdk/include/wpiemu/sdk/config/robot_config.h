@@ -66,6 +66,8 @@ struct BatteryConfig {
     double nominalVoltageV = kNominalBatteryVoltageV;
     double internalResistanceOhm = 0.015;
     double brownoutVoltageV = 6.8;
+    bool mainBreakerEnabled = false;
+    double mainBreakerRatingA = 120.0;
 };
 
 struct SimSettings {

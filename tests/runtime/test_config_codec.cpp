@@ -285,6 +285,23 @@ TEST_CASE("config codec: the structured attachment is the only form written and 
     CHECK(b.value().mechanisms[1].attachment.onChassis());
 }
 
+TEST_CASE("config codec: battery mainBreakerEnabled and mainBreakerRatingA default off and round trip") {
+    RobotConfig c = sampleConfig();
+    const RobotConfigCodec codec;
+    const Value defVal = codec.toValue(c);
+    CHECK(defVal.find("battery")->find("mainBreakerEnabled") == nullptr);
+    CHECK(defVal.find("battery")->find("mainBreakerRatingA") == nullptr);
+
+    c.battery.mainBreakerEnabled = true;
+    c.battery.mainBreakerRatingA = 100.0;
+    const Value withBreaker = codec.toValue(c);
+    REQUIRE(withBreaker.find("battery")->find("mainBreakerEnabled") != nullptr);
+    const auto back = codec.fromValue(withBreaker);
+    REQUIRE(back.ok());
+    CHECK(back.value().battery.mainBreakerEnabled);
+    CHECK(back.value().battery.mainBreakerRatingA == doctest::Approx(100.0));
+}
+
 TEST_CASE("config codec: couplingGearRatio defaults to 0 and round trips when non-zero") {
     RobotConfig c = sampleConfig();
     const RobotConfigCodec codec;

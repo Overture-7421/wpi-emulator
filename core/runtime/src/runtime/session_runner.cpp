@@ -216,9 +216,10 @@ void SessionRunner::doTick(Clock::time_point now) {
             nextTickAt_ = now + interval;  // fell behind: resync, no catch-up burst
     }
 
-    if (const bool browned = session_.battery().brownedOut(); browned != brownoutSent_) {
-        brownoutSent_ = browned;
-        logger_.warn("runner", browned ? "brownout: robot disabled" : "brownout cleared");
+    if (const bool powerOff = session_.battery().powerDisabled(); powerOff != brownoutSent_) {
+        brownoutSent_ = powerOff;
+        if (session_.battery().breakerTripped()) logger_.warn("runner", "main breaker tripped: robot disabled");
+        else logger_.warn("runner", powerOff ? "brownout: robot disabled" : "brownout cleared");
         sendDriverStation();
     } else if (session_.gameSpecificMessage() != gameMessageSent_) {
         sendDriverStation();  // the game plugin latched (or cleared) its FMS game data during this tick
@@ -387,7 +388,7 @@ void SessionRunner::finish() {
 
 proto::DsState SessionRunner::effectiveDs() const {
     proto::DsState ds = requestedDs_;
-    if (session_.battery().brownedOut()) ds.enabled = false;
+    if (session_.battery().powerDisabled()) ds.enabled = false;
     if (auto message = session_.gameSpecificMessage()) ds.gameSpecificMessage = std::move(*message);
     ds.sessionId = channel_.sessionId();
     ds.runEpoch = channel_.runEpoch();

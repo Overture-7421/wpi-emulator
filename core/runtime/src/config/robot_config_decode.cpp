@@ -342,6 +342,8 @@ void readMotionLinks(const Value& links, Ctx& ctx, RobotConfig& cfg) {
 void readBattery(const Value& b, Ctx& ctx, RobotConfig& cfg) {
     ObjReader r(b, "battery", ctx);
     batteryFields(r, cfg.battery);
+    r.boolean("mainBreakerEnabled", cfg.battery.mainBreakerEnabled);
+    r.dbl("mainBreakerRatingA", cfg.battery.mainBreakerRatingA);
 }
 
 void readSim(const Value& s, Ctx& ctx, RobotConfig& cfg) {

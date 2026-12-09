@@ -194,7 +194,13 @@ Value startPoseValue(const RobotStartPose& p) {
     return out.take();
 }
 
-Value batteryValue(const BatteryConfig& b) { return encodeObject(b, batteryFields<ObjWriter, const BatteryConfig>); }
+Value batteryValue(const BatteryConfig& b) {
+    ObjWriter out;
+    batteryFields(out, b);
+    if (b.mainBreakerEnabled) out.boolean("mainBreakerEnabled", true);
+    if (b.mainBreakerRatingA != 120.0) out.dbl("mainBreakerRatingA", b.mainBreakerRatingA);
+    return out.take();
+}
 
 Value simValue(const SimSettings& s) {
     ObjWriter out;

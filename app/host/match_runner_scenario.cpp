@@ -125,6 +125,10 @@ void parseWorldOverrides(const sdk::Value& w, MatchScenario& out) {
     out.comHeightM = readNumber(w, "comHeightM", -1.0);
     out.batteryResistanceOhm = readNumber(w, "batteryResistanceOhm", -1.0);
     out.batteryNominalV = readNumber(w, "batteryNominalV", -1.0);
+    if (const auto* mbe = w.find("mainBreakerEnabled"); mbe && mbe->isBool()) {
+        out.mainBreakerEnabled = mbe->asBool(false);
+    }
+    out.mainBreakerRatingA = readNumber(w, "mainBreakerRatingA", -1.0);
     out.cameraPosNoiseM = readNumber(w, "cameraPosNoiseM", -1.0);
     out.cameraYawNoiseDeg = readNumber(w, "cameraYawNoiseDeg", -1.0);
     if (const auto* cr = w.find("couplingGearRatio"); cr && cr->isNumber() && std::isfinite(cr->asDouble(0.0))) {
@@ -255,6 +259,8 @@ void applyScenarioWorldOverrides(sdk::RobotConfig& cfg, const MatchScenario& sc)
     }
     if (sc.batteryResistanceOhm > 0.0) cfg.battery.internalResistanceOhm = sc.batteryResistanceOhm;
     if (sc.batteryNominalV > 0.0) cfg.battery.nominalVoltageV = sc.batteryNominalV;
+    if (sc.mainBreakerEnabled.has_value()) cfg.battery.mainBreakerEnabled = *sc.mainBreakerEnabled;
+    if (sc.mainBreakerRatingA > 0.0) cfg.battery.mainBreakerRatingA = sc.mainBreakerRatingA;
     if (sc.cameraPosNoiseM >= 0.0 || sc.cameraYawNoiseDeg >= 0.0) {
         for (auto& cam : cfg.cameras) {
             if (sc.cameraPosNoiseM >= 0.0) cam.positionNoiseM = static_cast<float>(sc.cameraPosNoiseM);

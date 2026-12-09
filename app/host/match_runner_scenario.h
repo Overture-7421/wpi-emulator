@@ -86,6 +86,8 @@ struct MatchScenario {
     double comHeightM = -1.0;
     double batteryResistanceOhm = -1.0;
     double batteryNominalV = -1.0;
+    std::optional<bool> mainBreakerEnabled;
+    double mainBreakerRatingA = -1.0;
     double cameraPosNoiseM = -1.0;
     double cameraYawNoiseDeg = -1.0;
     std::optional<double> couplingGearRatio;

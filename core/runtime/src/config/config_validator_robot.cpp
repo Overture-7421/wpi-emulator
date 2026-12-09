@@ -29,6 +29,8 @@ void validateSimSettings(const RobotConfig& c, std::vector<Issue>& out) {
         add(out, Severity::Error, "battery.internalResistanceOhm", "resistance must be >= 0", issue_code::kBatteryInvalid);
     if (!(b.brownoutVoltageV >= 0.0) || b.brownoutVoltageV >= b.nominalVoltageV)
         add(out, Severity::Error, "battery.brownoutVoltageV", "brownout voltage must be in [0, nominal)", issue_code::kBatteryInvalid);
+    if (!(b.mainBreakerRatingA > 0.0) || !std::isfinite(b.mainBreakerRatingA))
+        add(out, Severity::Error, "battery.mainBreakerRatingA", "main breaker rating must be positive", issue_code::kBatteryInvalid);
 }
 
 }  // namespace wpiemu::core::config::detail

@@ -334,6 +334,31 @@ void DeviceHub::onActuatorFrame(const proto::ActuatorFrame& frame) {
     }
 }
 
+void DeviceHub::writePowerDistribution(double voltageV, std::span<const double> channelCurrentsA) {
+    for (std::size_t i = 0; i < infos_.size(); ++i) {
+        const auto& d = infos_[i];
+        if (!d.live || d.descriptor.family != "hal" || d.descriptor.type != "power_distribution" ||
+            d.aliasState == AliasState::Conflict)
+            continue;
+        setInput(i, signal::kSupplyVoltage, voltageV);
+        int channelCount = 0;
+        for (const auto& spec : d.signalSpecs) {
+            if (spec.name.rfind("channelCurrent", 0) == 0) ++channelCount;
+        }
+        if (channelCount <= 0) continue;
+        for (int ch = 0; ch < channelCount; ++ch) {
+            double amps = (static_cast<std::size_t>(ch) < channelCurrentsA.size())
+                              ? std::max(0.0, channelCurrentsA[static_cast<std::size_t>(ch)])
+                              : 0.0;
+            if (ch == channelCount - 1) {
+                for (std::size_t extra = static_cast<std::size_t>(channelCount); extra < channelCurrentsA.size(); ++extra)
+                    amps += std::max(0.0, channelCurrentsA[extra]);
+            }
+            setInput(i, "channelCurrent" + std::to_string(ch), amps);
+        }
+    }
+}
+
 void DeviceHub::buildSensorFrame(proto::SensorFrame& out, bool full) {
     full = full || fullFramePending_;
     fullFramePending_ = false;
@@ -341,10 +366,11 @@ void DeviceHub::buildSensorFrame(proto::SensorFrame& out, bool full) {
     out.full = full;
     out.batteryVoltageV = battery_;
     for (std::size_t i = 0; i < infos_.size(); ++i) {
-        const bool autoFedOnboardImu =
-            infos_[i].descriptor.family == "hal" && infos_[i].descriptor.type == "imu" &&
+        const bool autoFedSystemDevice =
+            infos_[i].descriptor.family == "hal" &&
+            (infos_[i].descriptor.type == "imu" || infos_[i].descriptor.type == "power_distribution") &&
             infos_[i].aliasState != AliasState::Conflict;
-        if (!infos_[i].live || (!infos_[i].mapped && !autoFedOnboardImu)) continue;
+        if (!infos_[i].live || (!infos_[i].mapped && !autoFedSystemDevice)) continue;
         Extra& e = extras_[i];
         for (std::size_t s = 0; s < e.value.size(); ++s) {
             if (!isInputDirection(infos_[i].signalSpecs[s].direction) || !e.written[s]) continue;

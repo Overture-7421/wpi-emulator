@@ -462,15 +462,28 @@ void RobotSimulation::writeImu(double dt) {
 
 void RobotSimulation::updateBrownoutWarning() {
     const bool now = battery_.brownedOut();
-    if (now == brownoutWarned_) return;
-    brownoutWarned_ = now;
-    if (now) {
-        warnings_.push_back({Severity::Error, DeviceId{}, "brownout",
-                             "battery sagged below the brownout voltage (" +
-                                 std::to_string(battery_.config().brownoutVoltageV) + " V)"});
-        logger_->warn("session", "brownout at t=" + std::to_string(clock_->simTimeSeconds()) + " s");
-    } else {
-        std::erase_if(warnings_, [](const HubWarning& w) { return w.code == "brownout"; });
+    if (now != brownoutWarned_) {
+        brownoutWarned_ = now;
+        if (now) {
+            warnings_.push_back({Severity::Error, DeviceId{}, "brownout",
+                                 "battery sagged below the brownout voltage (" +
+                                     std::to_string(battery_.config().brownoutVoltageV) + " V)"});
+            logger_->warn("session", "brownout at t=" + std::to_string(clock_->simTimeSeconds()) + " s");
+        } else {
+            std::erase_if(warnings_, [](const HubWarning& w) { return w.code == "brownout"; });
+        }
+    }
+    const bool tripped = battery_.breakerTripped();
+    if (tripped != breakerWarned_) {
+        breakerWarned_ = tripped;
+        if (tripped) {
+            warnings_.push_back({Severity::Error, DeviceId{}, "breaker_tripped",
+                                 "main breaker tripped (" + std::to_string(battery_.config().mainBreakerRatingA) +
+                                     " A rating)"});
+            logger_->warn("session", "main breaker tripped at t=" + std::to_string(clock_->simTimeSeconds()) + " s");
+        } else {
+            std::erase_if(warnings_, [](const HubWarning& w) { return w.code == "breaker_tripped"; });
+        }
     }
 }
 
@@ -483,7 +496,27 @@ void RobotSimulation::samplePostPhysics(double dt, SimTimeUs simTimeUs, IGameSta
     }
 
     writeImu(dt);
-    hub_.setBatteryVoltage(battery_.update(baselineCurrentA_ + lastMechanismCurrentA_ + lastDrivetrainCurrentA_));
+    const double totalCurrentA = baselineCurrentA_ + lastMechanismCurrentA_ + lastDrivetrainCurrentA_;
+    hub_.setBatteryVoltage(battery_.update(totalCurrentA, dt));
+
+    // Populate coherent PDH channel currents so PowerDistribution.getTotalCurrent() matches plant total draw.
+    pdhChannelCurrents_.clear();
+    if (!battery_.breakerTripped()) {
+        if (drivetrain_) {
+            for (const WheelState& st : drivetrain_->wheelStates()) {
+                pdhChannelCurrents_.push_back(std::abs(st.driveMotorCurrentA));
+                pdhChannelCurrents_.push_back(std::abs(st.steerMotorCurrentA));
+            }
+        }
+        for (const auto& m : mechanismInstances_) {
+            pdhChannelCurrents_.push_back(std::max(0.0, m->batteryCurrentA()));
+        }
+        pdhChannelCurrents_.push_back(std::max(0.0, baselineCurrentA_));
+    }
+    double pdhSumA = 0.0;
+    for (double a : pdhChannelCurrents_) pdhSumA += a;
+    lastPdhTotalCurrentA_ = pdhSumA;
+    hub_.writePowerDistribution(battery_.voltageV(), pdhChannelCurrents_);
     updateBrownoutWarning();
 
     if (vision_) vision_->step(simTimeUs, world_->pose(chassis_.body), directory_.get(), *rng_);
@@ -518,8 +551,10 @@ void RobotSimulation::reset(const Pose3& spawnPose) {
     imuAccelFilterInit_ = false;
     lastDrivetrainCurrentA_ = 0.0;
     lastMechanismCurrentA_ = 0.0;
+    lastPdhTotalCurrentA_ = 0.0;
     brownoutWarned_ = false;
-    std::erase_if(warnings_, [](const HubWarning& w) { return w.code == "brownout"; });
+    breakerWarned_ = false;
+    std::erase_if(warnings_, [](const HubWarning& w) { return w.code == "brownout" || w.code == "breaker_tripped"; });
     std::fill(replicatedWheelSteer_.begin(), replicatedWheelSteer_.end(), 0.f);
     std::fill(replicatedWheelSpin_.begin(), replicatedWheelSpin_.end(), 0.f);
     writeImu(0.0);
@@ -627,6 +662,9 @@ void RobotSimulation::populateSnapshotFocus(SnapshotBuilder& builder, bool robot
     d.batteryCurrentA = battery_.currentA();
     d.drivetrainCurrentA = lastDrivetrainCurrentA_;
     d.mechanismCurrentA = lastMechanismCurrentA_;
+    d.pdhTotalCurrentA = lastPdhTotalCurrentA_;
+    d.breakerHeat = battery_.breakerHeat();
+    d.breakerTripped = battery_.breakerTripped();
     d.brownedOut = battery_.brownedOut();
     d.brownoutCount = battery_.brownoutCount();
     d.driverStation = ds_;

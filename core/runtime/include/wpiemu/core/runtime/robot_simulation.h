@@ -206,7 +206,10 @@ private:
     double imuAccelLpfHz_ = 0.0;
     double lastDrivetrainCurrentA_ = 0.0;
     double lastMechanismCurrentA_ = 0.0;
+    double lastPdhTotalCurrentA_ = 0.0;
     bool brownoutWarned_ = false;
+    bool breakerWarned_ = false;
+    std::vector<double> pdhChannelCurrents_;
 
     std::vector<sdk::MotionAxisBinding> motionAxes_;
     std::vector<sdk::PlantState> motionStarts_;
