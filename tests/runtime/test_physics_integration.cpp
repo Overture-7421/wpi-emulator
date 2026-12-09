@@ -223,6 +223,8 @@ TEST_CASE("integration: drive-steer couplingGearRatio adds steer-coupled rotor r
     const WheelState& fl = s.drivetrain()->wheelStates().front();
     REQUIRE(std::abs(fl.steerAngleRad) > 0.1);
     REQUIRE(std::abs(fl.steerOmegaRadPerSec) > 0.5);
+    // Shorted 0 V brake on the coupled drive motor pulls the wheel backward against positive azimuth rotation.
+    CHECK(fl.driveWheelOmegaRadPerSec < -0.05);
 
     double rotorPosRot = 0.0, rotorVelRps = 0.0;
     bool posSeen = false, velSeen = false;
