@@ -207,6 +207,22 @@ Value simValue(const SimSettings& s) {
     out.i64("stepUs", s.stepUs);
     out.u64("seed", s.seed);
     out.set("physics", encodeObject(s.physics, physicsFields<ObjWriter, const PhysicsConfig>));
+    if (!s.terrainPatches.empty()) {
+        Value arr = Value::makeArray();
+        for (const TerrainPatch& p : s.terrainPatches) {
+            ObjWriter pw;
+            pw.str("name", p.name);
+            pw.vec3("centerM", p.centerM);
+            pw.flt("lengthM", p.lengthM);
+            pw.flt("widthM", p.widthM);
+            pw.flt("ridgeHeightM", p.ridgeHeightM);
+            pw.flt("plateauLengthM", p.plateauLengthM);
+            pw.flt("yawRad", p.yawRad);
+            pw.flt("frictionScale", p.frictionScale);
+            arr.push_back(pw.take());
+        }
+        out.set("terrainPatches", std::move(arr));
+    }
     return out.take();
 }
 

@@ -220,7 +220,8 @@ Status RobotSimulation::init(RobotSimulationParts& parts) {
         Result<std::unique_ptr<ITireModel>> tire = parts.tireModels->create(config_->drivetrain.spec.tireModel);
         if (!tire) return makeError(tire.error().code, "tire model: " + tire.error().message);
         tire_ = std::move(tire).value();
-        const DrivetrainBuildArgs args{config_->drivetrain.spec, config_->chassis, *world_, chassis_.body, *tire_};
+        const DrivetrainBuildArgs args{config_->drivetrain.spec, config_->chassis, *world_,
+                                       chassis_.body,           *tire_,           config_->sim.terrainPatches};
         Result<std::unique_ptr<IDrivetrain>> dt = parts.drivetrains->create(config_->drivetrain.spec.kind, args);
         if (!dt) return makeError(dt.error().code, "drivetrain: " + dt.error().message);
         drivetrain_ = std::move(dt).value();

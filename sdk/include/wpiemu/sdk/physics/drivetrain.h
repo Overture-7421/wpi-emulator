@@ -16,6 +16,7 @@
 #include "wpiemu/sdk/mechanisms/motion_link.h"
 #include "wpiemu/sdk/physics/chassis_spec.h"
 #include "wpiemu/sdk/physics/physics_world.h"
+#include "wpiemu/sdk/physics/terrain_patch.h"
 #include "wpiemu/sdk/physics/tire_model.h"
 
 namespace wpiemu::sdk {
@@ -84,6 +85,7 @@ struct DrivetrainBuildArgs {
     IPhysicsWorld& world;
     BodyId chassisBody;
     const ITireModel& tire;
+    std::span<const TerrainPatch> terrainPatches = {};
 };
 
 // Turns wheel commands into traction forces on the chassis body.

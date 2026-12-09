@@ -119,10 +119,19 @@ defined in [tire_models.cpp](../../core/physics/src/tire_models.cpp).
 
 Drive current limits apply per motor. Reported wheel current is nonnegative supply
 draw: positive electrical power divided by motor nominal voltage, not stator current
-or regenerated power. `WheelCommand` carries voltage only: **0 V brakes** and does
-not represent a disconnected or coasting controller. Steering has no tire-scrub
-torque or steer-current limit. One-way follower traction is approximate and adds no
-reflected drive load; see [motion links](mechanisms.md#one-way-motion-links).
+or regenerated power. `WheelCommand` carries motor voltages plus `driveCoast` /
+`steerCoast` flags: **0 V brakes** by default (shorted terminals) and coasts (open
+terminals, zero electrical braking torque/damping) when coast is active. Steering has no
+tire-scrub torque or steer-current limit. One-way follower traction is approximate and adds
+no reflected drive load; see [motion links](mechanisms.md#one-way-motion-links).
+
+## Terrain patches
+
+Optional `sim.terrainPatches` (`TerrainPatch`, default empty) spawn static `layer::Field`
+convex ramp or bump prisms (triangular when `plateauLengthM == 0`, trapezoidal when
+`plateauLengthM > 0`) into the physics world. Driving over a patch tilts the 3D chassis body
+through normal Box3D contact, propagates pitch and roll into the IMU, scales normal loads by
+`up.z`, and multiplies grounded tire `mu` by `frictionScale` while inside the patch footprint.
 
 ## Chassis coupling
 

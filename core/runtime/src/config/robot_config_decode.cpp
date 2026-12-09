@@ -354,6 +354,26 @@ void readSim(const Value& s, Ctx& ctx, RobotConfig& cfg) {
         ObjReader pr(*ph, "sim.physics", ctx);
         physicsFields(pr, cfg.sim.physics);
     }
+    if (const Value* patches = r.get("terrainPatches")) {
+        if (!patches->isArray()) {
+            ctx.err("sim.terrainPatches", "expected an array");
+        } else {
+            for (std::size_t i = 0; i < patches->array().size(); ++i) {
+                const std::string pp = "sim.terrainPatches[" + std::to_string(i) + "]";
+                ObjReader tr(patches->array()[i], pp, ctx);
+                TerrainPatch p;
+                tr.str("name", p.name);
+                tr.vec3("centerM", p.centerM);
+                tr.flt("lengthM", p.lengthM);
+                tr.flt("widthM", p.widthM);
+                tr.flt("ridgeHeightM", p.ridgeHeightM);
+                tr.flt("plateauLengthM", p.plateauLengthM);
+                tr.flt("yawRad", p.yawRad);
+                tr.flt("frictionScale", p.frictionScale);
+                cfg.sim.terrainPatches.push_back(std::move(p));
+            }
+        }
+    }
 }
 
 void readPlugins(const Value& ps, Ctx& ctx, RobotConfig& cfg) {

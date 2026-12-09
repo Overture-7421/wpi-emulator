@@ -15,7 +15,9 @@ SimulationSession::SimulationSession(SessionParts& parts, SimTimeUs stepUs)
       rng_(parts.config.sim.seed),
       seed_(parts.config.sim.seed) {}
 
-SimulationSession::~SimulationSession() = default;
+SimulationSession::~SimulationSession() {
+    if (world_ && terrainBody_.valid()) world_->destroyBody(terrainBody_);
+}
 
 Result<std::unique_ptr<SimulationSession>> SessionBuilder::build(SessionParts parts) {
     if (!parts.world) return makeError(ErrorCode::InvalidArgument, "session needs a physics world");
@@ -44,6 +46,11 @@ Status SimulationSession::build(SessionParts& parts) {
         Result<std::unique_ptr<IField>> field = parts.fallbackField(*world_);
         if (!field) return makeError(field.error().code, "default field: " + field.error().message);
         field_ = std::move(field).value();
+    }
+    if (!parts.config.sim.terrainPatches.empty()) {
+        Result<BodyId> tb = addTerrainPatchesToWorld(*world_, parts.config.sim.terrainPatches);
+        if (!tb) return tb.error();
+        terrainBody_ = tb.value();
     }
 
     // 2. single-robot simulation (chassis, drivetrain, slots, mechanisms, motion links, sensors, vision)

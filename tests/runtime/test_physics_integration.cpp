@@ -246,4 +246,74 @@ TEST_CASE("integration: drive-steer couplingGearRatio adds steer-coupled rotor r
     CHECK(rotorVelRps == doctest::Approx(expectedVelRps).epsilon(1e-4));
 }
 
+TEST_CASE("integration: terrain ramp patch tilts swerve chassis and drives IMU pitch") {
+    PhysicsRegistries registries;
+    RobotConfig c = sampleConfig();
+    c.sim.physics = PhysicsConfig{};
+    c.drivetrain.spec.kind = "swerve";
+    c.drivetrain.spec.tireModel = "brush";
+    c.drivetrain.mappings.clear();
+    int can = 1;
+    for (WheelSpec& w : c.drivetrain.spec.wheels) {
+        w.kind = WheelKind::Swerve;
+        w.steered = true;
+        w.positionM.z = w.radiusM;
+        c.drivetrain.mappings.push_back(
+            {{slot_owner::kDrivetrain, w.name + ".drive"}, DeviceKey{"phoenix6", "talonfx", can, "rio", -1}});
+        c.drivetrain.mappings.push_back(
+            {{slot_owner::kDrivetrain, steerSlotName(w.name)}, DeviceKey{"phoenix6", "talonfx", can + 10, "rio", -1}});
+        ++can;
+    }
+    c.mechanisms.clear();
+    c.robotMappings = {{{slot_owner::kRobot, slot_owner::kRobotImuSlot}, DeviceKey{"phoenix6", "pigeon2", 20, "rio", -1}, false}};
+
+    TerrainPatch bump;
+    bump.name = "test_bump";
+    bump.centerM = Vec3{1.4f, 0.f, 0.f};
+    bump.lengthM = 1.6f;
+    bump.widthM = 3.0f;
+    bump.ridgeHeightM = 0.16f;
+    bump.plateauLengthM = 0.2f;
+    bump.frictionScale = 0.6f;
+    c.sim.terrainPatches.push_back(bump);
+
+    CHECK(terrainFrictionScaleAt(c.sim.terrainPatches, Vec3{1.4f, 0.f, 0.1f}) == doctest::Approx(0.6f));
+    CHECK(terrainFrictionScaleAt(c.sim.terrainPatches, Vec3{5.0f, 0.f, 0.f}) == doctest::Approx(1.0f));
+
+    const auto session = buildSessionOnFloor(registries, c);
+    SimulationSession& s = *session;
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        s.hub().onAnnounce(talonFxAnnounce(101 + i, static_cast<int>(i) + 1));
+        s.hub().onAnnounce(talonFxAnnounce(111 + i, static_cast<int>(i) + 11));
+    }
+    s.hub().onAnnounce(wpiemu::sdk::testing::pigeon2Announce(150, 20, "rad"));
+
+    proto::ActuatorFrame outputs;
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        outputs.samples.push_back({DeviceId{101 + i}, 1, 8.0});
+        outputs.samples.push_back({DeviceId{111 + i}, 1, 0.0});
+    }
+    s.hub().onActuatorFrame(outputs);
+
+    proto::SensorFrame out;
+    float maxAbsPitchRad = 0.f;
+    double maxAbsImuPitchRad = 0.0;
+    float maxZ = 0.f;
+    for (int i = 0; i < 450; ++i) {
+        s.tick(out, true);
+        const Pose3 pose = s.world().pose(s.chassisBody());
+        maxAbsPitchRad = std::max(maxAbsPitchRad, std::fabs(pose.rotation.toEuler().pitchRad));
+        maxZ = std::max(maxZ, pose.position.z);
+        for (const auto& sample : out.samples) {
+            if (sample.device == DeviceId{150} && sample.signal == 1) {
+                maxAbsImuPitchRad = std::max(maxAbsImuPitchRad, std::fabs(sample.value));
+            }
+        }
+    }
+    CHECK(maxAbsPitchRad > 0.12f);  // > ~7 deg real 3D chassis tilt
+    CHECK(maxAbsImuPitchRad == doctest::Approx(static_cast<double>(maxAbsPitchRad)).epsilon(0.05));
+    CHECK(maxZ > c.chassis.comHeightM + 0.05f);
+    CHECK(s.world().pose(s.chassisBody()).position.x > 1.8f);  // crossed past the bump
+}
+
 #endif

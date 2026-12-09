@@ -101,6 +101,7 @@ private:
     const sdk::ITireModel* tire_;
     TractionOptions options_;
     sdk::MassProperties mass_;
+    std::vector<sdk::TerrainPatch> terrainPatches_;
 
     std::vector<Wheel> wheels_;
     std::vector<sdk::WheelState> states_;

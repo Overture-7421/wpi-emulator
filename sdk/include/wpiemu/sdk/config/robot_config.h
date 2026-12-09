@@ -25,6 +25,7 @@
 #include "wpiemu/sdk/mechanisms/motion_link.h"
 #include "wpiemu/sdk/physics/chassis_spec.h"
 #include "wpiemu/sdk/physics/physics_types.h"
+#include "wpiemu/sdk/physics/terrain_patch.h"
 
 namespace wpiemu::sdk {
 
@@ -74,6 +75,7 @@ struct SimSettings {
     std::int64_t stepUs = kDefaultStepUs;   // 200 Hz
     std::uint64_t seed = 1;
     PhysicsConfig physics;
+    std::vector<TerrainPatch> terrainPatches;
 };
 
 struct DrivetrainConfig {

@@ -61,7 +61,8 @@ TractionDrivetrain::TractionDrivetrain(Layout layout, std::string kind, const Dr
       body_(args.chassisBody),
       tire_(&args.tire),
       options_(std::move(options)),
-      mass_(chassisMassProperties(args.chassis)) {
+      mass_(chassisMassProperties(args.chassis)),
+      terrainPatches_(args.terrainPatches.begin(), args.terrainPatches.end()) {
     if (!options_.motorModels)
         options_.motorModels = [](const MotorSpec& s) { return std::make_unique<DcMotorModel>(s); };
     steerable_ = layout == Layout::Swerve;
@@ -286,7 +287,11 @@ void TractionDrivetrain::advanceWheel(std::size_t i, WheelCommand cmd, float dt,
         }
     }
 
-    TireOutput out = tire_->solve(w.tire, in, drive);
+    TireParams effectiveTire = w.tire;
+    if (contact && !terrainPatches_.empty()) {
+        effectiveTire.mu *= terrainFrictionScaleAt(terrainPatches_, ground_[i].point);
+    }
+    TireOutput out = tire_->solve(effectiveTire, in, drive);
     // A (third-party) tire model must never poison the wheel or the body: no force, keep the
     // previous spin.
     if (!std::isfinite(out.fLongN) || !std::isfinite(out.fLatN)) out.fLongN = out.fLatN = 0.f;

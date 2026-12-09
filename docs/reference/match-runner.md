@@ -32,7 +32,7 @@ modifying the project), runs the robot project headlessly, and writes output fil
 | `readyFile` / `startedFile` | string | empty | Handshake files for an external NetworkTables companion to configure choosers while paused. |
 | `driver` | object | `{ "type": "synthetic" }` | `{ "type": "synthetic" | "script" | "none", "segments": [...] }`. Each segment has `startS`, `endS`, axes (`lx`, `ly`, `rx`, `lt`, `rt`), buttons (`lb`, `rb`, `btnA`, `btnB`, `btnX`, `btnY`), and `phaseLabel`. |
 | `disturbances` | array | `[]` | Timed external chassis wrenches: `{ "startS", "durationS", "forceN": [x,y,z], "torqueNm": [x,y,z], "robotRelative": false }`. Active wrenches sum and apply through `ISimController::setExternalWrench`. |
-| `worldOverrides` | object | `{}` | In-memory overrides for `tireMu`, `couplingGearRatio`, `massKg`, `comHeightM`, `batteryResistanceOhm`, `batteryNominalV`, `mainBreakerEnabled`, `mainBreakerRatingA`, `cameraPosNoiseM`, `cameraYawNoiseDeg`, and `gamePluginId`. |
+| `worldOverrides` | object | `{}` | In-memory overrides for `tireMu`, `couplingGearRatio`, `massKg`, `comHeightM`, `batteryResistanceOhm`, `batteryNominalV`, `mainBreakerEnabled`, `mainBreakerRatingA`, `cameraPosNoiseM`, `cameraYawNoiseDeg`, `terrainPatches`, and `gamePluginId`. |
 | `extraEnv` | object | `{}` | Extra environment variables forwarded to the robot process. |
 
 ## Outputs

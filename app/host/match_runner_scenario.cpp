@@ -134,6 +134,21 @@ void parseWorldOverrides(const sdk::Value& w, MatchScenario& out) {
     if (const auto* cr = w.find("couplingGearRatio"); cr && cr->isNumber() && std::isfinite(cr->asDouble(0.0))) {
         out.couplingGearRatio = cr->asDouble(0.0);
     }
+    if (const auto* tp = w.find("terrainPatches"); tp && tp->isArray()) {
+        for (const auto& item : tp->array()) {
+            if (!item.isObject()) continue;
+            sdk::TerrainPatch p;
+            p.name = readString(item, "name", "patch");
+            p.centerM = readVec3(item, "centerM");
+            p.lengthM = static_cast<float>(readNumber(item, "lengthM", 1.0));
+            p.widthM = static_cast<float>(readNumber(item, "widthM", 2.0));
+            p.ridgeHeightM = static_cast<float>(readNumber(item, "ridgeHeightM", 0.15));
+            p.plateauLengthM = static_cast<float>(readNumber(item, "plateauLengthM", 0.0));
+            p.yawRad = static_cast<float>(readNumber(item, "yawRad", 0.0));
+            p.frictionScale = static_cast<float>(readNumber(item, "frictionScale", 1.0));
+            out.terrainPatches.push_back(std::move(p));
+        }
+    }
     if (const auto* gp = w.find("gamePluginId"); gp && gp->isString()) {
         out.gamePluginIdOverride = gp->asString();
     }
@@ -256,6 +271,9 @@ void applyScenarioWorldOverrides(sdk::RobotConfig& cfg, const MatchScenario& sc)
     }
     if (sc.couplingGearRatio.has_value()) {
         for (auto& w : cfg.drivetrain.spec.wheels) w.couplingGearRatio = static_cast<float>(*sc.couplingGearRatio);
+    }
+    if (!sc.terrainPatches.empty()) {
+        cfg.sim.terrainPatches = sc.terrainPatches;
     }
     if (sc.batteryResistanceOhm > 0.0) cfg.battery.internalResistanceOhm = sc.batteryResistanceOhm;
     if (sc.batteryNominalV > 0.0) cfg.battery.nominalVoltageV = sc.batteryNominalV;

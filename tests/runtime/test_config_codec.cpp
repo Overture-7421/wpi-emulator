@@ -285,6 +285,30 @@ TEST_CASE("config codec: the structured attachment is the only form written and 
     CHECK(b.value().mechanisms[1].attachment.onChassis());
 }
 
+TEST_CASE("config codec: terrainPatches default absent and round trip when configured") {
+    RobotConfig c = sampleConfig();
+    const RobotConfigCodec codec;
+    CHECK(codec.toValue(c).find("sim")->find("terrainPatches") == nullptr);
+
+    TerrainPatch p;
+    p.name = "center_bump";
+    p.centerM = Vec3{4.5f, 4.0f, 0.f};
+    p.lengthM = 1.6f;
+    p.widthM = 2.5f;
+    p.ridgeHeightM = 0.16f;
+    p.plateauLengthM = 0.2f;
+    p.yawRad = 0.25f;
+    p.frictionScale = 0.55f;
+    c.sim.terrainPatches.push_back(p);
+
+    const Value v = codec.toValue(c);
+    REQUIRE(v.find("sim")->find("terrainPatches") != nullptr);
+    const auto back = codec.fromValue(v);
+    REQUIRE(back.ok());
+    REQUIRE(back.value().sim.terrainPatches.size() == 1);
+    CHECK(back.value().sim.terrainPatches[0] == p);
+}
+
 TEST_CASE("config codec: battery mainBreakerEnabled and mainBreakerRatingA default off and round trip") {
     RobotConfig c = sampleConfig();
     const RobotConfigCodec codec;

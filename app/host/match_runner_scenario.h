@@ -91,6 +91,7 @@ struct MatchScenario {
     double cameraPosNoiseM = -1.0;
     double cameraYawNoiseDeg = -1.0;
     std::optional<double> couplingGearRatio;
+    std::vector<sdk::TerrainPatch> terrainPatches;
     std::string gamePluginIdOverride;
     std::map<std::string, std::string> extraEnv;
 };

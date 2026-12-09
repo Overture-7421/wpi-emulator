@@ -122,6 +122,7 @@ private:
     std::unique_ptr<sdk::IPhysicsWorld> world_;
     sdk::IGameModule* module_ = nullptr;
     std::unique_ptr<sdk::IField> field_;
+    sdk::BodyId terrainBody_;
     std::optional<sdk::RobotStartPose> startOverride_;
     std::unique_ptr<RobotSimulation> robot_;
     std::unique_ptr<sdk::IGameState> gameState_;

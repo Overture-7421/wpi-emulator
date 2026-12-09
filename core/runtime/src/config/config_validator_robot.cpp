@@ -31,6 +31,19 @@ void validateSimSettings(const RobotConfig& c, std::vector<Issue>& out) {
         add(out, Severity::Error, "battery.brownoutVoltageV", "brownout voltage must be in [0, nominal)", issue_code::kBatteryInvalid);
     if (!(b.mainBreakerRatingA > 0.0) || !std::isfinite(b.mainBreakerRatingA))
         add(out, Severity::Error, "battery.mainBreakerRatingA", "main breaker rating must be positive", issue_code::kBatteryInvalid);
+    for (std::size_t i = 0; i < c.sim.terrainPatches.size(); ++i) {
+        const TerrainPatch& p = c.sim.terrainPatches[i];
+        const std::string base = "sim.terrainPatches[" + std::to_string(i) + "]";
+        if (!finite(p.centerM) || !std::isfinite(p.yawRad))
+            add(out, Severity::Error, base, "patch center and yaw must be finite", issue_code::kSimInvalid);
+        if (!(p.lengthM > 0.f) || !std::isfinite(p.lengthM) || !(p.widthM > 0.f) || !std::isfinite(p.widthM) ||
+            !(p.ridgeHeightM > 0.f) || !std::isfinite(p.ridgeHeightM))
+            add(out, Severity::Error, base, "patch lengthM, widthM, and ridgeHeightM must be positive", issue_code::kSimInvalid);
+        if (!(p.plateauLengthM >= 0.f) || !std::isfinite(p.plateauLengthM) || p.plateauLengthM >= p.lengthM)
+            add(out, Severity::Error, base + ".plateauLengthM", "plateauLengthM must be in [0, lengthM)", issue_code::kSimInvalid);
+        if (!(p.frictionScale > 0.f) || !std::isfinite(p.frictionScale))
+            add(out, Severity::Error, base + ".frictionScale", "frictionScale must be positive", issue_code::kSimInvalid);
+    }
 }
 
 }  // namespace wpiemu::core::config::detail
