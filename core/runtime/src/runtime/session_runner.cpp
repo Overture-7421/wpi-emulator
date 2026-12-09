@@ -111,6 +111,9 @@ void SessionRunner::control(const proto::SimControl& command) { enqueue(Control{
 void SessionRunner::bindSlot(const SlotAddress& slot, const DeviceKey& device) { enqueue(Bind{slot, device}); }
 void SessionRunner::unbindSlot(const SlotAddress& slot) { enqueue(Unbind{slot}); }
 void SessionRunner::setStartPlacement(const std::optional<RobotStartPose>& pose) { enqueue(SetStart{pose}); }
+void SessionRunner::setExternalWrench(const Vec3& forceWorldN, const Vec3& torqueWorldNm) {
+    enqueue(SetWrench{forceWorldN, torqueWorldNm});
+}
 
 std::optional<proto::Hello> SessionRunner::robotHello() const {
     std::lock_guard lock(helloMutex_);
@@ -262,6 +265,8 @@ void SessionRunner::applyCommands(std::vector<Command>& batch) {
             channel_.sendLoopbackIfChanged(&session_.hub(), false);
         } else if (auto* start = std::get_if<SetStart>(&c)) {
             session_.setStartPlacement(start->pose);
+        } else if (auto* wrench = std::get_if<SetWrench>(&c)) {
+            session_.setExternalWrench(wrench->forceWorldN, wrench->torqueWorldNm);
         } else if (auto* unbind = std::get_if<Unbind>(&c)) {
             session_.hub().unbind(unbind->slot);
             channel_.sendLoopbackIfChanged(&session_.hub(), false);

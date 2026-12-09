@@ -21,6 +21,104 @@ double readNumber(const sdk::Value& obj, const char* key, double def) {
     return (v && v->isNumber()) ? v->asDouble(def) : def;
 }
 
+bool readBool(const sdk::Value& obj, const char* key, bool def) {
+    const auto* v = obj.find(key);
+    return (v && v->isBool()) ? v->asBool(def) : def;
+}
+
+sdk::Vec3 readVec3(const sdk::Value& obj, const char* key) {
+    const auto* v = obj.find(key);
+    if (!v) return {};
+    if (v->isArray()) {
+        const auto& a = v->array();
+        const float x = (a.size() > 0 && a[0].isNumber()) ? static_cast<float>(a[0].asDouble(0.0)) : 0.f;
+        const float y = (a.size() > 1 && a[1].isNumber()) ? static_cast<float>(a[1].asDouble(0.0)) : 0.f;
+        const float z = (a.size() > 2 && a[2].isNumber()) ? static_cast<float>(a[2].asDouble(0.0)) : 0.f;
+        return {x, y, z};
+    }
+    if (v->isObject()) {
+        return {
+            static_cast<float>(readNumber(*v, "x", 0.0)),
+            static_cast<float>(readNumber(*v, "y", 0.0)),
+            static_cast<float>(readNumber(*v, "z", 0.0)),
+        };
+    }
+    return {};
+}
+
+bool parseDriver(const sdk::Value& drv, MatchScenario& out, std::string& err) {
+    if (!drv.isObject()) {
+        err = "Scenario driver must be an object";
+        return false;
+    }
+    const std::string type = readString(drv, "type", "synthetic");
+    if (type == "synthetic") out.driverType = DriverType::Synthetic;
+    else if (type == "script") out.driverType = DriverType::Script;
+    else if (type == "none") out.driverType = DriverType::None;
+    else {
+        err = "Unknown driver.type: " + type;
+        return false;
+    }
+    if (const auto* segs = drv.find("segments"); segs != nullptr) {
+        if (!segs->isArray()) {
+            err = "Scenario driver.segments must be an array";
+            return false;
+        }
+        for (const auto& item : segs->array()) {
+            if (!item.isObject()) {
+                err = "Each driver.segments entry must be an object";
+                return false;
+            }
+            DriverScriptSegment s;
+            s.startS = readNumber(item, "startS", 0.0);
+            s.endS = readNumber(item, "endS", s.startS);
+            s.lx = readNumber(item, "lx", 0.0);
+            s.ly = readNumber(item, "ly", 0.0);
+            s.rx = readNumber(item, "rx", 0.0);
+            s.lt = readNumber(item, "lt", 0.0);
+            s.rt = readNumber(item, "rt", 0.0);
+            s.lb = readBool(item, "lb", false);
+            s.rb = readBool(item, "rb", false);
+            s.btnA = readBool(item, "btnA", false);
+            s.btnB = readBool(item, "btnB", false);
+            s.btnX = readBool(item, "btnX", false);
+            s.btnY = readBool(item, "btnY", false);
+            s.phaseLabel = readString(item, "phaseLabel", "SCRIPT");
+            if (!std::isfinite(s.startS) || !std::isfinite(s.endS) || s.endS < s.startS) {
+                err = "Scenario driver.segments entry has invalid startS/endS";
+                return false;
+            }
+            out.driverScript.push_back(std::move(s));
+        }
+    }
+    return true;
+}
+
+bool parseDisturbances(const sdk::Value& arr, MatchScenario& out, std::string& err) {
+    if (!arr.isArray()) {
+        err = "Scenario disturbances must be an array";
+        return false;
+    }
+    for (const auto& item : arr.array()) {
+        if (!item.isObject()) {
+            err = "Each disturbances entry must be an object";
+            return false;
+        }
+        ChassisDisturbance d;
+        d.startS = readNumber(item, "startS", 0.0);
+        d.durationS = readNumber(item, "durationS", 0.0);
+        d.forceN = readVec3(item, "forceN");
+        d.torqueNm = readVec3(item, "torqueNm");
+        d.robotRelative = readBool(item, "robotRelative", false);
+        if (!std::isfinite(d.startS) || !std::isfinite(d.durationS) || d.startS < 0.0 || d.durationS < 0.0) {
+            err = "Scenario disturbance has invalid startS/durationS";
+            return false;
+        }
+        out.disturbances.push_back(d);
+    }
+    return true;
+}
+
 void parseWorldOverrides(const sdk::Value& w, MatchScenario& out) {
     out.tireMu = readNumber(w, "tireMu", -1.0);
     out.massKg = readNumber(w, "massKg", -1.0);
@@ -72,6 +170,28 @@ bool parseMatchScenario(const sdk::Value& root, MatchScenario& out, std::string&
             return false;
         }
         out.realtimeClock = rc->asBool(false);
+    }
+    if (const auto* dur = root.find("durationS"); dur != nullptr) {
+        if (!dur->isNumber() || !std::isfinite(dur->asDouble(-1.0)) || dur->asDouble(-1.0) <= 0.0) {
+            err = "Scenario durationS must be a finite positive number";
+            return false;
+        }
+        out.durationS = dur->asDouble(-1.0);
+    }
+    if (const auto* tail = root.find("tailDisabledS"); tail != nullptr) {
+        if (!tail->isNumber() || !std::isfinite(tail->asDouble(-1.0)) || tail->asDouble(-1.0) < 0.0) {
+            err = "Scenario tailDisabledS must be finite and >= 0";
+            return false;
+        }
+        out.tailDisabledS = tail->asDouble(0.0);
+    }
+    if (const auto* drv = root.find("driver"); drv != nullptr) {
+        if (!parseDriver(*drv, out, err)) return false;
+    } else if (out.mode == "script") {
+        out.driverType = DriverType::Script;
+    }
+    if (const auto* dist = root.find("disturbances"); dist != nullptr) {
+        if (!parseDisturbances(*dist, out, err)) return false;
     }
 
     if (const auto* sp = root.find("startPose"); sp && sp->isObject()) {

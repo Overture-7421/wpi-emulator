@@ -4,6 +4,7 @@
 
 #include "wpiemu/sdk/config/start_position.h"
 #include "wpiemu/sdk/core/interface.h"
+#include "wpiemu/sdk/core/math.h"
 #include "wpiemu/sdk/core/result.h"
 #include "wpiemu/sdk/devices/slot.h"
 #include "wpiemu/sdk/ipc/messages.h"
@@ -25,6 +26,9 @@ public:
     // order with the other commands, so setStartPlacement followed by a Reset control resets onto the new placement. It
     // does not move the robot by itself.
     virtual void setStartPlacement(const std::optional<RobotStartPose>& pose) = 0;
+    // Persistent world-frame external force (N) and torque (N*m) applied to the chassis COM every physics step
+    // until cleared to zero or Reset. Used by headless disturbance scenarios.
+    virtual void setExternalWrench(const Vec3& /*forceWorldN*/, const Vec3& /*torqueWorldNm*/) {}
 };
 
 }  // namespace wpiemu::sdk

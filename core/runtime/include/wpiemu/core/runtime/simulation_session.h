@@ -73,8 +73,11 @@ public:
     // numbering; the next sensor frame is full even if the caller requests a delta.
     void reset();
 
-    // The chassis pose reset() restores: this x, y and yaw on the built spawn height. nullopt = the configured pose.
+    // The chassis pose reset() restores: this x, y and yaw on the built spawn height. nullopt = the configured start pose.
     void setStartPlacement(const std::optional<sdk::RobotStartPose>& pose) { startOverride_ = pose; }
+    void setExternalWrench(const sdk::Vec3& forceWorldN, const sdk::Vec3& torqueWorldNm) {
+        robot_->setExternalWrench(forceWorldN, torqueWorldNm);
+    }
     void setDriverStation(const sdk::proto::DsState& ds) { robot_->setDriverStation(ds); }
     const sdk::proto::DsState& driverStation() const { return robot_->driverStation(); }
     // FMS game data the loaded game plugin currently wants the robot to see (nullopt: none). Overlaid on

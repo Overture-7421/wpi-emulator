@@ -400,6 +400,10 @@ void RobotSimulation::beforePhysicsStep(double dt, std::span<const WheelCommand>
     lastMechanismCurrentA_ = mechanismCurrentA;
 
     if (coupling_) coupling_->beforeStep(*world_, chassis_.body, chassis_.baseMass);
+    if (dot(externalForceWorldN_, externalForceWorldN_) > 0.f)
+        world_->applyForceToCenter(chassis_.body, externalForceWorldN_);
+    if (dot(externalTorqueWorldNm_, externalTorqueWorldNm_) > 0.f)
+        world_->applyTorque(chassis_.body, externalTorqueWorldNm_);
 }
 
 void RobotSimulation::afterPhysicsStep() {
@@ -501,6 +505,8 @@ void RobotSimulation::reset(const Pose3& spawnPose) {
     battery_.reset();
     hub_.setBatteryVoltage(battery_.voltageV());
     lastVelocity_ = Vec3{};
+    externalForceWorldN_ = Vec3{};
+    externalTorqueWorldNm_ = Vec3{};
     imuFilteredAccelMps2_ = Vec3{};
     imuAccelFilterInit_ = false;
     lastDrivetrainCurrentA_ = 0.0;

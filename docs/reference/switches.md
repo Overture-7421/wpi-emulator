@@ -51,6 +51,8 @@ robot process to real-time HAL clocking (useful when benchmarking wall-clock ven
 | `timeScale` | Number `>= 0`. `0` runs uncapped lock-step; `> 0` paces ticks at `fixedStepUs / timeScale` (`1.0` = real time). | `0.0`. Negative or non-finite values fail scenario loading. | [`app/host/match_runner_scenario.cpp`](../../app/host/match_runner_scenario.cpp), [`app/host/match_runner.cpp`](../../app/host/match_runner.cpp) |
 | `realtimeClock` | Boolean. When `true`, sets `Options::realtimeClock` which launches the robot with `WPIEMU_CLOCK=realtime` (`extraEnv` still overrides if explicitly provided). | `false` (`WPIEMU_CLOCK=master`). | [`app/host/match_runner_scenario.cpp`](../../app/host/match_runner_scenario.cpp), [`app/host/robot_process_host.cpp`](../../app/host/robot_process_host.cpp) |
 
+See [Headless match runner](match-runner.md) for the full scenario schema (`driver`, `disturbances`, `tailDisabledS`, and outputs).
+
 ## Extension environment
 
 The HALSim extension reads these values in the robot process. Values below are extension
