@@ -21,7 +21,7 @@ public:
     RecordingHost(VendorSimDeviceBridge& owner, sdk::IBridgeHost& real) : owner_(&owner), real_(&real) {}
 
     sdk::DeviceId announce(const sdk::DeviceDescriptor& descriptor, std::vector<sdk::SignalSpec> signalSpecs) override {
-        std::optional<std::uint32_t> position, velocity, motorFamily, neutralCoast;
+        std::optional<std::uint32_t> position, velocity, motorFamily, neutralCoast, motorVoltage, dutyCycle;
         bool hasRotorValues = false;
         for (std::size_t i = 0; i < signalSpecs.size(); ++i) {
             if (signalSpecs[i].name == sdk::signal::kPosition)
@@ -32,6 +32,10 @@ public:
                 motorFamily = static_cast<std::uint32_t>(i);
             if (signalSpecs[i].name == sdk::signal::kNeutralCoast)
                 neutralCoast = static_cast<std::uint32_t>(i);
+            if (signalSpecs[i].name == sdk::signal::kMotorVoltage)
+                motorVoltage = static_cast<std::uint32_t>(i);
+            if (signalSpecs[i].name == sdk::signal::kDutyCycle)
+                dutyCycle = static_cast<std::uint32_t>(i);
             if (signalSpecs[i].name == ctre::vsignal::kRotorPositionReported) hasRotorValues = true;
         }
         if (descriptor.family == ctre::kFamilyPhoenix6 && descriptor.type == ctre::kTypeTalonFx && hasRotorValues) {
@@ -64,6 +68,8 @@ public:
             announced.velocitySignal = velocity;
             announced.motorFamilySignal = motorFamily;
             announced.neutralCoastSignal = neutralCoast;
+            announced.motorVoltageSignal = motorVoltage;
+            announced.dutyCycleSignal = dutyCycle;
             if (descriptor.type == ctre::kTypeCanCoder && !owner_->options_.nativeProvider &&
                 !announced.configDone) {
                 announced.configDone = true;
@@ -135,7 +141,30 @@ void VendorSimDeviceBridge::poll() {
 }
 
 void VendorSimDeviceBridge::collectOutputs(std::vector<sdk::SignalSample>& out) {
+    const std::size_t startIdx = out.size();
     inner_.collectOutputs(out);
+    for (std::size_t i = startIdx; i < out.size(); ++i) {
+        const auto it = announced_.find(out[i].device);
+        if (it == announced_.end()) continue;
+        Announced& a = it->second;
+        std::optional<bool> nowNeutral;
+        if (a.motorVoltageSignal && out[i].signal == *a.motorVoltageSignal) {
+            nowNeutral = std::abs(out[i].value) < 1e-3;
+        } else if (!a.motorVoltageSignal && a.dutyCycleSignal && out[i].signal == *a.dutyCycleSignal) {
+            nowNeutral = std::abs(out[i].value) < 1e-3;
+        }
+        if (nowNeutral) {
+            if (!*nowNeutral) {
+                a.isNeutral = false;
+                a.neutralTicks = 0;
+                a.neutralRefreshStage = 0;
+            } else if (!a.isNeutral) {
+                a.isNeutral = true;
+                a.neutralTicks = 0;
+                a.neutralRefreshStage = 0;
+            }
+        }
+    }
     // All three enter CTRE's native sim; collectOutputs is only called while the robot is quiescent.
     applyMotorTypes();
     if (!readOneConfig(&out)) {
@@ -378,31 +407,34 @@ void VendorSimDeviceBridge::emitNeutralCoast(sdk::DeviceId id, Announced& a, con
 void VendorSimDeviceBridge::refreshOneNeutralMode(std::vector<sdk::SignalSample>& out) {
     if (options_.neutralModeRefreshTicks <= 0 || host_ == nullptr || !options_.nativeProvider || announced_.empty())
         return;
-    if (++neutralRefreshCounter_ < options_.neutralModeRefreshTicks) return;
-    neutralRefreshCounter_ = 0;
+
+    // Bounded 3-stage check after entering neutral (1x, 5x, 10x neutralModeRefreshTicks) catches both
+    // immediate and debounced Brake<->Coast switches with zero overhead during active driving or long idle.
+    const int base = options_.neutralModeRefreshTicks;
+    const int thresholds[3] = {base, base * 5, base * 10};
+
+    sdk::DeviceId dueId{};
+    Announced* dueAnnounced = nullptr;
+    for (auto& [id, a] : announced_) {
+        if (!a.configDone || !a.isNeutral || !a.neutralCoastSignal.has_value()) continue;
+        if (a.descriptor.family != ctre::kFamilyPhoenix6 || a.descriptor.type != ctre::kTypeTalonFx) continue;
+        if (a.neutralRefreshStage >= 3) continue;
+        ++a.neutralTicks;
+        if (dueAnnounced == nullptr && a.neutralTicks >= thresholds[a.neutralRefreshStage]) {
+            dueId = id;
+            dueAnnounced = &a;
+        }
+    }
+    if (dueAnnounced == nullptr) return;
     if (!ensureNative() || !native_->hasConfigReadback()) return;
 
-    auto isCandidate = [](const std::pair<const sdk::DeviceId, Announced>& kv) {
-        const Announced& a = kv.second;
-        return a.configDone && a.neutralCoastSignal.has_value() && a.descriptor.family == ctre::kFamilyPhoenix6 &&
-               a.descriptor.type == ctre::kTypeTalonFx;
-    };
-    auto it = announced_.upper_bound(lastNeutralRefreshed_);
-    for (std::size_t scanned = 0; scanned < announced_.size(); ++scanned) {
-        if (it == announced_.end()) it = announced_.begin();
-        if (isCandidate(*it)) {
-            lastNeutralRefreshed_ = it->first;
-            Announced& a = it->second;
-            sdk::Result<std::string> text =
-                native_->readConfigs(CtreDeviceType::P6_TalonFX, a.descriptor.id, options_.configBus);
-            if (text) {
-                CtreConfigSnapshot snapshot = CtreConfigSnapshot::parse(text.value());
-                const CtreConfigSnapshot& stored = configs_[it->first] = std::move(snapshot);
-                emitNeutralCoast(it->first, a, stored, &out);
-            }
-            return;
-        }
-        ++it;
+    ++dueAnnounced->neutralRefreshStage;
+    sdk::Result<std::string> text =
+        native_->readConfigs(CtreDeviceType::P6_TalonFX, dueAnnounced->descriptor.id, options_.configBus);
+    if (text) {
+        CtreConfigSnapshot snapshot = CtreConfigSnapshot::parse(text.value());
+        const CtreConfigSnapshot& stored = configs_[dueId] = std::move(snapshot);
+        emitNeutralCoast(dueId, *dueAnnounced, stored, &out);
     }
 }
 

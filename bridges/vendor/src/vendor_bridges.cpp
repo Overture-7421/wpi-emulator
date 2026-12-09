@@ -56,7 +56,7 @@ public:
         VendorSimBridgeOptions o = baseOptions();
         o.guard = ctre::phoenix6GuardOptions();
         o.nativeProvider = options_.nativeProvider;
-        o.neutralModeRefreshTicks = 4;
+        o.neutralModeRefreshTicks = 25;
         o.onConfig = options_.onConfig;
         o.hooks = options_.hooks;
         return makeBridge("ctre.phoenix6", ctre::phoenix6Rules(), std::move(o));

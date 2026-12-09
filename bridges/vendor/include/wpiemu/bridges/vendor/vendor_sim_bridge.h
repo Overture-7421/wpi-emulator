@@ -126,7 +126,12 @@ private:
         // for through it, and the one last written (see applyMotorTypes).
         std::optional<std::uint32_t> motorFamilySignal;
         std::optional<std::uint32_t> neutralCoastSignal;
+        std::optional<std::uint32_t> motorVoltageSignal;
+        std::optional<std::uint32_t> dutyCycleSignal;
         std::optional<bool> emittedNeutralCoast;
+        bool isNeutral = true;
+        int neutralTicks = 0;
+        int neutralRefreshStage = 0;
         std::optional<int> wantedMotorType;
         std::optional<int> appliedMotorType;
         std::optional<sdk::MotorFamily> unsupportedFamilyLogged;
@@ -157,8 +162,6 @@ private:
     std::vector<sdk::SignalSample> filtered_;
     std::shared_ptr<ICtreSimNative> native_;
     int nativeRetryIn_ = 0;
-    int neutralRefreshCounter_ = 0;
-    sdk::DeviceId lastNeutralRefreshed_{};
     bool hooksInstalled_ = false;
 
     mutable std::mutex observationMutex_;
