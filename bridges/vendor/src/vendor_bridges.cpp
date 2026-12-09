@@ -56,7 +56,8 @@ public:
         VendorSimBridgeOptions o = baseOptions();
         o.guard = ctre::phoenix6GuardOptions();
         o.nativeProvider = options_.nativeProvider;
-        o.neutralModeRefreshTicks = 25;
+        o.neutralModeRefreshTicks = 60;
+        if (!options_.backend) o.isRobotDisabled = makeHalDriverStationDisabledReader();
         o.onConfig = options_.onConfig;
         o.hooks = options_.hooks;
         return makeBridge("ctre.phoenix6", ctre::phoenix6Rules(), std::move(o));

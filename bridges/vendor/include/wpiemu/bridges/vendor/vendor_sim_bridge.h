@@ -58,9 +58,12 @@ struct VendorSimBridgeOptions {
     CtreNativeProvider nativeProvider;  // empty: no config read-back
     std::string configBus = "rio";      // the sim is bus-blind, any label works
     int configReadAttempts = 3;
-    // Periodically re-read one TalonFX config every N collectOutputs() ticks (0 = initial read only) to track
+    // Periodically re-read one TalonFX config after entering neutral (0 = initial read only) to track
     // runtime NeutralMode (Brake/Coast) changes via the synthetic kNeutralCoast output signal.
     int neutralModeRefreshTicks = 0;
+    // Optional predicate returning true when the robot is disabled; when set, runtime neutral-mode refreshes
+    // only run while disabled so active match loops pay zero config-read latency.
+    std::function<bool()> isRobotDisabled;
     ConfigReadbackSink onConfig;
 
     // L3 extension seam (no implementation ships here); installed only if the session enabled optional hooks.

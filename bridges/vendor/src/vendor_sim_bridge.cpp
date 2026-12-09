@@ -407,18 +407,26 @@ void VendorSimDeviceBridge::emitNeutralCoast(sdk::DeviceId id, Announced& a, con
 void VendorSimDeviceBridge::refreshOneNeutralMode(std::vector<sdk::SignalSample>& out) {
     if (options_.neutralModeRefreshTicks <= 0 || host_ == nullptr || !options_.nativeProvider || announced_.empty())
         return;
+    if (options_.isRobotDisabled && !options_.isRobotDisabled()) {
+        for (auto& [id, a] : announced_) {
+            (void)id;
+            a.neutralTicks = 0;
+            a.neutralRefreshStage = 0;
+        }
+        return;
+    }
 
-    // Bounded 3-stage check after entering neutral (1x, 5x, 10x neutralModeRefreshTicks) catches both
-    // immediate and debounced Brake<->Coast switches with zero overhead during active driving or long idle.
+    // Bounded 2-stage check while disabled/neutral (1x and ~2.3x neutralModeRefreshTicks) catches both
+    // immediate and debounced Brake<->Coast switches with zero overhead during active driving.
     const int base = options_.neutralModeRefreshTicks;
-    const int thresholds[3] = {base, base * 5, base * 10};
+    const int thresholds[2] = {base, std::max(base + 1, (base * 7) / 3)};
 
     sdk::DeviceId dueId{};
     Announced* dueAnnounced = nullptr;
     for (auto& [id, a] : announced_) {
         if (!a.configDone || !a.isNeutral || !a.neutralCoastSignal.has_value()) continue;
         if (a.descriptor.family != ctre::kFamilyPhoenix6 || a.descriptor.type != ctre::kTypeTalonFx) continue;
-        if (a.neutralRefreshStage >= 3) continue;
+        if (a.neutralRefreshStage >= 2) continue;
         ++a.neutralTicks;
         if (dueAnnounced == nullptr && a.neutralTicks >= thresholds[a.neutralRefreshStage]) {
             dueId = id;

@@ -212,6 +212,19 @@ std::unique_ptr<sdk::ISimDeviceBackend> makeHalSimDeviceBackend(std::shared_ptr<
     return std::make_unique<HalSimDeviceBackend>(std::move(hal), api);
 }
 
+std::function<bool()> makeHalDriverStationDisabledReader(std::shared_ptr<const ISymbolResolver> hal) {
+    if (!hal) {
+        std::unique_ptr<ModuleSymbolResolver> module =
+            ModuleSymbolResolver::open(wpiHalModuleName(), ModuleLoadMode::AttachOnly);
+        if (!module) return {};
+        hal = std::move(module);
+    }
+    HAL_Bool (*getEnabled)() = nullptr;
+    bindSymbol(*hal, "HALSIM_GetDriverStationEnabled", getEnabled);
+    if (getEnabled == nullptr) return {};
+    return [hal = std::move(hal), getEnabled]() -> bool { return getEnabled() == 0; };
+}
+
 }  // namespace wpiemu::bridges::vendor
 
 #else  // !WPIEMU_VENDOR_HAS_WPILIB
@@ -224,6 +237,8 @@ std::unique_ptr<sdk::ISimDeviceBackend> makeHalSimDeviceBackend(std::shared_ptr<
     if (error != nullptr) *error = "built without WPILib headers (set WPIEMU_WPILIB_ROOT)";
     return nullptr;
 }
+
+std::function<bool()> makeHalDriverStationDisabledReader(std::shared_ptr<const ISymbolResolver>) { return {}; }
 
 }  // namespace wpiemu::bridges::vendor
 
