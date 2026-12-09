@@ -18,6 +18,7 @@ inline constexpr const char* kSupplyCurrentOut = "supplyCurrent";
 inline constexpr const char* kDigitalOut = "digitalOut";        // bool
 inline constexpr const char* kPwmSpeed = "pwmSpeed";            // [-1, 1]
 inline constexpr const char* kSolenoid = "solenoid";            // bool
+inline constexpr const char* kNeutralCoast = "neutralCoast";    // bool (0 = Brake, 1 = Coast at 0 V)
 
 // ---- sim -> robot (Input) -----------------------------------------------------------------------
 inline constexpr const char* kRotorPosition = "rotorPosition";  // rot

@@ -131,10 +131,12 @@ Firmware then reports `s * rawPosition + o`. Use actual readback, including
 quantization; do not copy assumed robot constants. Until calibration is usable,
 feedback stays raw passthrough, and incomplete or unsupported readback is diagnosed.
 Config snapshots are read after discovery while outputs are collected on the quiescent
-clock thread, with bounded attempts after the native API becomes available. They are
-not continuously refreshed after robot reconfiguration. `poll()` does not call CTRE
-native config APIs. Firmware limit-polarity settings are not automatically applied.
-Model-side sensor offsets are separate; see [Runtime](runtime.md).
+clock thread, with bounded attempts after the native API becomes available. For Phoenix 6
+`TalonFX` devices, the bridge also declares a synthetic `neutralCoast` output (`0` = Brake,
+`1` = Coast) derived from `spn::kNeutralMode` (`1904`) and periodically refreshes one TalonFX
+config round-robin while quiescent so runtime Brake/Coast changes reach the drivetrain plant.
+`poll()` does not call CTRE native config APIs. Firmware limit-polarity settings are not
+automatically applied. Model-side sensor offsets are separate; see [Runtime](runtime.md).
 
 The wrapper appends stable signal indices when a live SimDevice gains values, then
 re-announces it. Its Phoenix 6 guard batches raw integrated-sensor inputs, unwraps yaw,

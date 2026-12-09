@@ -80,7 +80,10 @@ drivetrain kinds are `swerve`, `tank` and `mecanum`. Tank grouping is caller wir
 not a fixed wheel count. Swerve integrates continuous azimuth motion. Steered wheels may
 optionally declare `couplingGearRatio` (drive rotor rotations per azimuth rotation, default
 `0`), which adds `azimuthAngle * couplingGearRatio` and `azimuthOmega * couplingGearRatio`
-to the drive rotor feedback to model coaxial swerve bevel-gear coupling. Mecanum defaults
+to the drive rotor feedback to model coaxial swerve bevel-gear coupling. Each wheel command
+also carries `driveCoast` / `steerCoast` neutral-mode flags (default `false` = shorted-terminal
+Brake at `0 V`); when coast is active at `~0 V`, electrical back-EMF torque and damping are
+omitted so only mechanical rolling resistance slows the wheel. Mecanum defaults
 to the X layout: FL/RR -45°, FR/RL +45°, unless a nonzero `tractionAngleRad`
 overrides it. Roller wheels cap lateral scale at 0.15.
 

@@ -58,6 +58,9 @@ struct VendorSimBridgeOptions {
     CtreNativeProvider nativeProvider;  // empty: no config read-back
     std::string configBus = "rio";      // the sim is bus-blind, any label works
     int configReadAttempts = 3;
+    // Periodically re-read one TalonFX config every N collectOutputs() ticks (0 = initial read only) to track
+    // runtime NeutralMode (Brake/Coast) changes via the synthetic kNeutralCoast output signal.
+    int neutralModeRefreshTicks = 0;
     ConfigReadbackSink onConfig;
 
     // L3 extension seam (no implementation ships here); installed only if the session enabled optional hooks.
@@ -122,6 +125,8 @@ private:
         // TalonFX only: the motorFamily input this bridge announces, the firmware-sim motor type the plant asked
         // for through it, and the one last written (see applyMotorTypes).
         std::optional<std::uint32_t> motorFamilySignal;
+        std::optional<std::uint32_t> neutralCoastSignal;
+        std::optional<bool> emittedNeutralCoast;
         std::optional<int> wantedMotorType;
         std::optional<int> appliedMotorType;
         std::optional<sdk::MotorFamily> unsupportedFamilyLogged;
@@ -133,7 +138,10 @@ private:
     void drainObservations();
     bool ensureNative();
     void applyMotorTypes();
-    bool readOneConfig();
+    bool readOneConfig(std::vector<sdk::SignalSample>* out = nullptr);
+    void refreshOneNeutralMode(std::vector<sdk::SignalSample>& out);
+    void emitNeutralCoast(sdk::DeviceId id, Announced& a, const CtreConfigSnapshot& snapshot,
+                          std::vector<sdk::SignalSample>* out);
 
     std::shared_ptr<sdk::ISimDeviceBackend> backend_;
     VendorSimBridgeOptions options_;
@@ -149,6 +157,8 @@ private:
     std::vector<sdk::SignalSample> filtered_;
     std::shared_ptr<ICtreSimNative> native_;
     int nativeRetryIn_ = 0;
+    int neutralRefreshCounter_ = 0;
+    sdk::DeviceId lastNeutralRefreshed_{};
     bool hooksInstalled_ = false;
 
     mutable std::mutex observationMutex_;

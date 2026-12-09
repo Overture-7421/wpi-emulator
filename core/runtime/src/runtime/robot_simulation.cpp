@@ -625,6 +625,7 @@ std::vector<WheelSample> RobotSimulation::wheelSamples() const {
         w.slipRatio = states[i].slipRatio;
         w.slipAngleTan = states[i].slipAngleTan;
         w.airborne = states[i].airborne;
+        w.driveCoast = states[i].driveCoast;
         w.driveMotorCurrentA = states[i].driveMotorCurrentA;
         w.steerMotorCurrentA = states[i].steerMotorCurrentA;
         w.force = states[i].force;

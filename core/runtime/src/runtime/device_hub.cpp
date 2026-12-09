@@ -181,6 +181,9 @@ MotorOutput DeviceHub::motorOutput(const SlotAddress& slot) const {
         out.torqueCurrentA = outputValue(e, torque);
         out.hasTorqueCurrent = std::abs(out.torqueCurrentA) > 1e-9;
     }
+    if (const int coast = outputIndex(e, d, signal::kNeutralCoast); coast >= 0) {
+        out.neutralCoast = outputValue(e, coast) >= 0.5;
+    }
     if (isReversed(slot)) {
         out.dutyCycle = -out.dutyCycle;
         out.voltageV = -out.voltageV;

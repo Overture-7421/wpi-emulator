@@ -107,6 +107,7 @@ public:
     std::optional<double> magnetOffsetRot() const { return number(spn::kCancoderMagnetOffset); }
     std::optional<int> forwardLimitType() const { return integer(spn::kForwardLimitType); }  // 0 = NormallyOpen
     std::optional<int> reverseLimitType() const { return integer(spn::kReverseLimitType); }
+    std::optional<int> neutralMode() const { return integer(spn::kNeutralMode); }  // 0 = Coast, 1 = Brake
 
     // One human-readable line for logs ("inverted=CW+ s2m=1.6667 r2s=1 ...").
     std::string summary() const;

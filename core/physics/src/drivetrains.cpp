@@ -115,10 +115,12 @@ WheelDrive TractionDrivetrain::driveFor(const Wheel& w, const WheelCommand& cmd,
     const double limit = s.driveCurrentLimitA;
 
     // Each motor has its own voltage (a reversed one fights the others); torque, damping and current add up.
+    // When neutral coast is active at ~0 V, terminals are open (zero electrical braking torque and damping).
     double torqueSum = 0.0, dampingSum = 0.0;
     supplyCurrentA = 0.0;
     for (int i = 0; i < count; ++i) {
         const double voltageV = finiteOrZero(driveVoltage(cmd, i));
+        if (cmd.driveCoast && std::abs(voltageV) < 1e-6) continue;
         torqueSum += w.driveMotor->limitedTorqueNm(voltageV, motorOmega, limit);
         dampingSum += w.driveMotor->dampingNmS(voltageV, motorOmega, limit);
         supplyCurrentA += w.driveMotor->supplyCurrentA(voltageV, motorOmega, limit);
@@ -134,10 +136,16 @@ WheelDrive TractionDrivetrain::driveFor(const Wheel& w, const WheelCommand& cmd,
     return d;
 }
 
-void TractionDrivetrain::stepSteer(Wheel& w, WheelState& st, double voltageV, float dt) const {
+void TractionDrivetrain::stepSteer(Wheel& w, WheelState& st, double voltageV, bool coast, float dt) const {
     const WheelSpec& s = *w.spec;
     const double gear = std::max(s.steerGearRatio, 1e-6f);
     const double eta = std::clamp(static_cast<double>(options_.steerEfficiency), 0.01, 1.0);
+    if (coast && std::abs(voltageV) < 1e-6) {
+        st.steerAngleRad += w.steerOmega * dt;
+        st.steerOmegaRadPerSec = w.steerOmega;
+        st.steerMotorCurrentA = 0.0;
+        return;
+    }
     const ReflectedShaftDrive reflected = reflectSingleMotorShaftDrive(
         *w.steerMotor, voltageV, w.steerOmega, 0.0, gear, eta, options_.rotorInertiaKgM2, s.steerInertiaKgM2);
     const double inertia = std::max(1e-9, reflected.inertiaKgM2);
@@ -307,8 +315,9 @@ void TractionDrivetrain::advanceWheel(std::size_t i, WheelCommand cmd, float dt,
         st.driveWheelAngleRad += w.omega * dt;
     st.driveWheelOmegaRadPerSec = w.omega;
     st.driveMotorCurrentA = finiteOrZero(supply);
+    st.driveCoast = cmd.driveCoast;
 
-    if (w.policy.steered) stepSteer(w, st, steerV, dt);
+    if (w.policy.steered) stepSteer(w, st, steerV, cmd.steerCoast, dt);
 }
 
 Status registerDrivetrains(DrivetrainRegistry& registry) {

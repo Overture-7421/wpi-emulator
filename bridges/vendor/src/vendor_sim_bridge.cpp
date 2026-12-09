@@ -21,7 +21,7 @@ public:
     RecordingHost(VendorSimDeviceBridge& owner, sdk::IBridgeHost& real) : owner_(&owner), real_(&real) {}
 
     sdk::DeviceId announce(const sdk::DeviceDescriptor& descriptor, std::vector<sdk::SignalSpec> signalSpecs) override {
-        std::optional<std::uint32_t> position, velocity, motorFamily;
+        std::optional<std::uint32_t> position, velocity, motorFamily, neutralCoast;
         bool hasRotorValues = false;
         for (std::size_t i = 0; i < signalSpecs.size(); ++i) {
             if (signalSpecs[i].name == sdk::signal::kPosition)
@@ -30,19 +30,31 @@ public:
                 velocity = static_cast<std::uint32_t>(i);
             if (signalSpecs[i].name == sdk::signal::kMotorFamily)
                 motorFamily = static_cast<std::uint32_t>(i);
+            if (signalSpecs[i].name == sdk::signal::kNeutralCoast)
+                neutralCoast = static_cast<std::uint32_t>(i);
             if (signalSpecs[i].name == ctre::vsignal::kRotorPositionReported) hasRotorValues = true;
         }
-        if (descriptor.family == ctre::kFamilyPhoenix6 && descriptor.type == ctre::kTypeTalonFx && hasRotorValues &&
-            !motorFamily) {
-            // The plant says which motor it simulates; applyMotorTypes tells the firmware sim (TalonFX only: a
-            // TalonFXS takes its motor from its configuration, not from the simulation). It appears once the
-            // motor's own values are there, so a half-built device grows in one step.
-            sdk::SignalSpec spec;
-            spec.name = sdk::signal::kMotorFamily;
-            spec.direction = sdk::SignalDirection::Input;
-            spec.type = sdk::SignalType::Double;
-            motorFamily = static_cast<std::uint32_t>(signalSpecs.size());
-            signalSpecs.push_back(std::move(spec));
+        if (descriptor.family == ctre::kFamilyPhoenix6 && descriptor.type == ctre::kTypeTalonFx && hasRotorValues) {
+            if (!motorFamily) {
+                // The plant says which motor it simulates; applyMotorTypes tells the firmware sim (TalonFX only: a
+                // TalonFXS takes its motor from its configuration, not from the simulation). It appears once the
+                // motor's own values are there, so a half-built device grows in one step.
+                sdk::SignalSpec spec;
+                spec.name = sdk::signal::kMotorFamily;
+                spec.direction = sdk::SignalDirection::Input;
+                spec.type = sdk::SignalType::Double;
+                motorFamily = static_cast<std::uint32_t>(signalSpecs.size());
+                signalSpecs.push_back(std::move(spec));
+            }
+            if (!neutralCoast) {
+                // Synthetic output driven by CTRE config read-back (spn::kNeutralMode: 0 = Coast, 1 = Brake).
+                sdk::SignalSpec spec;
+                spec.name = sdk::signal::kNeutralCoast;
+                spec.direction = sdk::SignalDirection::Output;
+                spec.type = sdk::SignalType::Bool;
+                neutralCoast = static_cast<std::uint32_t>(signalSpecs.size());
+                signalSpecs.push_back(std::move(spec));
+            }
         }
         const sdk::DeviceId id = real_->announce(descriptor, std::move(signalSpecs));
         if (id.valid()) {
@@ -51,6 +63,7 @@ public:
             announced.positionSignal = position;
             announced.velocitySignal = velocity;
             announced.motorFamilySignal = motorFamily;
+            announced.neutralCoastSignal = neutralCoast;
             if (descriptor.type == ctre::kTypeCanCoder && !owner_->options_.nativeProvider &&
                 !announced.configDone) {
                 announced.configDone = true;
@@ -123,9 +136,11 @@ void VendorSimDeviceBridge::poll() {
 
 void VendorSimDeviceBridge::collectOutputs(std::vector<sdk::SignalSample>& out) {
     inner_.collectOutputs(out);
-    // Both enter CTRE's native sim; collectOutputs is only called while the robot is quiescent.
+    // All three enter CTRE's native sim; collectOutputs is only called while the robot is quiescent.
     applyMotorTypes();
-    readOneConfig();
+    if (!readOneConfig(&out)) {
+        refreshOneNeutralMode(out);
+    }
 }
 
 // The firmware sim models a Kraken X60 for every TalonFX unless told otherwise, so its current limits, its
@@ -297,7 +312,7 @@ void VendorSimDeviceBridge::drainObservations() {
         if (observations_.size() < kMaxPendingObservations) observations_.push_back(std::move(obs));
 }
 
-bool VendorSimDeviceBridge::readOneConfig() {
+bool VendorSimDeviceBridge::readOneConfig(std::vector<sdk::SignalSample>* out) {
     if (host_ == nullptr || !options_.nativeProvider || announced_.empty()) return false;
     const auto wantsConfig = [this](const Announced& a) {
         return !a.configDone && a.descriptor.family == ctre::kFamilyPhoenix6 && a.configAttempts < options_.configReadAttempts;
@@ -343,8 +358,52 @@ bool VendorSimDeviceBridge::readOneConfig() {
     a.configDone = true;
     host_->logger().info(kCategory, a.descriptor.key().toString() + " config: " + snapshot.summary());
     const CtreConfigSnapshot& stored = configs_[id] = std::move(snapshot);
+    emitNeutralCoast(id, a, stored, out);
     if (options_.onConfig) options_.onConfig(id, a.descriptor, stored);
     return true;
+}
+
+void VendorSimDeviceBridge::emitNeutralCoast(sdk::DeviceId id, Announced& a, const CtreConfigSnapshot& snapshot,
+                                             std::vector<sdk::SignalSample>* out) {
+    if (!a.neutralCoastSignal || out == nullptr) return;
+    const std::optional<int> mode = snapshot.neutralMode();
+    if (!mode) return;
+    const bool coast = (*mode == 0);
+    if (!a.emittedNeutralCoast || *a.emittedNeutralCoast != coast) {
+        a.emittedNeutralCoast = coast;
+        out->push_back({id, static_cast<std::uint16_t>(*a.neutralCoastSignal), coast ? 1.0 : 0.0});
+    }
+}
+
+void VendorSimDeviceBridge::refreshOneNeutralMode(std::vector<sdk::SignalSample>& out) {
+    if (options_.neutralModeRefreshTicks <= 0 || host_ == nullptr || !options_.nativeProvider || announced_.empty())
+        return;
+    if (++neutralRefreshCounter_ < options_.neutralModeRefreshTicks) return;
+    neutralRefreshCounter_ = 0;
+    if (!ensureNative() || !native_->hasConfigReadback()) return;
+
+    auto isCandidate = [](const std::pair<const sdk::DeviceId, Announced>& kv) {
+        const Announced& a = kv.second;
+        return a.configDone && a.neutralCoastSignal.has_value() && a.descriptor.family == ctre::kFamilyPhoenix6 &&
+               a.descriptor.type == ctre::kTypeTalonFx;
+    };
+    auto it = announced_.upper_bound(lastNeutralRefreshed_);
+    for (std::size_t scanned = 0; scanned < announced_.size(); ++scanned) {
+        if (it == announced_.end()) it = announced_.begin();
+        if (isCandidate(*it)) {
+            lastNeutralRefreshed_ = it->first;
+            Announced& a = it->second;
+            sdk::Result<std::string> text =
+                native_->readConfigs(CtreDeviceType::P6_TalonFX, a.descriptor.id, options_.configBus);
+            if (text) {
+                CtreConfigSnapshot snapshot = CtreConfigSnapshot::parse(text.value());
+                const CtreConfigSnapshot& stored = configs_[it->first] = std::move(snapshot);
+                emitNeutralCoast(it->first, a, stored, &out);
+            }
+            return;
+        }
+        ++it;
+    }
 }
 
 }  // namespace wpiemu::bridges::vendor

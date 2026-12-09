@@ -89,7 +89,7 @@ private:
     };
 
     sdk::WheelDrive driveFor(const Wheel& w, const sdk::WheelCommand& command, double& supplyCurrentA) const;
-    void stepSteer(Wheel& w, sdk::WheelState& st, double voltageV, float dt) const;
+    void stepSteer(Wheel& w, sdk::WheelState& st, double voltageV, bool coast, float dt) const;
     void advanceWheel(std::size_t index, sdk::WheelCommand command, float dt,
                       std::optional<sdk::PlantState> motion = std::nullopt);
 

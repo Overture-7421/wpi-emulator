@@ -273,6 +273,29 @@ TEST_CASE("swerve: azimuth motors reach their targets and expose slot specs") {
     CHECK(std::fabs(rig.sim->drivetrain().wheelStates()[0].steerOmegaRadPerSec) < 0.1);
 }
 
+TEST_CASE("swerve: coast neutral mode rolls out significantly farther than brake at zero drive voltage") {
+    auto runStopDistance = [](bool coast) -> float {
+        Rig rig(swerveSpec());
+        REQUIRE(rig.sim);
+        rig.run(0.2f);
+        rig.setDrive(voltsForRim(rig.drivetrainSpec.wheels[0], 3.0));
+        rig.run(1.5f);
+        const float xStart = rig.world->pose(rig.sim->body()).position.x;
+        for (WheelCommand& c : rig.cmd) {
+            c.driveVoltageV = 0.0;
+            c.driveMotorVoltagesV.fill(0.0);
+            c.driveCoast = coast;
+        }
+        rig.run(2.0f);
+        CHECK(rig.sim->drivetrain().wheelStates()[0].driveCoast == coast);
+        return rig.world->pose(rig.sim->body()).position.x - xStart;
+    };
+    const float brakeDist = runStopDistance(false);
+    const float coastDist = runStopDistance(true);
+    CHECK(brakeDist > 0.05f);
+    CHECK(coastDist > brakeDist * 2.5f);
+}
+
 TEST_CASE("tank: four wheels drive straight at the commanded rim speed") {
     Rig rig(tankSpec(2, WheelKind::Standard));
     REQUIRE(rig.sim);
