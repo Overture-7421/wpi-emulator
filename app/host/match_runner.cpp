@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "host/match_runner_scenario.h"
 #include "host/robot_session.h"
 #include "wpiemu/core/config/config_store.h"
 #include "wpiemu/core/config/config_validator.h"
@@ -94,131 +95,6 @@ bool hudBool(const sdk::ISimSnapshot& snap, std::string_view key, bool fallback 
     if (v->isBool()) return v->asBool(fallback);
     if (v->isNumber()) return v->asDouble(0.0) != 0.0;
     return fallback;
-}
-
-struct Scenario {
-    fs::path projectDir;
-    fs::path outputDir;
-    std::string variant = "default";
-    std::string name = "default";
-    std::string mode = "practice";  // practice | auto_only | benchmark
-    std::string alliance = "blue";  // blue | red
-    std::uint64_t seed = 1;
-    std::string firstInactiveHub = "blue";
-    bool hasStartPose = false;
-    sdk::RobotStartPose startPose{4.51f, 0.52654f, 0.0f};
-    std::string launchMode = "direct";  // direct | gradle
-    fs::path readyFile;                 // if non-empty, wait paused until file appears (for NT auto selection)
-    fs::path startedFile;               // if non-empty, create once robot connected & paused
-
-    // Optional in-memory world overrides (never modify the project's robot.json)
-    double tireMu = -1.0;
-    double massKg = -1.0;
-    double comHeightM = -1.0;
-    double batteryResistanceOhm = -1.0;
-    double batteryNominalV = -1.0;
-    double cameraPosNoiseM = -1.0;
-    double cameraYawNoiseDeg = -1.0;
-    std::string gamePluginIdOverride;
-    std::map<std::string, std::string> extraEnv;
-};
-
-bool loadScenario(const fs::path& file, const core::config::JsonValueCodec& json, Scenario& out, std::string& err) {
-    auto text = core::config::readTextFile(file);
-    if (!text.ok()) {
-        err = "Failed to read scenario: " + text.error().message;
-        return false;
-    }
-    auto parsed = json.parse(text.value());
-    if (!parsed.ok() || !parsed.value().isObject()) {
-        err = "Invalid scenario JSON";
-        return false;
-    }
-    const auto& root = parsed.value();
-    auto str = [&](const char* k, std::string def = "") -> std::string {
-        const auto* v = root.find(k);
-        return (v && v->isString()) ? v->asString() : def;
-    };
-    auto num = [&](const char* k, double def) -> double {
-        const auto* v = root.find(k);
-        return (v && v->isNumber()) ? v->asDouble(def) : def;
-    };
-    out.projectDir = fs::path(str("projectDir"));
-    out.outputDir = fs::path(str("outputDir"));
-    out.variant = str("variant", out.variant);
-    out.name = str("name", out.name);
-    out.mode = str("mode", out.mode);
-    out.alliance = str("alliance", out.alliance);
-    out.seed = static_cast<std::uint64_t>(std::max(1.0, num("seed", 1.0)));
-    out.firstInactiveHub = str("firstInactiveHub", out.firstInactiveHub);
-    out.launchMode = str("launchMode", out.launchMode);
-    if (const std::string rf = str("readyFile"); !rf.empty()) out.readyFile = fs::path(rf);
-    if (const std::string sf = str("startedFile"); !sf.empty()) out.startedFile = fs::path(sf);
-    if (const auto* sp = root.find("startPose"); sp && sp->isObject()) {
-        auto spNum = [&](const char* k) -> float {
-            const auto* s = sp->find(k);
-            return (s && s->isNumber()) ? static_cast<float>(s->asDouble(0.0)) : 0.f;
-        };
-        out.startPose = sdk::RobotStartPose{spNum("xM"), spNum("yM"), spNum("headingRad")};
-        out.hasStartPose = true;
-    }
-    if (const auto* w = root.find("worldOverrides"); w && w->isObject()) {
-        auto wn = [&](const char* k) -> double {
-            const auto* f = w->find(k);
-            return (f && f->isNumber()) ? f->asDouble(-1.0) : -1.0;
-        };
-        out.tireMu = wn("tireMu");
-        out.massKg = wn("massKg");
-        out.comHeightM = wn("comHeightM");
-        out.batteryResistanceOhm = wn("batteryResistanceOhm");
-        out.batteryNominalV = wn("batteryNominalV");
-        out.cameraPosNoiseM = wn("cameraPosNoiseM");
-        out.cameraYawNoiseDeg = wn("cameraYawNoiseDeg");
-        if (const auto* gp = w->find("gamePluginId"); gp && gp->isString()) {
-            out.gamePluginIdOverride = gp->asString();
-        }
-    }
-    if (const auto* envObj = root.find("extraEnv"); envObj && envObj->isObject()) {
-        const auto& eo = envObj->object();
-        for (std::size_t i = 0; i < eo.size(); ++i) {
-            if (eo.valueAt(i).isString()) {
-                out.extraEnv[std::string(eo.keyAt(i))] = eo.valueAt(i).asString();
-            }
-        }
-    }
-    if (out.projectDir.empty() || out.outputDir.empty()) {
-        err = "Scenario requires projectDir and outputDir";
-        return false;
-    }
-    return true;
-}
-
-void applyWorldOverrides(sdk::RobotConfig& cfg, const Scenario& sc) {
-    if (sc.mode == "benchmark") {
-        // Pure open carpet (no hubs/fuel/obstacles) for clean driveability maneuvers.
-        cfg.gamePluginId = "__open_carpet__";
-        cfg.zones.clear();
-        cfg.sensors.clear();
-    }
-    if (!sc.gamePluginIdOverride.empty()) cfg.gamePluginId = sc.gamePluginIdOverride;
-    if (sc.massKg > 0.0) cfg.chassis.massKg = static_cast<float>(sc.massKg);
-    if (sc.comHeightM > 0.0) cfg.chassis.comHeightM = static_cast<float>(sc.comHeightM);
-    if (sc.tireMu > 0.0) {
-        for (auto& w : cfg.drivetrain.spec.wheels) w.tire.mu = static_cast<float>(sc.tireMu);
-    }
-    if (sc.batteryResistanceOhm > 0.0) cfg.battery.internalResistanceOhm = sc.batteryResistanceOhm;
-    if (sc.batteryNominalV > 0.0) cfg.battery.nominalVoltageV = sc.batteryNominalV;
-    if (sc.cameraPosNoiseM >= 0.0 || sc.cameraYawNoiseDeg >= 0.0) {
-        for (auto& cam : cfg.cameras) {
-            if (sc.cameraPosNoiseM >= 0.0) cam.positionNoiseM = static_cast<float>(sc.cameraPosNoiseM);
-            if (sc.cameraYawNoiseDeg >= 0.0) cam.yawNoiseDeg = static_cast<float>(sc.cameraYawNoiseDeg);
-        }
-    }
-    if (!sc.firstInactiveHub.empty()) {
-        auto& sec = cfg.pluginSection("game_2026");
-        if (!sec.data.isObject()) sec.data = sdk::Value::makeObject();
-        sec.data.object()["firstInactiveHub"] = sdk::Value(sc.firstInactiveHub);
-    }
 }
 
 // Synthetic closed-loop driver bot with human-like delay, stick smoothing, and seeded noise.
@@ -529,9 +405,9 @@ int main(int argc, char** argv) {
     }
 
     HeadlessRegistries reg;
-    Scenario sc;
+    app::host::MatchScenario sc;
     std::string err;
-    if (!loadScenario(scenarioPath, reg.json, sc, err)) {
+    if (!app::host::loadMatchScenario(scenarioPath, reg.json, sc, err)) {
         std::fprintf(stderr, "%s\n", err.c_str());
         return 2;
     }
@@ -544,7 +420,7 @@ int main(int argc, char** argv) {
         return 3;
     }
     sdk::RobotConfig config = std::move(loaded.value());
-    applyWorldOverrides(config, sc);
+    app::host::applyScenarioWorldOverrides(config, sc);
 
     const fs::path exeDir = resolveExecutableDir(argc > 0 ? argv[0] : nullptr);
     const bool isRed = (sc.alliance == "red");
@@ -560,7 +436,8 @@ int main(int argc, char** argv) {
     opts.scratchDir = sc.outputDir / "scratch";
     opts.extraGradleArgs = {"--no-daemon"};
     opts.extraEnv = sc.extraEnv;
-    opts.timeScale = 0.0;
+    opts.timeScale = sc.timeScale;
+    opts.realtimeClock = sc.realtimeClock;
     opts.startPaused = !sc.readyFile.empty();
     if (sc.hasStartPose) opts.startPose = sc.startPose;
     opts.driverStation.dsAttached = true;
@@ -841,6 +718,8 @@ int main(int argc, char** argv) {
     m["alliance"] = sdk::Value(sc.alliance);
     m["seed"] = sdk::Value(static_cast<std::int64_t>(sc.seed));
     m["year"] = sdk::Value(static_cast<std::int64_t>(session.wpilibYear()));
+    m["timeScale"] = sdk::Value(sc.timeScale);
+    m["realtimeClock"] = sdk::Value(sc.realtimeClock);
     m["simDurationS"] = sdk::Value(totalDurationS);
     m["startupWallS"] = sdk::Value(startupWallS);
     m["runWallS"] = sdk::Value(runWallS);

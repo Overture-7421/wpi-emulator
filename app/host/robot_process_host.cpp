@@ -276,6 +276,7 @@ Status RobotProcessHost::launchProcess(const Registries& reg, const Options& opt
     req.scratchDir = options.scratchDir.empty() ? fs::temp_directory_path() / "wpiemu" : options.scratchDir;
     req.javaHome = prepared.javaHome;
     req.gradleOffline = options.gradleOffline;
+    req.realtimeClock = options.realtimeClock;
     req.extraGradleArgs = options.extraGradleArgs;
     req.extraEnv[sdk::env_names::kLiveDiscovery] = options.preStartPolling ? "1" : "0";
     for (const auto& [k, v] : options.extraEnv) req.extraEnv[k] = v;

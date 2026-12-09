@@ -1,0 +1,60 @@
+#pragma once
+
+// Scenario schema, JSON parser, and world-override application for the headless match runner.
+// Separated from match_runner.cpp so scenario validation is independently unit-tested.
+
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <string>
+
+#include "wpiemu/sdk/config/config_io.h"
+#include "wpiemu/sdk/config/robot_config.h"
+#include "wpiemu/sdk/core/value.h"
+
+namespace wpiemu::app::host {
+
+// Parsed configuration for a single headless match-runner execution.
+struct MatchScenario {
+    std::filesystem::path projectDir;
+    std::filesystem::path outputDir;
+    std::string variant = "default";
+    std::string name = "default";
+    std::string mode = "practice";  // practice | auto_only | benchmark
+    std::string alliance = "blue";  // blue | red
+    std::uint64_t seed = 1;
+    std::string firstInactiveHub = "blue";
+    bool hasStartPose = false;
+    sdk::RobotStartPose startPose{4.51f, 0.52654f, 0.0f};
+    std::string launchMode = "direct";  // direct | gradle
+    std::filesystem::path readyFile;    // if non-empty, wait paused until file appears (for NT auto selection)
+    std::filesystem::path startedFile;  // if non-empty, create once robot connected & paused
+
+    // Simulation clock controls (defaults preserve historical uncapped lockstep).
+    double timeScale = 0.0;      // 0 = uncapped lockstep; >0 = real-time pace factor (1.0 = real time)
+    bool realtimeClock = false;  // true sets WPIEMU_CLOCK=realtime in the robot process
+
+    // Optional in-memory world overrides (never modify the project's robot.json).
+    double tireMu = -1.0;
+    double massKg = -1.0;
+    double comHeightM = -1.0;
+    double batteryResistanceOhm = -1.0;
+    double batteryNominalV = -1.0;
+    double cameraPosNoiseM = -1.0;
+    double cameraYawNoiseDeg = -1.0;
+    std::string gamePluginIdOverride;
+    std::map<std::string, std::string> extraEnv;
+};
+
+// Parses a scenario object already decoded from JSON into `out`.
+// Returns false with a descriptive message in `err` on invalid schema or values.
+bool parseMatchScenario(const sdk::Value& root, MatchScenario& out, std::string& err);
+
+// Loads and parses a scenario JSON file from disk using `json`.
+bool loadMatchScenario(const std::filesystem::path& file, const sdk::IValueTextCodec& json, MatchScenario& out,
+                       std::string& err);
+
+// Applies scenario mode defaults and optional world overrides in memory to `cfg`.
+void applyScenarioWorldOverrides(sdk::RobotConfig& cfg, const MatchScenario& sc);
+
+}  // namespace wpiemu::app::host
