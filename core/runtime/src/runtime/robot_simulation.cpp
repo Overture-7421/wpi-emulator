@@ -347,6 +347,13 @@ void RobotSimulation::stepDrivetrain(double dt, std::span<const WheelCommand> di
         MotorFeedback drive;
         drive.shaftPositionRad = st.driveWheelAngleRad;
         drive.shaftVelocityRadPerS = st.driveWheelOmegaRadPerSec;
+        if (isSteered(w) && w.couplingGearRatio != 0.f) {
+            // Coaxial swerve bevel coupling: drive rotor sees couplingGearRatio rotations per azimuth rotation.
+            const double driveGear = std::max(static_cast<double>(w.driveGearRatio), 1e-6);
+            const double couplePerAzimuthRad = static_cast<double>(w.couplingGearRatio) / driveGear;
+            drive.shaftPositionRad += st.steerAngleRad * couplePerAzimuthRad;
+            drive.shaftVelocityRadPerS += st.steerOmegaRadPerSec * couplePerAzimuthRad;
+        }
         for (int m = 0; m < std::clamp(w.driveMotorCount, 1, kMaxMotorsPerAxis); ++m)
             hub_.writeMotorFeedback({slot_owner::kDrivetrain, driveSlotName(w.name, m)}, drive);
         const SlotAddress steerSlot{slot_owner::kDrivetrain, steerSlotName(w.name)};

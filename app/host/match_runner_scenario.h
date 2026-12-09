@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -87,6 +88,7 @@ struct MatchScenario {
     double batteryNominalV = -1.0;
     double cameraPosNoiseM = -1.0;
     double cameraYawNoiseDeg = -1.0;
+    std::optional<double> couplingGearRatio;
     std::string gamePluginIdOverride;
     std::map<std::string, std::string> extraEnv;
 };

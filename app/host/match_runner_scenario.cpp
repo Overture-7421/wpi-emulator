@@ -127,6 +127,9 @@ void parseWorldOverrides(const sdk::Value& w, MatchScenario& out) {
     out.batteryNominalV = readNumber(w, "batteryNominalV", -1.0);
     out.cameraPosNoiseM = readNumber(w, "cameraPosNoiseM", -1.0);
     out.cameraYawNoiseDeg = readNumber(w, "cameraYawNoiseDeg", -1.0);
+    if (const auto* cr = w.find("couplingGearRatio"); cr && cr->isNumber() && std::isfinite(cr->asDouble(0.0))) {
+        out.couplingGearRatio = cr->asDouble(0.0);
+    }
     if (const auto* gp = w.find("gamePluginId"); gp && gp->isString()) {
         out.gamePluginIdOverride = gp->asString();
     }
@@ -246,6 +249,9 @@ void applyScenarioWorldOverrides(sdk::RobotConfig& cfg, const MatchScenario& sc)
     if (sc.comHeightM > 0.0) cfg.chassis.comHeightM = static_cast<float>(sc.comHeightM);
     if (sc.tireMu > 0.0) {
         for (auto& w : cfg.drivetrain.spec.wheels) w.tire.mu = static_cast<float>(sc.tireMu);
+    }
+    if (sc.couplingGearRatio.has_value()) {
+        for (auto& w : cfg.drivetrain.spec.wheels) w.couplingGearRatio = static_cast<float>(*sc.couplingGearRatio);
     }
     if (sc.batteryResistanceOhm > 0.0) cfg.battery.internalResistanceOhm = sc.batteryResistanceOhm;
     if (sc.batteryNominalV > 0.0) cfg.battery.nominalVoltageV = sc.batteryNominalV;

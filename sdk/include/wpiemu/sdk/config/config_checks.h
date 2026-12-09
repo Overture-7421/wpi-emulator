@@ -123,6 +123,9 @@ inline void validateWheelSpecs(const DrivetrainSpec& spec, std::vector<Issue>& o
             if (!finitePositive(w.steerGearRatio))
                 out.push_back({Severity::Error, base + ".steerGearRatio", "steer gear ratio must be positive",
                                validation_code::kWheelInvalid});
+            if (!std::isfinite(w.couplingGearRatio))
+                out.push_back({Severity::Error, base + ".couplingGearRatio", "coupling gear ratio must be finite",
+                               validation_code::kWheelInvalid});
             validateMotor(w.steerMotor, base + ".steerMotor", out);
         }
     }

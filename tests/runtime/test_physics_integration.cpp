@@ -181,4 +181,69 @@ TEST_CASE("integration: two motors move and turn a six-contact linked tank in Bo
     CHECK(std::abs(s.world().angularVelocity(s.chassisBody()).z) > 0.01f);
 }
 
+TEST_CASE("integration: drive-steer couplingGearRatio adds steer-coupled rotor rotations and velocity") {
+    PhysicsRegistries registries;
+    RobotConfig c = sampleConfig();
+    c.sim.physics = PhysicsConfig{};
+    c.drivetrain.spec.kind = "swerve";
+    c.drivetrain.spec.tireModel = "brush";
+    c.drivetrain.mappings.clear();
+    constexpr float kCouple = 3.5714285f;
+    int can = 1;
+    for (WheelSpec& w : c.drivetrain.spec.wheels) {
+        w.kind = WheelKind::Swerve;
+        w.steered = true;
+        w.positionM.z = w.radiusM;
+        w.couplingGearRatio = kCouple;
+        c.drivetrain.mappings.push_back(
+            {{slot_owner::kDrivetrain, w.name + ".drive"}, DeviceKey{"phoenix6", "talonfx", can, "rio", -1}});
+        c.drivetrain.mappings.push_back(
+            {{slot_owner::kDrivetrain, steerSlotName(w.name)}, DeviceKey{"phoenix6", "talonfx", can + 10, "rio", -1}});
+        ++can;
+    }
+    c.mechanisms.clear();
+    c.robotMappings.clear();
+
+    const auto session = buildSessionOnFloor(registries, c);
+    SimulationSession& s = *session;
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        s.hub().onAnnounce(talonFxAnnounce(101 + i, static_cast<int>(i) + 1));
+        s.hub().onAnnounce(talonFxAnnounce(111 + i, static_cast<int>(i) + 11));
+    }
+
+    // Drive voltage = 0, steer voltage = 4 V on front-left module only.
+    proto::ActuatorFrame outputs;
+    outputs.samples = {{DeviceId{101}, 1, 0.0}, {DeviceId{111}, 1, 4.0}};
+    s.hub().onActuatorFrame(outputs);
+
+    proto::SensorFrame out;
+    for (int i = 0; i < 40; ++i) s.tick(out, true);
+
+    const WheelSpec& flSpec = c.drivetrain.spec.wheels.front();
+    const WheelState& fl = s.drivetrain()->wheelStates().front();
+    REQUIRE(std::abs(fl.steerAngleRad) > 0.1);
+    REQUIRE(std::abs(fl.steerOmegaRadPerSec) > 0.5);
+
+    double rotorPosRot = 0.0, rotorVelRps = 0.0;
+    bool posSeen = false, velSeen = false;
+    for (const auto& sample : out.samples) {
+        if (sample.device != DeviceId{101}) continue;
+        if (sample.signal == 3) {
+            rotorPosRot = sample.value;
+            posSeen = true;
+        } else if (sample.signal == 4) {
+            rotorVelRps = sample.value;
+            velSeen = true;
+        }
+    }
+    REQUIRE(posSeen);
+    REQUIRE(velSeen);
+    const double expectedPosRot =
+        (fl.driveWheelAngleRad * flSpec.driveGearRatio + fl.steerAngleRad * kCouple) / kTwoPi;
+    const double expectedVelRps =
+        (fl.driveWheelOmegaRadPerSec * flSpec.driveGearRatio + fl.steerOmegaRadPerSec * kCouple) / kTwoPi;
+    CHECK(rotorPosRot == doctest::Approx(expectedPosRot).epsilon(1e-4));
+    CHECK(rotorVelRps == doctest::Approx(expectedVelRps).epsilon(1e-4));
+}
+
 #endif

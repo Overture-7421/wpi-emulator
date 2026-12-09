@@ -74,6 +74,7 @@ Value wheelValue(const WheelSpec& w) {
     out.set("steerMotor", motorValue(w.steerMotor));
     out.flt("steerGearRatio", w.steerGearRatio);
     out.flt("steerInertiaKgM2", w.steerInertiaKgM2);
+    if (w.couplingGearRatio != 0.f) out.flt("couplingGearRatio", w.couplingGearRatio);
     return out.take();
 }
 

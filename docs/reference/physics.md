@@ -77,7 +77,10 @@ blue wall, centered across the field, facing +X.
 
 `IDrivetrain` applies forces before the world step; it never steps the world. Built-in
 drivetrain kinds are `swerve`, `tank` and `mecanum`. Tank grouping is caller wiring,
-not a fixed wheel count. Swerve integrates continuous azimuth motion. Mecanum defaults
+not a fixed wheel count. Swerve integrates continuous azimuth motion. Steered wheels may
+optionally declare `couplingGearRatio` (drive rotor rotations per azimuth rotation, default
+`0`), which adds `azimuthAngle * couplingGearRatio` and `azimuthOmega * couplingGearRatio`
+to the drive rotor feedback to model coaxial swerve bevel-gear coupling. Mecanum defaults
 to the X layout: FL/RR -45°, FR/RL +45°, unless a nonzero `tractionAngleRad`
 overrides it. Roller wheels cap lateral scale at 0.15.
 

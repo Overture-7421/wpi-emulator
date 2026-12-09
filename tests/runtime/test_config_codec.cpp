@@ -285,6 +285,21 @@ TEST_CASE("config codec: the structured attachment is the only form written and 
     CHECK(b.value().mechanisms[1].attachment.onChassis());
 }
 
+TEST_CASE("config codec: couplingGearRatio defaults to 0 and round trips when non-zero") {
+    RobotConfig c = sampleConfig();
+    const RobotConfigCodec codec;
+    const Value defVal = codec.toValue(c);
+    CHECK(defVal.find("drivetrain")->find("wheels")->array()[0].find("couplingGearRatio") == nullptr);
+
+    c.drivetrain.spec.wheels[0].couplingGearRatio = 3.5714285f;
+    const Value withCouple = codec.toValue(c);
+    REQUIRE(withCouple.find("drivetrain")->find("wheels")->array()[0].find("couplingGearRatio") != nullptr);
+    const auto back = codec.fromValue(withCouple);
+    REQUIRE(back.ok());
+    CHECK(back.value().drivetrain.spec.wheels[0].couplingGearRatio == doctest::Approx(3.5714285f));
+    CHECK(back.value().drivetrain.spec.wheels[1].couplingGearRatio == doctest::Approx(0.f));
+}
+
 TEST_CASE("config codec: unknown fields are ignored") {
     Value v = roundTripValue(sampleConfig());
     v["futureRootField"] = Value::makeObject();

@@ -66,6 +66,7 @@ struct WheelSpec {
     MotorSpec steerMotor = motors::neo550();
     float steerGearRatio = 12.8f;
     float steerInertiaKgM2 = 0.004f;
+    float couplingGearRatio = 0.f;   // drive rotor rotations per azimuth rotation (0 = uncoupled)
 };
 
 // True for a wheel with an azimuth motor: flagged `steered` or a swerve module. The single rule shared by the

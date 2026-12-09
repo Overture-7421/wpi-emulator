@@ -107,6 +107,7 @@ void readWheel(const Value& v, const std::string& path, Ctx& ctx, WheelSpec& w) 
     readMotor(r.get("steerMotor"), join(path, "steerMotor"), ctx, w.steerMotor);
     r.flt("steerGearRatio", w.steerGearRatio);
     r.flt("steerInertiaKgM2", w.steerInertiaKgM2);
+    r.flt("couplingGearRatio", w.couplingGearRatio);
 }
 
 void readChassis(const Value& v, Ctx& ctx, RobotConfig& cfg) {
