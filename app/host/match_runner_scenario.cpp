@@ -257,13 +257,19 @@ bool loadMatchScenario(const fs::path& file, const sdk::IValueTextCodec& json, M
 }
 
 void applyScenarioWorldOverrides(sdk::RobotConfig& cfg, const MatchScenario& sc) {
-    if (sc.mode == "benchmark") {
-        // Pure open carpet (no hubs/fuel/obstacles) for clean driveability maneuvers.
+    if (sc.mode == "benchmark" || sc.mode == "script") {
+        // Pure open carpet (no hubs/fuel/obstacles) for clean driveability / scripted maneuvers.
         cfg.gamePluginId = "__open_carpet__";
         cfg.zones.clear();
         cfg.sensors.clear();
     }
-    if (!sc.gamePluginIdOverride.empty()) cfg.gamePluginId = sc.gamePluginIdOverride;
+    if (!sc.gamePluginIdOverride.empty()) {
+        cfg.gamePluginId = sc.gamePluginIdOverride;
+        if (cfg.gamePluginId == "__open_carpet__") {
+            cfg.zones.clear();
+            cfg.sensors.clear();
+        }
+    }
     if (sc.massKg > 0.0) cfg.chassis.massKg = static_cast<float>(sc.massKg);
     if (sc.comHeightM > 0.0) cfg.chassis.comHeightM = static_cast<float>(sc.comHeightM);
     if (sc.tireMu > 0.0) {
