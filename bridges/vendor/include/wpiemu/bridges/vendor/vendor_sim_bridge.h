@@ -133,6 +133,7 @@ private:
         std::optional<std::uint32_t> dutyCycleSignal;
         std::optional<bool> emittedNeutralCoast;
         bool isNeutral = true;
+        bool everDriven = false;
         int neutralTicks = 0;
         int neutralRefreshStage = 0;
         std::optional<int> wantedMotorType;

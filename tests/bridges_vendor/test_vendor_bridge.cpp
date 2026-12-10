@@ -533,6 +533,42 @@ TEST_CASE("vendor bridge: TalonFX neutral mode config read-back emits neutralCoa
     CHECK(sawBrake);
 }
 
+TEST_CASE("vendor bridge: real-run neutral refresh skips never-driven and already-Coast TalonFXs") {
+    auto native = std::make_shared<FakeNative>();
+    native->text = "1904,s_1\n";  // Brake initially
+    auto options = BridgeRig::defaultOptions();
+    options.nativeProvider = [native] { return native; };
+    options.neutralModeRefreshTicks = 20;
+    BridgeRig rig(options);
+    const auto mot = addTalonFx(*rig.backend, 4);
+    rig.start();
+    rig.bridge->poll();
+
+    std::vector<SignalSample> out;
+    rig.bridge->collectOutputs(out);  // initial readOneConfig
+    REQUIRE(native->reads == 1);
+
+    // Never driven -> no redundant disabled refreshes after startup readOneConfig.
+    for (int i = 0; i < 150; ++i) {
+        out.clear();
+        rig.bridge->collectOutputs(out);
+    }
+    CHECK(native->reads == 1);
+
+    // Drive motor once, return to neutral, switch firmware to Coast -> detected on stage 1,
+    // then skipped on stage 2 because it is already in Coast.
+    rig.backend->poke(mot.motor, "motorVoltage", 6.0);
+    out.clear();
+    rig.bridge->collectOutputs(out);
+    rig.backend->poke(mot.motor, "motorVoltage", 0.0);
+    native->text = "1904,s_0\n";
+    for (int i = 0; i < 150; ++i) {
+        out.clear();
+        rig.bridge->collectOutputs(out);
+    }
+    CHECK(native->reads == 2);
+}
+
 TEST_CASE("vendor bridge: failing or missing config API is tolerated") {
     auto native = std::make_shared<FakeNative>();
     native->failWith = ErrorCode::IoError;

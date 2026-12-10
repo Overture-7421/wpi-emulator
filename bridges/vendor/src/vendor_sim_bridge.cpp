@@ -156,6 +156,7 @@ void VendorSimDeviceBridge::collectOutputs(std::vector<sdk::SignalSample>& out) 
         if (nowNeutral) {
             if (!*nowNeutral) {
                 a.isNeutral = false;
+                a.everDriven = true;
                 a.neutralTicks = 0;
                 a.neutralRefreshStage = 0;
             } else if (!a.isNeutral) {
@@ -418,12 +419,15 @@ void VendorSimDeviceBridge::refreshOneNeutralMode(std::vector<sdk::SignalSample>
     }
 
     // Bounded 2-stage check while disabled/neutral (1x and 6x neutralModeRefreshTicks: ~0.3 s and
-    // ~1.8 s at 200 Hz with base=60) catches both immediate and post-braking Brake<->Coast switches
-    // while keeping disabled CTRE config readbacks minimal and zero overhead during active driving.
+    // ~1.8 s at 200 Hz with base=60) catches both immediate and post-braking Brake<->Coast switches.
+    // In real runs (base >= 20), skip devices that were never driven (readOneConfig already read
+    // their initial mode at boot) and devices already known to be in Coast, and space consecutive
+    // ~62 ms CTRE get_configs reads so disabled pacing stays smooth instead of dropping to ~0.3x.
     const int base = options_.neutralModeRefreshTicks;
+    const bool realRun = base >= 20;
     const int thresholds[2] = {
         base,
-        std::max(base + 1, base * 6),
+        std::max(base + 1, base * 5),
     };
 
     sdk::DeviceId dueId{};
@@ -431,6 +435,7 @@ void VendorSimDeviceBridge::refreshOneNeutralMode(std::vector<sdk::SignalSample>
     for (auto& [id, a] : announced_) {
         if (!a.configDone || !a.isNeutral || !a.neutralCoastSignal.has_value()) continue;
         if (a.descriptor.family != ctre::kFamilyPhoenix6 || a.descriptor.type != ctre::kTypeTalonFx) continue;
+        if (realRun && (!a.everDriven || a.emittedNeutralCoast.value_or(false))) continue;
         if (a.neutralRefreshStage >= 2) continue;
         ++a.neutralTicks;
         if (dueAnnounced == nullptr && a.neutralTicks >= thresholds[a.neutralRefreshStage]) {
@@ -446,9 +451,7 @@ void VendorSimDeviceBridge::refreshOneNeutralMode(std::vector<sdk::SignalSample>
     if (!ensureNative() || !native_->hasConfigReadback()) return;
 
     ++dueAnnounced->neutralRefreshStage;
-    // Space consecutive CTRE get_configs calls (~60 ms each) across ticks in real runs so disabled
-    // rendering does not chain back-to-back stalls on every TalonFX.
-    if (base >= 20) neutralRefreshCooldown_ = 6;
+    if (realRun) neutralRefreshCooldown_ = 20;  // ~100 ms between ~62 ms reads while disabled after a run
     sdk::Result<std::string> text =
         native_->readConfigs(CtreDeviceType::P6_TalonFX, dueAnnounced->descriptor.id, options_.configBus);
     if (text) {

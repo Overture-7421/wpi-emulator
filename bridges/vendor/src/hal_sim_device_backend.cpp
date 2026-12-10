@@ -220,9 +220,17 @@ std::function<bool()> makeHalDriverStationDisabledReader(std::shared_ptr<const I
         hal = std::move(module);
     }
     HAL_Bool (*getEnabled)() = nullptr;
+    double (*getMatchTime)() = nullptr;
     bindSymbol(*hal, "HALSIM_GetDriverStationEnabled", getEnabled);
+    bindSymbol(*hal, "HALSIM_GetDriverStationMatchTime", getMatchTime);
     if (getEnabled == nullptr) return {};
-    return [hal = std::move(hal), getEnabled]() -> bool { return getEnabled() == 0; };
+    return [hal = std::move(hal), getEnabled, getMatchTime]() -> bool {
+        if (getEnabled() != 0) return false;
+        // Skip ~65 ms CTRE get_configs readbacks during an active mid-match pause (e.g. the 3 s
+        // Auto->Teleop transition gap where matchTime > 0) so match transitions stay at 1.0x.
+        if (getMatchTime != nullptr && getMatchTime() > 0.0) return false;
+        return true;
+    };
 }
 
 }  // namespace wpiemu::bridges::vendor

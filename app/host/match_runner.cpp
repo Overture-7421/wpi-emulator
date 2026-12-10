@@ -310,7 +310,7 @@ int main(int argc, char** argv) {
         if (simRelS >= activeDurationS) {
             ds.enabled = false;
             ds.mode = sdk::proto::RobotMode::Teleop;
-            ds.matchTimeS = std::max(0.0, totalDurationS - simRelS);
+            ds.matchTimeS = 0.0;
             modeStr = "TAIL_DISABLED";
             drvIn.phaseLabel = "TAIL_DISABLED";
         } else if (!openCarpetMode && simRelS < 0.25) {
