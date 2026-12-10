@@ -518,6 +518,19 @@ TEST_CASE("vendor bridge: TalonFX neutral mode config read-back emits neutralCoa
     rig.bridge->collectOutputs(out);
     rig.bridge->collectOutputs(out);
     CHECK_FALSE(findCoast().has_value());
+
+    // A later Brake transition (e.g. post-braking dwell) is also detected within the bounded stages.
+    native->text = "1904,s_1\n";
+    bool sawBrake = false;
+    for (int i = 0; i < 14; ++i) {
+        out.clear();
+        rig.bridge->collectOutputs(out);
+        if (auto v = findCoast(); v && *v == doctest::Approx(0.0)) {
+            sawBrake = true;
+            break;
+        }
+    }
+    CHECK(sawBrake);
 }
 
 TEST_CASE("vendor bridge: failing or missing config API is tolerated") {

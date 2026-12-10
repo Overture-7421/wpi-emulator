@@ -97,6 +97,19 @@ TireOutput solveImpl(const Curve& g, const TireParams& p, const TireInput& in, c
     // Lateral: chassis share only.
     float fLat = f0.fLat / (1.f + kT * in.dt * invM);
 
+    // Passive tire friction cannot reverse slip velocity past zero in one step: on the descending
+    // sliding branch (s > 1) kL/kT clamp to zero, so without a stick cap a constant sliding force
+    // overshoots zero at low speed and enters a 2-tick limit cycle.
+    const float uFreeL = uL + in.dt * acceleration;
+    if (c > 0.f && fLong * uFreeL > 0.f) {
+        const float fStickL = uFreeL / (in.dt * c);
+        if (std::fabs(fLong) > std::fabs(fStickL)) fLong = fStickL;
+    }
+    if (invM > 0.f && fLat * uT > 0.f) {
+        const float fStickT = uT / (in.dt * invM);
+        if (std::fabs(fLat) > std::fabs(fStickT)) fLat = fStickT;
+    }
+
     const float fMaxL = p.mu * in.normalLoadN;
     const float fMaxT = fMaxL * p.lateralScale;
     fLong = std::clamp(fLong, -fMaxL, fMaxL);
