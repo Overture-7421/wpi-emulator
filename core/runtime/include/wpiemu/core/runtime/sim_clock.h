@@ -34,20 +34,30 @@ private:
 // Battery / PDP model: terminal voltage = nominal - I * R, from the TOTAL current drawn last tick (the
 // algebraic loop motors <-> voltage is broken by a one-tick lag). Brownout trips below brownoutVoltageV and
 // clears only after the voltage recovers by `kRecoveryMarginV` (hysteresis; no chatter).
+// Optional main breaker: Miner's-rule I^2t thermal model (FRC 120 A breaker curve) that latches tripped at
+// heat >= 1.0 until reset().
 class BatteryModel {
 public:
     static constexpr double kRecoveryMarginV = 0.5;
+    static constexpr double kBreakerHoldRatio = 1.05;
+    static constexpr double kBreakerTripConstantS = 22.0;
+    static constexpr double kBreakerMinTripS = 0.5;
+    static constexpr double kBreakerCoolTauS = 45.0;
 
     explicit BatteryModel(const sdk::BatteryConfig& config = {}) : config_(config), voltageV_(config.nominalVoltageV) {}
 
     // Returns the new terminal voltage. Negative currents (regeneration) are treated as zero draw.
-    double update(double totalCurrentA);
+    // When `dtSeconds > 0` and `mainBreakerEnabled` is true, integrates thermal breaker heat.
+    double update(double totalCurrentA, double dtSeconds = 0.0);
     void reset();
 
     double voltageV() const { return voltageV_; }
     double currentA() const { return currentA_; }
     bool brownedOut() const { return brownedOut_; }
     std::uint64_t brownoutCount() const { return brownoutCount_; }
+    double breakerHeat() const { return breakerHeat_; }
+    bool breakerTripped() const { return breakerTripped_; }
+    bool powerDisabled() const { return brownedOut_ || breakerTripped_; }
     const sdk::BatteryConfig& config() const { return config_; }
 
 private:
@@ -56,6 +66,8 @@ private:
     double currentA_ = 0.0;
     bool brownedOut_ = false;
     std::uint64_t brownoutCount_ = 0;
+    double breakerHeat_ = 0.0;
+    bool breakerTripped_ = false;
 };
 
 }  // namespace wpiemu::core::runtime

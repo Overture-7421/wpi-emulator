@@ -46,6 +46,7 @@ struct WheelSample {
     float slipRatio = 0.f;
     float slipAngleTan = 0.f;
     bool airborne = false;
+    bool driveCoast = false;
     double driveMotorCurrentA = 0.0;
     double steerMotorCurrentA = 0.0;
     Vec3 force;
@@ -140,6 +141,9 @@ public:
     virtual double batteryCurrentA() const { return 0.0; }
     virtual double drivetrainCurrentA() const { return 0.0; }
     virtual double mechanismCurrentA() const { return 0.0; }
+    virtual double pdhTotalCurrentA() const { return 0.0; }
+    virtual double breakerHeat() const { return 0.0; }
+    virtual bool breakerTripped() const { return false; }
     virtual bool brownedOut() const { return false; }
     virtual std::uint64_t brownoutCount() const { return 0; }
     virtual const proto::DsState& driverStation() const = 0;
@@ -180,6 +184,9 @@ struct SimSnapshotData {
     double batteryCurrentA = 0.0;
     double drivetrainCurrentA = 0.0;
     double mechanismCurrentA = 0.0;
+    double pdhTotalCurrentA = 0.0;
+    double breakerHeat = 0.0;
+    bool breakerTripped = false;
     bool brownedOut = false;
     std::uint64_t brownoutCount = 0;
     proto::DsState driverStation;
@@ -211,6 +218,9 @@ public:
     double batteryCurrentA() const override { return d_.batteryCurrentA; }
     double drivetrainCurrentA() const override { return d_.drivetrainCurrentA; }
     double mechanismCurrentA() const override { return d_.mechanismCurrentA; }
+    double pdhTotalCurrentA() const override { return d_.pdhTotalCurrentA; }
+    double breakerHeat() const override { return d_.breakerHeat; }
+    bool breakerTripped() const override { return d_.breakerTripped; }
     bool brownedOut() const override { return d_.brownedOut; }
     std::uint64_t brownoutCount() const override { return d_.brownoutCount; }
     const proto::DsState& driverStation() const override { return d_.driverStation; }

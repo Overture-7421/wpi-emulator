@@ -18,9 +18,22 @@ target_include_directories(wpiemu_app_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/.
 target_link_libraries(wpiemu_app_host PUBLIC wpiemu_match_runtime wpiemu_core wpiemu_ipc wpiemu_net wpiemu_sdk Threads::Threads)
 wpiemu_target_defaults(wpiemu_app_host)
 
+# Reusable headless match-runner modules (scenario parsing, drivers, telemetry) for unit tests.
+add_library(wpiemu_match_runner_lib STATIC
+    match_runner_disturbances.cpp
+    match_runner_driver.cpp
+    match_runner_scenario.cpp
+    match_runner_telemetry.cpp)
+target_include_directories(wpiemu_match_runner_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(wpiemu_match_runner_lib PUBLIC wpiemu_app_host)
+wpiemu_target_defaults(wpiemu_match_runner_lib)
+
 # Headless CLI match / driveability stress-test runner (Qt-free).
 add_executable(wpiemu_matchrunner match_runner.cpp)
-target_link_libraries(wpiemu_matchrunner PRIVATE wpiemu_app_host wpiemu_plugins_builtin wpiemu_seasons_builtin)
+target_link_libraries(wpiemu_matchrunner PRIVATE wpiemu_match_runner_lib wpiemu_plugins_builtin wpiemu_seasons_builtin)
+if(WIN32)
+    target_link_libraries(wpiemu_matchrunner PRIVATE winmm)
+endif()
 wpiemu_target_defaults(wpiemu_matchrunner)
 target_compile_definitions(wpiemu_matchrunner PRIVATE
     "WPIEMU_VERSION=\"${PROJECT_VERSION}\""
@@ -35,6 +48,13 @@ else()
 endif()
 
 if(WPIEMU_BUILD_TESTS)
+    add_executable(wpiemu_match_runner_tests
+        tests/test_match_runner_scenario.cpp
+        tests/test_match_runner_units.cpp)
+    target_link_libraries(wpiemu_match_runner_tests PRIVATE wpiemu_match_runner_lib)
+    wpiemu_doctest_target(wpiemu_match_runner_tests)
+    add_test(NAME host.match_runner COMMAND wpiemu_match_runner_tests)
+
     # Opt-in end-to-end tests with samples/swerve_robot and samples/vision_robot (label e2e).
     add_executable(wpiemu_e2e_tests
         tests/e2e_test.cpp

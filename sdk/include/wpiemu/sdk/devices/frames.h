@@ -18,6 +18,7 @@ struct MotorOutput {
     double voltageV = 0.0;        // voltage across the motor; the hub derives duty * battery V if the device only reports duty
     double torqueCurrentA = 0.0;  // TorqueCurrentFOC request, 0 otherwise
     bool hasTorqueCurrent = false;
+    bool neutralCoast = false;    // false = Brake (shorted terminals at 0 V), true = Coast (open terminals)
 };
 
 // Output-shaft angular state written by mechanisms and drivetrains for a motor's integrated sensor (SI units).

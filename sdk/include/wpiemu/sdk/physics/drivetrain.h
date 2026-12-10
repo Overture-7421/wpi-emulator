@@ -16,6 +16,7 @@
 #include "wpiemu/sdk/mechanisms/motion_link.h"
 #include "wpiemu/sdk/physics/chassis_spec.h"
 #include "wpiemu/sdk/physics/physics_world.h"
+#include "wpiemu/sdk/physics/terrain_patch.h"
 #include "wpiemu/sdk/physics/tire_model.h"
 
 namespace wpiemu::sdk {
@@ -29,6 +30,8 @@ struct WheelCommand {
     // repeat motor 0.
     std::array<double, kMaxMotorsPerAxis> driveMotorVoltagesV{};
     int driveMotors = 0;
+    bool driveCoast = false;      // true = open terminals at 0 V drive command (Brake when false)
+    bool steerCoast = false;      // true = open terminals at 0 V steer command (Brake when false)
 };
 
 // Reads the wheel's drive/steer motor slots (owner = slot_owner::kDrivetrain). Every drive slot up to
@@ -36,17 +39,24 @@ struct WheelCommand {
 inline WheelCommand wheelCommandFromHub(const IActuatorReader& hub, const WheelSpec& wheel) {
     WheelCommand cmd;
     const int count = std::clamp(wheel.driveMotorCount, 1, kMaxMotorsPerAxis);
+    bool anyValidDrive = false;
+    bool allDriveCoast = true;
     for (int i = 0; i < count; ++i) {
         const MotorOutput out = hub.motorOutput({slot_owner::kDrivetrain, driveSlotName(wheel.name, i)});
-        if (out.valid)
+        if (out.valid) {
             cmd.driveMotorVoltagesV[static_cast<std::size_t>(i)] = out.voltageV;
-        else if (i > 0)
+            anyValidDrive = true;
+            allDriveCoast = allDriveCoast && out.neutralCoast;
+        } else if (i > 0) {
             cmd.driveMotorVoltagesV[static_cast<std::size_t>(i)] = cmd.driveMotorVoltagesV[0];
+        }
     }
     cmd.driveMotors = count;
     cmd.driveVoltageV = cmd.driveMotorVoltagesV[0];
+    cmd.driveCoast = anyValidDrive && allDriveCoast;
     const MotorOutput steer = hub.motorOutput({slot_owner::kDrivetrain, steerSlotName(wheel.name)});
     cmd.steerVoltageV = steer.valid ? steer.voltageV : 0.0;
+    cmd.steerCoast = steer.valid && steer.neutralCoast;
     return cmd;
 }
 
@@ -62,6 +72,7 @@ struct WheelState {
     float slipRatio = 0.f;
     float slipAngleTan = 0.f;
     bool airborne = false;
+    bool driveCoast = false;              // active neutral mode of the drive motor(s)
     Vec3 contactPoint;                    // world frame (valid when !airborne)
     Vec3 force;                           // world-frame traction force applied this step
 };
@@ -74,6 +85,7 @@ struct DrivetrainBuildArgs {
     IPhysicsWorld& world;
     BodyId chassisBody;
     const ITireModel& tire;
+    std::span<const TerrainPatch> terrainPatches = {};
 };
 
 // Turns wheel commands into traction forces on the chassis body.

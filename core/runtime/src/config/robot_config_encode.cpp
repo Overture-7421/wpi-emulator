@@ -74,6 +74,7 @@ Value wheelValue(const WheelSpec& w) {
     out.set("steerMotor", motorValue(w.steerMotor));
     out.flt("steerGearRatio", w.steerGearRatio);
     out.flt("steerInertiaKgM2", w.steerInertiaKgM2);
+    if (w.couplingGearRatio != 0.f) out.flt("couplingGearRatio", w.couplingGearRatio);
     return out.take();
 }
 
@@ -193,13 +194,35 @@ Value startPoseValue(const RobotStartPose& p) {
     return out.take();
 }
 
-Value batteryValue(const BatteryConfig& b) { return encodeObject(b, batteryFields<ObjWriter, const BatteryConfig>); }
+Value batteryValue(const BatteryConfig& b) {
+    ObjWriter out;
+    batteryFields(out, b);
+    if (b.mainBreakerEnabled) out.boolean("mainBreakerEnabled", true);
+    if (b.mainBreakerRatingA != 120.0) out.dbl("mainBreakerRatingA", b.mainBreakerRatingA);
+    return out.take();
+}
 
 Value simValue(const SimSettings& s) {
     ObjWriter out;
     out.i64("stepUs", s.stepUs);
     out.u64("seed", s.seed);
     out.set("physics", encodeObject(s.physics, physicsFields<ObjWriter, const PhysicsConfig>));
+    if (!s.terrainPatches.empty()) {
+        Value arr = Value::makeArray();
+        for (const TerrainPatch& p : s.terrainPatches) {
+            ObjWriter pw;
+            pw.str("name", p.name);
+            pw.vec3("centerM", p.centerM);
+            pw.flt("lengthM", p.lengthM);
+            pw.flt("widthM", p.widthM);
+            pw.flt("ridgeHeightM", p.ridgeHeightM);
+            pw.flt("plateauLengthM", p.plateauLengthM);
+            pw.flt("yawRad", p.yawRad);
+            pw.flt("frictionScale", p.frictionScale);
+            arr.push_back(pw.take());
+        }
+        out.set("terrainPatches", std::move(arr));
+    }
     return out.take();
 }
 

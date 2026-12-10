@@ -285,6 +285,62 @@ TEST_CASE("config codec: the structured attachment is the only form written and 
     CHECK(b.value().mechanisms[1].attachment.onChassis());
 }
 
+TEST_CASE("config codec: terrainPatches default absent and round trip when configured") {
+    RobotConfig c = sampleConfig();
+    const RobotConfigCodec codec;
+    CHECK(codec.toValue(c).find("sim")->find("terrainPatches") == nullptr);
+
+    TerrainPatch p;
+    p.name = "center_bump";
+    p.centerM = Vec3{4.5f, 4.0f, 0.f};
+    p.lengthM = 1.6f;
+    p.widthM = 2.5f;
+    p.ridgeHeightM = 0.16f;
+    p.plateauLengthM = 0.2f;
+    p.yawRad = 0.25f;
+    p.frictionScale = 0.55f;
+    c.sim.terrainPatches.push_back(p);
+
+    const Value v = codec.toValue(c);
+    REQUIRE(v.find("sim")->find("terrainPatches") != nullptr);
+    const auto back = codec.fromValue(v);
+    REQUIRE(back.ok());
+    REQUIRE(back.value().sim.terrainPatches.size() == 1);
+    CHECK(back.value().sim.terrainPatches[0] == p);
+}
+
+TEST_CASE("config codec: battery mainBreakerEnabled and mainBreakerRatingA default off and round trip") {
+    RobotConfig c = sampleConfig();
+    const RobotConfigCodec codec;
+    const Value defVal = codec.toValue(c);
+    CHECK(defVal.find("battery")->find("mainBreakerEnabled") == nullptr);
+    CHECK(defVal.find("battery")->find("mainBreakerRatingA") == nullptr);
+
+    c.battery.mainBreakerEnabled = true;
+    c.battery.mainBreakerRatingA = 100.0;
+    const Value withBreaker = codec.toValue(c);
+    REQUIRE(withBreaker.find("battery")->find("mainBreakerEnabled") != nullptr);
+    const auto back = codec.fromValue(withBreaker);
+    REQUIRE(back.ok());
+    CHECK(back.value().battery.mainBreakerEnabled);
+    CHECK(back.value().battery.mainBreakerRatingA == doctest::Approx(100.0));
+}
+
+TEST_CASE("config codec: couplingGearRatio defaults to 0 and round trips when non-zero") {
+    RobotConfig c = sampleConfig();
+    const RobotConfigCodec codec;
+    const Value defVal = codec.toValue(c);
+    CHECK(defVal.find("drivetrain")->find("wheels")->array()[0].find("couplingGearRatio") == nullptr);
+
+    c.drivetrain.spec.wheels[0].couplingGearRatio = 3.5714285f;
+    const Value withCouple = codec.toValue(c);
+    REQUIRE(withCouple.find("drivetrain")->find("wheels")->array()[0].find("couplingGearRatio") != nullptr);
+    const auto back = codec.fromValue(withCouple);
+    REQUIRE(back.ok());
+    CHECK(back.value().drivetrain.spec.wheels[0].couplingGearRatio == doctest::Approx(3.5714285f));
+    CHECK(back.value().drivetrain.spec.wheels[1].couplingGearRatio == doctest::Approx(0.f));
+}
+
 TEST_CASE("config codec: unknown fields are ignored") {
     Value v = roundTripValue(sampleConfig());
     v["futureRootField"] = Value::makeObject();

@@ -137,6 +137,12 @@ The battery model uses supply current from the drivetrain and mechanisms plus a 
 draw. The next tick's voltage is `clamp(Vnominal - I * R, 0, Vnominal)`, which avoids
 solving an electrical feedback loop within one tick. Brownout disables the outgoing Driver
 Station state; recovery requires voltage at least 0.5 V above the configured threshold.
+An optional Miner's-rule thermal main breaker (`battery.mainBreakerEnabled`, default `false`;
+`battery.mainBreakerRatingA`, default `120 A`) integrates overload heat above 105% of rating,
+cools exponentially below it, and latches power off (`voltageV = 0`, DS disabled) until
+Reset when `breakerHeat >= 1.0`. Live HAL `power_distribution` devices are auto-fed with
+terminal voltage and per-channel drivetrain/mechanism/baseline currents so
+`PowerDistribution.getTotalCurrent()` matches the simulated battery draw.
 See [BatteryModel](../../core/runtime/src/runtime/battery_model.cpp).
 
 ## Physical start placement

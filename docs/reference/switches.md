@@ -40,6 +40,19 @@ plus `<year>` and the platform library name, paths relative to the app's install
 then the build-tree fallback. The
 installed layouts are described in [Releasing](../releasing.md).
 
+## Headless match runner scenario timing keys
+
+`wpiemu_matchrunner` accepts a JSON scenario file. By default it runs uncapped in lock-step
+(`timeScale = 0.0`, `realtimeClock = false`); the keys below pace the simulation or switch the
+robot process to real-time HAL clocking (useful when benchmarking wall-clock vendor threads).
+
+| Key | Type and accepted value | Default and precedence | Source |
+|---|---|---|---|
+| `timeScale` | Number `>= 0`. `0` runs uncapped lock-step; `> 0` paces ticks at `fixedStepUs / timeScale` (`1.0` = real time). | `0.0`. Negative or non-finite values fail scenario loading. | [`app/host/match_runner_scenario.cpp`](../../app/host/match_runner_scenario.cpp), [`app/host/match_runner.cpp`](../../app/host/match_runner.cpp) |
+| `realtimeClock` | Boolean. When `true`, sets `Options::realtimeClock` which launches the robot with `WPIEMU_CLOCK=realtime` (`extraEnv` still overrides if explicitly provided). | `false` (`WPIEMU_CLOCK=master`). | [`app/host/match_runner_scenario.cpp`](../../app/host/match_runner_scenario.cpp), [`app/host/robot_process_host.cpp`](../../app/host/robot_process_host.cpp) |
+
+See [Headless match runner](match-runner.md) for the full scenario schema (`driver`, `disturbances`, `tailDisabledS`, and outputs).
+
 ## Extension environment
 
 The HALSim extension reads these values in the robot process. Values below are extension

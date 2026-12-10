@@ -520,6 +520,78 @@ TEST_CASE("session: reset after nonzero actuation matches a fresh neutral first 
     }
 }
 
+TEST_CASE("session: main breaker integrates thermal overload, cools below hold, trips at heat=1, and clears on reset") {
+    BatteryConfig cfg;
+    cfg.nominalVoltageV = 12.6;
+    cfg.internalResistanceOhm = 0.015;
+    cfg.brownoutVoltageV = 6.8;
+    cfg.mainBreakerEnabled = true;
+    cfg.mainBreakerRatingA = 120.0;
+    BatteryModel b(cfg);
+
+    // 120 A continuous never accumulates heat or trips.
+    for (int i = 0; i < 1000; ++i) b.update(120.0, 0.05);
+    CHECK(b.breakerHeat() == doctest::Approx(0.0));
+    CHECK_FALSE(b.breakerTripped());
+
+    // 240 A (200% rating) has nominal trip time ~22 s; verify trip within 5%.
+    double t = 0.0;
+    while (!b.breakerTripped() && t < 30.0) {
+        b.update(240.0, 0.05);
+        t += 0.05;
+    }
+    CHECK(b.breakerTripped());
+    CHECK(t == doctest::Approx(22.0).epsilon(0.05));
+    CHECK(b.voltageV() == doctest::Approx(0.0));
+    CHECK(b.powerDisabled());
+
+    // Reset clears the latched trip and heat.
+    b.reset();
+    CHECK_FALSE(b.breakerTripped());
+    CHECK(b.breakerHeat() == doctest::Approx(0.0));
+
+    // Cooling test: heat up with 360 A for 2 s, then cool at 0 A.
+    for (int i = 0; i < 40; ++i) b.update(360.0, 0.05);
+    const double warmHeat = b.breakerHeat();
+    CHECK(warmHeat > 0.25);
+    CHECK(warmHeat < 0.5);
+    for (int i = 0; i < 200; ++i) b.update(0.0, 0.05);
+    CHECK(b.breakerHeat() < warmHeat * 0.85);
+}
+
+TEST_CASE("session: PowerDistribution device receives coherent voltage and channel currents summing to battery draw") {
+    Fixture f;
+    SimulationSession& s = f.make();
+    proto::DeviceAnnounce pdh;
+    pdh.id = DeviceId{250};
+    pdh.descriptor.family = "hal";
+    pdh.descriptor.type = "power_distribution";
+    pdh.descriptor.id = 1;
+    pdh.signalSpecs.push_back({signal::kSupplyVoltage, SignalDirection::Input, SignalType::Double, "V"});
+    pdh.signalSpecs.push_back({"temperature", SignalDirection::Input, SignalType::Double, "degC"});
+    for (int ch = 0; ch < 16; ++ch) {
+        pdh.signalSpecs.push_back(
+            {"channelCurrent" + std::to_string(ch), SignalDirection::Input, SignalType::Double, "A"});
+    }
+    s.hub().onAnnounce(pdh);
+
+    s.hub().onActuatorFrame(outputs({{105, 6.0}, {101, 4.0}, {102, 4.0}, {103, 4.0}, {104, 4.0}}));
+    proto::SensorFrame out;
+    s.tick(out, true);
+
+    double pdhVoltage = -1.0;
+    double pdhChannelSum = 0.0;
+    for (const auto& sample : out.samples) {
+        if (sample.device != DeviceId{250}) continue;
+        if (sample.signal == 0) pdhVoltage = sample.value;
+        else if (sample.signal >= 2) pdhChannelSum += sample.value;
+    }
+    CHECK(pdhVoltage == doctest::Approx(s.battery().voltageV()).epsilon(1e-4));
+    CHECK(pdhChannelSum == doctest::Approx(s.battery().currentA()).epsilon(1e-4));
+    const auto snap = s.buildSnapshot(false, true);
+    CHECK(snap->pdhTotalCurrentA() == doctest::Approx(s.battery().currentA()).epsilon(1e-4));
+}
+
 TEST_CASE("session: the chassis IMU reads yaw/rates and proper acceleration") {
     Fixture f;
     RobotConfig c = sampleConfig();

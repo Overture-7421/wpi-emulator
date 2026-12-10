@@ -19,6 +19,14 @@
 #include "wpiemu/sdk/vision/vision_bridge.h"
 
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <timeapi.h>
 #define WPIEMU_EXPORT __declspec(dllexport)
 #else
 #define WPIEMU_EXPORT __attribute__((visibility("default")))
@@ -59,7 +67,17 @@ void dropDisabledBridges(std::vector<std::unique_ptr<sdk::IDeviceBridge>>& bridg
 class ExtensionHost {
 public:
     explicit ExtensionHost(halsim::ExtensionConfig config)
-        : config_(std::move(config)), bindings_(halsim::makeIpcBindings()) {}
+        : config_(std::move(config)), bindings_(halsim::makeIpcBindings()) {
+#if defined(_WIN32)
+        timerPeriodActive_ = (timeBeginPeriod(1) == TIMERR_NOERROR);
+#endif
+    }
+
+    ~ExtensionHost() {
+#if defined(_WIN32)
+        if (timerPeriodActive_) timeEndPeriod(1);
+#endif
+    }
 
     sdk::Status start() {
         sdk::DeviceBridgeRegistry registry;
@@ -99,6 +117,12 @@ public:
 
     void shutdown() noexcept {
         if (runtime_) runtime_->stop();
+#if defined(_WIN32)
+        if (timerPeriodActive_) {
+            timeEndPeriod(1);
+            timerPeriodActive_ = false;
+        }
+#endif
     }
 
 private:
@@ -107,6 +131,9 @@ private:
     halsim::OsProcessControl process_;
     halsim::IpcBindings bindings_;
     std::unique_ptr<halsim::ExtensionRuntime> runtime_;
+#if defined(_WIN32)
+    bool timerPeriodActive_ = false;
+#endif
 };
 
 ExtensionHost* g_host = nullptr;

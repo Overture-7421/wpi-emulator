@@ -47,6 +47,9 @@ set_target_properties(halsim_wpiemu PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)
 wpiemu_target_defaults(halsim_wpiemu)
+if(WIN32)
+    target_link_libraries(halsim_wpiemu PRIVATE winmm)
+endif()
 
 if(WPIEMU_BUILD_TESTS AND WPIEMU_WPILIB_FOUND)
     # Each HAL ABI has its own real-HAL suites: tests/hal/abi/<abi>/*.cpp.

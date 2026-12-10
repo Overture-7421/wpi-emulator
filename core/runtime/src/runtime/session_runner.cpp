@@ -111,6 +111,9 @@ void SessionRunner::control(const proto::SimControl& command) { enqueue(Control{
 void SessionRunner::bindSlot(const SlotAddress& slot, const DeviceKey& device) { enqueue(Bind{slot, device}); }
 void SessionRunner::unbindSlot(const SlotAddress& slot) { enqueue(Unbind{slot}); }
 void SessionRunner::setStartPlacement(const std::optional<RobotStartPose>& pose) { enqueue(SetStart{pose}); }
+void SessionRunner::setExternalWrench(const Vec3& forceWorldN, const Vec3& torqueWorldNm) {
+    enqueue(SetWrench{forceWorldN, torqueWorldNm});
+}
 
 std::optional<proto::Hello> SessionRunner::robotHello() const {
     std::lock_guard lock(helloMutex_);
@@ -209,13 +212,14 @@ void SessionRunner::doTick(Clock::time_point now) {
         const auto interval = std::chrono::microseconds(
             static_cast<std::int64_t>(static_cast<double>(session_.clock().fixedStepUs()) / timeScale_));
         nextTickAt_ += interval;
-        if (now - nextTickAt_ > std::chrono::milliseconds(100))
+        if (now - nextTickAt_ > std::chrono::milliseconds(25))
             nextTickAt_ = now + interval;  // fell behind: resync, no catch-up burst
     }
 
-    if (const bool browned = session_.battery().brownedOut(); browned != brownoutSent_) {
-        brownoutSent_ = browned;
-        logger_.warn("runner", browned ? "brownout: robot disabled" : "brownout cleared");
+    if (const bool powerOff = session_.battery().powerDisabled(); powerOff != brownoutSent_) {
+        brownoutSent_ = powerOff;
+        if (session_.battery().breakerTripped()) logger_.warn("runner", "main breaker tripped: robot disabled");
+        else logger_.warn("runner", powerOff ? "brownout: robot disabled" : "brownout cleared");
         sendDriverStation();
     } else if (session_.gameSpecificMessage() != gameMessageSent_) {
         sendDriverStation();  // the game plugin latched (or cleared) its FMS game data during this tick
@@ -262,6 +266,8 @@ void SessionRunner::applyCommands(std::vector<Command>& batch) {
             channel_.sendLoopbackIfChanged(&session_.hub(), false);
         } else if (auto* start = std::get_if<SetStart>(&c)) {
             session_.setStartPlacement(start->pose);
+        } else if (auto* wrench = std::get_if<SetWrench>(&c)) {
+            session_.setExternalWrench(wrench->forceWorldN, wrench->torqueWorldNm);
         } else if (auto* unbind = std::get_if<Unbind>(&c)) {
             session_.hub().unbind(unbind->slot);
             channel_.sendLoopbackIfChanged(&session_.hub(), false);
@@ -382,7 +388,7 @@ void SessionRunner::finish() {
 
 proto::DsState SessionRunner::effectiveDs() const {
     proto::DsState ds = requestedDs_;
-    if (session_.battery().brownedOut()) ds.enabled = false;
+    if (session_.battery().powerDisabled()) ds.enabled = false;
     if (auto message = session_.gameSpecificMessage()) ds.gameSpecificMessage = std::move(*message);
     ds.sessionId = channel_.sessionId();
     ds.runEpoch = channel_.runEpoch();

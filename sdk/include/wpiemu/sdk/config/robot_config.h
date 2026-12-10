@@ -25,6 +25,7 @@
 #include "wpiemu/sdk/mechanisms/motion_link.h"
 #include "wpiemu/sdk/physics/chassis_spec.h"
 #include "wpiemu/sdk/physics/physics_types.h"
+#include "wpiemu/sdk/physics/terrain_patch.h"
 
 namespace wpiemu::sdk {
 
@@ -66,12 +67,15 @@ struct BatteryConfig {
     double nominalVoltageV = kNominalBatteryVoltageV;
     double internalResistanceOhm = 0.015;
     double brownoutVoltageV = 6.8;
+    bool mainBreakerEnabled = false;
+    double mainBreakerRatingA = 120.0;
 };
 
 struct SimSettings {
     std::int64_t stepUs = kDefaultStepUs;   // 200 Hz
     std::uint64_t seed = 1;
     PhysicsConfig physics;
+    std::vector<TerrainPatch> terrainPatches;
 };
 
 struct DrivetrainConfig {

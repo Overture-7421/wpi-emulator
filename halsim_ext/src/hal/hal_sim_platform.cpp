@@ -30,7 +30,7 @@ public:
     bool isTimingPaused() const override { return HALSIM_IsTimingPaused() != 0; }
     bool programStarted() const override { return HALSIM_GetProgramStarted() != 0; }
     bool schedulerArmed() const override { return abi::schedulerArmed(); }
-    void stepTiming(std::uint64_t deltaUs) override { abi::stepTiming(deltaUs); }
+    void stepTiming(std::uint64_t deltaUs) override { abi::stepTiming(deltaUs, &loops_); }
     std::uint64_t robotLoopCount() const override { return loops_.load(std::memory_order_relaxed); }
 
 private:

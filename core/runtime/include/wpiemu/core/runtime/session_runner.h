@@ -75,6 +75,7 @@ public:
     void bindSlot(const sdk::SlotAddress& slot, const sdk::DeviceKey& device) override;
     void unbindSlot(const sdk::SlotAddress& slot) override;
     void setStartPlacement(const std::optional<sdk::RobotStartPose>& pose) override;
+    void setExternalWrench(const sdk::Vec3& forceWorldN, const sdk::Vec3& torqueWorldNm) override;
 
     // ---- driving ----
     // One iteration: apply queued commands, drain inbound events (waiting at most `maxWait` when there is nothing
@@ -104,7 +105,8 @@ private:
     struct Bind { sdk::SlotAddress slot; sdk::DeviceKey device; };
     struct Unbind { sdk::SlotAddress slot; };
     struct SetStart { std::optional<sdk::RobotStartPose> pose; };
-    using Command = std::variant<SetDs, Control, Bind, Unbind, SetStart>;
+    struct SetWrench { sdk::Vec3 forceWorldN; sdk::Vec3 torqueWorldNm; };
+    using Command = std::variant<SetDs, Control, Bind, Unbind, SetStart, SetWrench>;
 
     void enqueue(Command command);
     void applyCommands(std::vector<Command>& batch);

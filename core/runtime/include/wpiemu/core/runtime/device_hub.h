@@ -93,6 +93,8 @@ public:
     void onAnnounce(const sdk::proto::DeviceAnnounce& announce) override;
     void onActuatorFrame(const sdk::proto::ActuatorFrame& frame) override;
     void setBatteryVoltage(double volts) override { battery_ = volts; }
+    // Writes voltage and per-channel currents to every live, non-conflicted HAL PowerDistribution device.
+    void writePowerDistribution(double voltageV, std::span<const double> channelCurrentsA);
     void buildSensorFrame(sdk::proto::SensorFrame& out, bool full) override;
     sdk::proto::LoopbackSet loopbackSet() const override;
     void clearDevices() override;

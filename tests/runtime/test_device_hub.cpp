@@ -491,6 +491,27 @@ TEST_CASE("hub: a re-announce of the same physical device under a new id re-keys
     CHECK(hub.find(DeviceId{1}) == nullptr);
 }
 
+TEST_CASE("hub: delta sensor frames suppress sub-deadband noise but keep exact zero transitions") {
+    DeviceHub hub;
+    hub.onAnnounce(talonFxAnnounce(1, 1));
+    REQUIRE(hub.bind(kSlotA, kTalon1).ok());
+
+    proto::SensorFrame out;
+    hub.writeMotorFeedback(kSlotA, MotorFeedback{1.0, 2.0, 10.0, {}, {}});
+    hub.buildSensorFrame(out, false);
+    CHECK(out.samples.size() >= 3);
+
+    // Sub-deadband jitter on pos/vel/acc produces zero delta samples.
+    hub.writeMotorFeedback(kSlotA, MotorFeedback{1.0 + 1e-6, 2.0 + 1e-5, 10.0 + 0.05, {}, {}});
+    hub.buildSensorFrame(out, false);
+    CHECK(out.samples.empty());
+
+    // Exact transition back to zero is always emitted.
+    hub.writeMotorFeedback(kSlotA, MotorFeedback{1.0, 0.0, 0.0, {}, {}});
+    hub.buildSensorFrame(out, false);
+    CHECK(out.samples.size() == 2);
+}
+
 TEST_CASE("hub: slot_missing_device only after discovery completed, slot_incompatible by declared slot types") {
     DeviceHub hub;
     REQUIRE(hub.bind(kSlotA, kTalon1).ok());

@@ -107,6 +107,7 @@ void readWheel(const Value& v, const std::string& path, Ctx& ctx, WheelSpec& w) 
     readMotor(r.get("steerMotor"), join(path, "steerMotor"), ctx, w.steerMotor);
     r.flt("steerGearRatio", w.steerGearRatio);
     r.flt("steerInertiaKgM2", w.steerInertiaKgM2);
+    r.flt("couplingGearRatio", w.couplingGearRatio);
 }
 
 void readChassis(const Value& v, Ctx& ctx, RobotConfig& cfg) {
@@ -341,6 +342,8 @@ void readMotionLinks(const Value& links, Ctx& ctx, RobotConfig& cfg) {
 void readBattery(const Value& b, Ctx& ctx, RobotConfig& cfg) {
     ObjReader r(b, "battery", ctx);
     batteryFields(r, cfg.battery);
+    r.boolean("mainBreakerEnabled", cfg.battery.mainBreakerEnabled);
+    r.dbl("mainBreakerRatingA", cfg.battery.mainBreakerRatingA);
 }
 
 void readSim(const Value& s, Ctx& ctx, RobotConfig& cfg) {
@@ -350,6 +353,26 @@ void readSim(const Value& s, Ctx& ctx, RobotConfig& cfg) {
     if (const Value* ph = r.get("physics")) {
         ObjReader pr(*ph, "sim.physics", ctx);
         physicsFields(pr, cfg.sim.physics);
+    }
+    if (const Value* patches = r.get("terrainPatches")) {
+        if (!patches->isArray()) {
+            ctx.err("sim.terrainPatches", "expected an array");
+        } else {
+            for (std::size_t i = 0; i < patches->array().size(); ++i) {
+                const std::string pp = "sim.terrainPatches[" + std::to_string(i) + "]";
+                ObjReader tr(patches->array()[i], pp, ctx);
+                TerrainPatch p;
+                tr.str("name", p.name);
+                tr.vec3("centerM", p.centerM);
+                tr.flt("lengthM", p.lengthM);
+                tr.flt("widthM", p.widthM);
+                tr.flt("ridgeHeightM", p.ridgeHeightM);
+                tr.flt("plateauLengthM", p.plateauLengthM);
+                tr.flt("yawRad", p.yawRad);
+                tr.flt("frictionScale", p.frictionScale);
+                cfg.sim.terrainPatches.push_back(std::move(p));
+            }
+        }
     }
 }
 

@@ -77,7 +77,16 @@ blue wall, centered across the field, facing +X.
 
 `IDrivetrain` applies forces before the world step; it never steps the world. Built-in
 drivetrain kinds are `swerve`, `tank` and `mecanum`. Tank grouping is caller wiring,
-not a fixed wheel count. Swerve integrates continuous azimuth motion. Mecanum defaults
+not a fixed wheel count. Swerve integrates continuous azimuth motion. Steered wheels may
+optionally declare `couplingGearRatio` (drive rotor rotations per azimuth rotation, default
+`0`), modeling coaxial swerve bevel-gear coupling dynamically and kinematically: the drive
+motor rotor spins at `driveGearRatio * wheelOmega + couplingGearRatio * azimuthOmega`
+(affecting back-EMF, torque, current draw, and wheel/steer reaction torques via an implicit
+2-DOF Schur solve), and `azimuthAngle * couplingGearRatio` / `azimuthOmega * couplingGearRatio`
+are added to the drive rotor feedback. Each wheel command
+also carries `driveCoast` / `steerCoast` neutral-mode flags (default `false` = shorted-terminal
+Brake at `0 V`); when coast is active at `~0 V`, electrical back-EMF torque and damping are
+omitted so only mechanical rolling resistance slows the wheel. Mecanum defaults
 to the X layout: FL/RR -45°, FR/RL +45°, unless a nonzero `tractionAngleRad`
 overrides it. Roller wheels cap lateral scale at 0.15.
 
@@ -113,10 +122,19 @@ defined in [tire_models.cpp](../../core/physics/src/tire_models.cpp).
 
 Drive current limits apply per motor. Reported wheel current is nonnegative supply
 draw: positive electrical power divided by motor nominal voltage, not stator current
-or regenerated power. `WheelCommand` carries voltage only: **0 V brakes** and does
-not represent a disconnected or coasting controller. Steering has no tire-scrub
-torque or steer-current limit. One-way follower traction is approximate and adds no
-reflected drive load; see [motion links](mechanisms.md#one-way-motion-links).
+or regenerated power. `WheelCommand` carries motor voltages plus `driveCoast` /
+`steerCoast` flags: **0 V brakes** by default (shorted terminals) and coasts (open
+terminals, zero electrical braking torque/damping) when coast is active. Steering has no
+tire-scrub torque or steer-current limit. One-way follower traction is approximate and adds
+no reflected drive load; see [motion links](mechanisms.md#one-way-motion-links).
+
+## Terrain patches
+
+Optional `sim.terrainPatches` (`TerrainPatch`, default empty) spawn static `layer::Field`
+convex ramp or bump prisms (triangular when `plateauLengthM == 0`, trapezoidal when
+`plateauLengthM > 0`) into the physics world. Driving over a patch tilts the 3D chassis body
+through normal Box3D contact, propagates pitch and roll into the IMU, scales normal loads by
+`up.z`, and multiplies grounded tire `mu` by `frictionScale` while inside the patch footprint.
 
 ## Chassis coupling
 

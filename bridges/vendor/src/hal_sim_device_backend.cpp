@@ -212,6 +212,27 @@ std::unique_ptr<sdk::ISimDeviceBackend> makeHalSimDeviceBackend(std::shared_ptr<
     return std::make_unique<HalSimDeviceBackend>(std::move(hal), api);
 }
 
+std::function<bool()> makeHalDriverStationDisabledReader(std::shared_ptr<const ISymbolResolver> hal) {
+    if (!hal) {
+        std::unique_ptr<ModuleSymbolResolver> module =
+            ModuleSymbolResolver::open(wpiHalModuleName(), ModuleLoadMode::AttachOnly);
+        if (!module) return {};
+        hal = std::move(module);
+    }
+    HAL_Bool (*getEnabled)() = nullptr;
+    double (*getMatchTime)() = nullptr;
+    bindSymbol(*hal, "HALSIM_GetDriverStationEnabled", getEnabled);
+    bindSymbol(*hal, "HALSIM_GetDriverStationMatchTime", getMatchTime);
+    if (getEnabled == nullptr) return {};
+    return [hal = std::move(hal), getEnabled, getMatchTime]() -> bool {
+        if (getEnabled() != 0) return false;
+        // Skip ~65 ms CTRE get_configs readbacks during an active mid-match pause (e.g. the 3 s
+        // Auto->Teleop transition gap where matchTime > 0) so match transitions stay at 1.0x.
+        if (getMatchTime != nullptr && getMatchTime() > 0.0) return false;
+        return true;
+    };
+}
+
 }  // namespace wpiemu::bridges::vendor
 
 #else  // !WPIEMU_VENDOR_HAS_WPILIB
@@ -224,6 +245,8 @@ std::unique_ptr<sdk::ISimDeviceBackend> makeHalSimDeviceBackend(std::shared_ptr<
     if (error != nullptr) *error = "built without WPILib headers (set WPIEMU_WPILIB_ROOT)";
     return nullptr;
 }
+
+std::function<bool()> makeHalDriverStationDisabledReader(std::shared_ptr<const ISymbolResolver>) { return {}; }
 
 }  // namespace wpiemu::bridges::vendor
 

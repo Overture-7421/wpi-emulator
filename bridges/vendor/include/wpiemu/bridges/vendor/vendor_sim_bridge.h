@@ -58,6 +58,12 @@ struct VendorSimBridgeOptions {
     CtreNativeProvider nativeProvider;  // empty: no config read-back
     std::string configBus = "rio";      // the sim is bus-blind, any label works
     int configReadAttempts = 3;
+    // Periodically re-read one TalonFX config after entering neutral (0 = initial read only) to track
+    // runtime NeutralMode (Brake/Coast) changes via the synthetic kNeutralCoast output signal.
+    int neutralModeRefreshTicks = 0;
+    // Optional predicate returning true when the robot is disabled; when set, runtime neutral-mode refreshes
+    // only run while disabled so active match loops pay zero config-read latency.
+    std::function<bool()> isRobotDisabled;
     ConfigReadbackSink onConfig;
 
     // L3 extension seam (no implementation ships here); installed only if the session enabled optional hooks.
@@ -122,6 +128,14 @@ private:
         // TalonFX only: the motorFamily input this bridge announces, the firmware-sim motor type the plant asked
         // for through it, and the one last written (see applyMotorTypes).
         std::optional<std::uint32_t> motorFamilySignal;
+        std::optional<std::uint32_t> neutralCoastSignal;
+        std::optional<std::uint32_t> motorVoltageSignal;
+        std::optional<std::uint32_t> dutyCycleSignal;
+        std::optional<bool> emittedNeutralCoast;
+        bool isNeutral = true;
+        bool everDriven = false;
+        int neutralTicks = 0;
+        int neutralRefreshStage = 0;
         std::optional<int> wantedMotorType;
         std::optional<int> appliedMotorType;
         std::optional<sdk::MotorFamily> unsupportedFamilyLogged;
@@ -133,7 +147,10 @@ private:
     void drainObservations();
     bool ensureNative();
     void applyMotorTypes();
-    bool readOneConfig();
+    bool readOneConfig(std::vector<sdk::SignalSample>* out = nullptr);
+    void refreshOneNeutralMode(std::vector<sdk::SignalSample>& out);
+    void emitNeutralCoast(sdk::DeviceId id, Announced& a, const CtreConfigSnapshot& snapshot,
+                          std::vector<sdk::SignalSample>* out);
 
     std::shared_ptr<sdk::ISimDeviceBackend> backend_;
     VendorSimBridgeOptions options_;
@@ -149,6 +166,7 @@ private:
     std::vector<sdk::SignalSample> filtered_;
     std::shared_ptr<ICtreSimNative> native_;
     int nativeRetryIn_ = 0;
+    int neutralRefreshCooldown_ = 0;
     bool hooksInstalled_ = false;
 
     mutable std::mutex observationMutex_;

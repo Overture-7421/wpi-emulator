@@ -137,9 +137,23 @@ void DeviceHub::setInput(std::size_t device, std::string_view name, double value
     const int idx = inputIndex(e, infos_[device], name);
     if (idx < 0) return;
     const auto i = static_cast<std::size_t>(idx);
-    if (!e.written[i] || e.value[i] != value) e.dirty[i] = 1;
+    double eps = 0.0;
+    if (name == signal::kRotorAcceleration) eps = 0.25;
+    else if (name == signal::kSupplyVoltage) eps = 0.005;
+    else if (name == signal::kPitch || name == signal::kRoll || name == signal::kAngularVelX ||
+             name == signal::kAngularVelY)
+        eps = 1e-4;
+    else if (name == signal::kRotorVelocity || name == signal::kVelocity) eps = 1e-4;
+    else if (name == signal::kRotorPosition || name == signal::kPosition) eps = 1e-5;
+
+    const bool zeroTransition = (value == 0.0) != (e.value[i] == 0.0);
+    const bool changed = !e.written[i] || zeroTransition ||
+                         (eps > 0.0 ? std::abs(value - e.value[i]) > eps : e.value[i] != value);
+    if (changed) {
+        e.dirty[i] = 1;
+        e.value[i] = value;
+    }
     e.written[i] = 1;
-    e.value[i] = value;
 }
 
 bool DeviceHub::setFirstInput(std::size_t device, std::initializer_list<std::string_view> names, double value) {
@@ -180,6 +194,9 @@ MotorOutput DeviceHub::motorOutput(const SlotAddress& slot) const {
     if (const int torque = outputIndex(e, d, signal::kTorqueCurrent); torque >= 0) {
         out.torqueCurrentA = outputValue(e, torque);
         out.hasTorqueCurrent = std::abs(out.torqueCurrentA) > 1e-9;
+    }
+    if (const int coast = outputIndex(e, d, signal::kNeutralCoast); coast >= 0) {
+        out.neutralCoast = outputValue(e, coast) >= 0.5;
     }
     if (isReversed(slot)) {
         out.dutyCycle = -out.dutyCycle;
@@ -334,6 +351,31 @@ void DeviceHub::onActuatorFrame(const proto::ActuatorFrame& frame) {
     }
 }
 
+void DeviceHub::writePowerDistribution(double voltageV, std::span<const double> channelCurrentsA) {
+    for (std::size_t i = 0; i < infos_.size(); ++i) {
+        const auto& d = infos_[i];
+        if (!d.live || d.descriptor.family != "hal" || d.descriptor.type != "power_distribution" ||
+            d.aliasState == AliasState::Conflict)
+            continue;
+        setInput(i, signal::kSupplyVoltage, voltageV);
+        int channelCount = 0;
+        for (const auto& spec : d.signalSpecs) {
+            if (spec.name.rfind("channelCurrent", 0) == 0) ++channelCount;
+        }
+        if (channelCount <= 0) continue;
+        for (int ch = 0; ch < channelCount; ++ch) {
+            double amps = (static_cast<std::size_t>(ch) < channelCurrentsA.size())
+                              ? std::max(0.0, channelCurrentsA[static_cast<std::size_t>(ch)])
+                              : 0.0;
+            if (ch == channelCount - 1) {
+                for (std::size_t extra = static_cast<std::size_t>(channelCount); extra < channelCurrentsA.size(); ++extra)
+                    amps += std::max(0.0, channelCurrentsA[extra]);
+            }
+            setInput(i, "channelCurrent" + std::to_string(ch), amps);
+        }
+    }
+}
+
 void DeviceHub::buildSensorFrame(proto::SensorFrame& out, bool full) {
     full = full || fullFramePending_;
     fullFramePending_ = false;
@@ -341,10 +383,11 @@ void DeviceHub::buildSensorFrame(proto::SensorFrame& out, bool full) {
     out.full = full;
     out.batteryVoltageV = battery_;
     for (std::size_t i = 0; i < infos_.size(); ++i) {
-        const bool autoFedOnboardImu =
-            infos_[i].descriptor.family == "hal" && infos_[i].descriptor.type == "imu" &&
+        const bool autoFedSystemDevice =
+            infos_[i].descriptor.family == "hal" &&
+            (infos_[i].descriptor.type == "imu" || infos_[i].descriptor.type == "power_distribution") &&
             infos_[i].aliasState != AliasState::Conflict;
-        if (!infos_[i].live || (!infos_[i].mapped && !autoFedOnboardImu)) continue;
+        if (!infos_[i].live || (!infos_[i].mapped && !autoFedSystemDevice)) continue;
         Extra& e = extras_[i];
         for (std::size_t s = 0; s < e.value.size(); ++s) {
             if (!isInputDirection(infos_[i].signalSpecs[s].direction) || !e.written[s]) continue;

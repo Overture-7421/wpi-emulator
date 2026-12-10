@@ -88,8 +88,20 @@ private:
         sdk::Vec3 normal;
     };
 
-    sdk::WheelDrive driveFor(const Wheel& w, const sdk::WheelCommand& command, double& supplyCurrentA) const;
-    void stepSteer(Wheel& w, sdk::WheelState& st, double voltageV, float dt) const;
+    struct CoupledDrive {
+        sdk::WheelDrive wheelDrive;
+        double driveSupplyCurrentA = 0.0;
+        double steerSupplyCurrentA = 0.0;
+        // Implicit 2-DOF Schur complement coefficients for recovering deltaSteerOmega:
+        //   deltaSteerOmega = (dt * steerRhsNm - crossMatrix * deltaWheelOmega) / steerMatrix
+        double steerRhsNm = 0.0;
+        double crossMatrix = 0.0;
+        double steerMatrix = 1.0;
+    };
+
+    CoupledDrive solveCoupledDrive(const Wheel& w, const sdk::WheelCommand& command, float dt) const;
+    void advanceSteer(Wheel& w, sdk::WheelState& st, const CoupledDrive& coupled, double deltaWheelOmega,
+                      float dt) const;
     void advanceWheel(std::size_t index, sdk::WheelCommand command, float dt,
                       std::optional<sdk::PlantState> motion = std::nullopt);
 
@@ -101,6 +113,7 @@ private:
     const sdk::ITireModel* tire_;
     TractionOptions options_;
     sdk::MassProperties mass_;
+    std::vector<sdk::TerrainPatch> terrainPatches_;
 
     std::vector<Wheel> wheels_;
     std::vector<sdk::WheelState> states_;

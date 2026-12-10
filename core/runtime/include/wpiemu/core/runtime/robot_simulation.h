@@ -134,6 +134,10 @@ public:
     const sdk::RobotConfig& config() const { return *config_; }
     const std::shared_ptr<sdk::RobotConfig>& sharedConfig() const { return config_; }
     void setDriverStation(const sdk::proto::DsState& ds);
+    void setExternalWrench(const sdk::Vec3& forceWorldN, const sdk::Vec3& torqueWorldNm) {
+        externalForceWorldN_ = forceWorldN;
+        externalTorqueWorldNm_ = torqueWorldNm;
+    }
     sdk::proto::DsState& driverStation() { return ds_; }
     const sdk::proto::DsState& driverStation() const { return ds_; }
     const ChassisInfo& chassis() const { return chassis_; }
@@ -193,6 +197,8 @@ private:
     std::vector<float> replicatedWheelSpin_;
     sdk::Vec3 lastVelocity_;
     sdk::Vec3 imuFilteredAccelMps2_{};
+    sdk::Vec3 externalForceWorldN_{};
+    sdk::Vec3 externalTorqueWorldNm_{};
     bool imuAccelFilterInit_ = false;
     sdk::Vec3 imuAccelBiasMps2_{};
     double imuAccelNoiseMps2_ = 0.0;
@@ -200,7 +206,10 @@ private:
     double imuAccelLpfHz_ = 0.0;
     double lastDrivetrainCurrentA_ = 0.0;
     double lastMechanismCurrentA_ = 0.0;
+    double lastPdhTotalCurrentA_ = 0.0;
     bool brownoutWarned_ = false;
+    bool breakerWarned_ = false;
+    std::vector<double> pdhChannelCurrents_;
 
     std::vector<sdk::MotionAxisBinding> motionAxes_;
     std::vector<sdk::PlantState> motionStarts_;

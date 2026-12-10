@@ -155,6 +155,31 @@ TEST_CASE("tire model: airborne wheels spin freely and apply no force") {
     CHECK(tire.solve(TireParams{}, in, d).fLongN == 0.f);
 }
 
+TEST_CASE("tire model: low-speed sliding settles monotonically to rest without a 2-tick limit cycle") {
+    phys::BrushTireModel brush;
+    phys::PacejkaLiteTireModel pac;
+    for (const sdk::ITireModel* m : {static_cast<const sdk::ITireModel*>(&brush), static_cast<const sdk::ITireModel*>(&pac)}) {
+        TireParams p;
+        p.mu = 1.1f;
+        TireInput in = groundedInput(180.f);
+        in.chassisShareMassKg = 17.f;
+        in.vLongMps = 0.f;  // pinned against wall / stationary ground
+        WheelDrive d;
+        d.omegaRadPerSec = 4.0f;  // rim ~0.20 m/s -> s > 1 descending sliding branch
+        d.torqueNm = 0.f;
+        d.dampingNmS = 0.6f;
+        d.inertiaKgM2 = 0.004f;
+        for (int step = 0; step < 15; ++step) {
+            const TireOutput o = m->solve(p, in, d);
+            CHECK(o.fLongN >= -1e-4f);       // passive friction never reverses sign to kick the wheel backward
+            CHECK(o.omegaNext >= -1e-4f);    // wheel spin never overshoots zero
+            CHECK(o.omegaNext <= d.omegaRadPerSec + 1e-5f);
+            d.omegaRadPerSec = o.omegaNext;
+        }
+        CHECK(d.omegaRadPerSec < 0.01f);
+    }
+}
+
 TEST_CASE("tire model: back-EMF damping slows an airborne wheel's acceleration") {
     phys::BrushTireModel tire;
     WheelDrive free = freeWheel(2.f);

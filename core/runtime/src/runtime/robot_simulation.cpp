@@ -220,7 +220,8 @@ Status RobotSimulation::init(RobotSimulationParts& parts) {
         Result<std::unique_ptr<ITireModel>> tire = parts.tireModels->create(config_->drivetrain.spec.tireModel);
         if (!tire) return makeError(tire.error().code, "tire model: " + tire.error().message);
         tire_ = std::move(tire).value();
-        const DrivetrainBuildArgs args{config_->drivetrain.spec, config_->chassis, *world_, chassis_.body, *tire_};
+        const DrivetrainBuildArgs args{config_->drivetrain.spec, config_->chassis, *world_,
+                                       chassis_.body,           *tire_,           config_->sim.terrainPatches};
         Result<std::unique_ptr<IDrivetrain>> dt = parts.drivetrains->create(config_->drivetrain.spec.kind, args);
         if (!dt) return makeError(dt.error().code, "drivetrain: " + dt.error().message);
         drivetrain_ = std::move(dt).value();
@@ -347,6 +348,13 @@ void RobotSimulation::stepDrivetrain(double dt, std::span<const WheelCommand> di
         MotorFeedback drive;
         drive.shaftPositionRad = st.driveWheelAngleRad;
         drive.shaftVelocityRadPerS = st.driveWheelOmegaRadPerSec;
+        if (isSteered(w) && w.couplingGearRatio != 0.f) {
+            // Coaxial swerve bevel coupling: drive rotor sees couplingGearRatio rotations per azimuth rotation.
+            const double driveGear = std::max(static_cast<double>(w.driveGearRatio), 1e-6);
+            const double couplePerAzimuthRad = static_cast<double>(w.couplingGearRatio) / driveGear;
+            drive.shaftPositionRad += st.steerAngleRad * couplePerAzimuthRad;
+            drive.shaftVelocityRadPerS += st.steerOmegaRadPerSec * couplePerAzimuthRad;
+        }
         for (int m = 0; m < std::clamp(w.driveMotorCount, 1, kMaxMotorsPerAxis); ++m)
             hub_.writeMotorFeedback({slot_owner::kDrivetrain, driveSlotName(w.name, m)}, drive);
         const SlotAddress steerSlot{slot_owner::kDrivetrain, steerSlotName(w.name)};
@@ -400,6 +408,10 @@ void RobotSimulation::beforePhysicsStep(double dt, std::span<const WheelCommand>
     lastMechanismCurrentA_ = mechanismCurrentA;
 
     if (coupling_) coupling_->beforeStep(*world_, chassis_.body, chassis_.baseMass);
+    if (dot(externalForceWorldN_, externalForceWorldN_) > 0.f)
+        world_->applyForceToCenter(chassis_.body, externalForceWorldN_);
+    if (dot(externalTorqueWorldNm_, externalTorqueWorldNm_) > 0.f)
+        world_->applyTorque(chassis_.body, externalTorqueWorldNm_);
 }
 
 void RobotSimulation::afterPhysicsStep() {
@@ -451,15 +463,28 @@ void RobotSimulation::writeImu(double dt) {
 
 void RobotSimulation::updateBrownoutWarning() {
     const bool now = battery_.brownedOut();
-    if (now == brownoutWarned_) return;
-    brownoutWarned_ = now;
-    if (now) {
-        warnings_.push_back({Severity::Error, DeviceId{}, "brownout",
-                             "battery sagged below the brownout voltage (" +
-                                 std::to_string(battery_.config().brownoutVoltageV) + " V)"});
-        logger_->warn("session", "brownout at t=" + std::to_string(clock_->simTimeSeconds()) + " s");
-    } else {
-        std::erase_if(warnings_, [](const HubWarning& w) { return w.code == "brownout"; });
+    if (now != brownoutWarned_) {
+        brownoutWarned_ = now;
+        if (now) {
+            warnings_.push_back({Severity::Error, DeviceId{}, "brownout",
+                                 "battery sagged below the brownout voltage (" +
+                                     std::to_string(battery_.config().brownoutVoltageV) + " V)"});
+            logger_->warn("session", "brownout at t=" + std::to_string(clock_->simTimeSeconds()) + " s");
+        } else {
+            std::erase_if(warnings_, [](const HubWarning& w) { return w.code == "brownout"; });
+        }
+    }
+    const bool tripped = battery_.breakerTripped();
+    if (tripped != breakerWarned_) {
+        breakerWarned_ = tripped;
+        if (tripped) {
+            warnings_.push_back({Severity::Error, DeviceId{}, "breaker_tripped",
+                                 "main breaker tripped (" + std::to_string(battery_.config().mainBreakerRatingA) +
+                                     " A rating)"});
+            logger_->warn("session", "main breaker tripped at t=" + std::to_string(clock_->simTimeSeconds()) + " s");
+        } else {
+            std::erase_if(warnings_, [](const HubWarning& w) { return w.code == "breaker_tripped"; });
+        }
     }
 }
 
@@ -472,7 +497,27 @@ void RobotSimulation::samplePostPhysics(double dt, SimTimeUs simTimeUs, IGameSta
     }
 
     writeImu(dt);
-    hub_.setBatteryVoltage(battery_.update(baselineCurrentA_ + lastMechanismCurrentA_ + lastDrivetrainCurrentA_));
+    const double totalCurrentA = baselineCurrentA_ + lastMechanismCurrentA_ + lastDrivetrainCurrentA_;
+    hub_.setBatteryVoltage(battery_.update(totalCurrentA, dt));
+
+    // Populate coherent PDH channel currents so PowerDistribution.getTotalCurrent() matches plant total draw.
+    pdhChannelCurrents_.clear();
+    if (!battery_.breakerTripped()) {
+        if (drivetrain_) {
+            for (const WheelState& st : drivetrain_->wheelStates()) {
+                pdhChannelCurrents_.push_back(std::abs(st.driveMotorCurrentA));
+                pdhChannelCurrents_.push_back(std::abs(st.steerMotorCurrentA));
+            }
+        }
+        for (const auto& m : mechanismInstances_) {
+            pdhChannelCurrents_.push_back(std::max(0.0, m->batteryCurrentA()));
+        }
+        pdhChannelCurrents_.push_back(std::max(0.0, baselineCurrentA_));
+    }
+    double pdhSumA = 0.0;
+    for (double a : pdhChannelCurrents_) pdhSumA += a;
+    lastPdhTotalCurrentA_ = pdhSumA;
+    hub_.writePowerDistribution(battery_.voltageV(), pdhChannelCurrents_);
     updateBrownoutWarning();
 
     if (vision_) vision_->step(simTimeUs, world_->pose(chassis_.body), directory_.get(), *rng_);
@@ -501,12 +546,16 @@ void RobotSimulation::reset(const Pose3& spawnPose) {
     battery_.reset();
     hub_.setBatteryVoltage(battery_.voltageV());
     lastVelocity_ = Vec3{};
+    externalForceWorldN_ = Vec3{};
+    externalTorqueWorldNm_ = Vec3{};
     imuFilteredAccelMps2_ = Vec3{};
     imuAccelFilterInit_ = false;
     lastDrivetrainCurrentA_ = 0.0;
     lastMechanismCurrentA_ = 0.0;
+    lastPdhTotalCurrentA_ = 0.0;
     brownoutWarned_ = false;
-    std::erase_if(warnings_, [](const HubWarning& w) { return w.code == "brownout"; });
+    breakerWarned_ = false;
+    std::erase_if(warnings_, [](const HubWarning& w) { return w.code == "brownout" || w.code == "breaker_tripped"; });
     std::fill(replicatedWheelSteer_.begin(), replicatedWheelSteer_.end(), 0.f);
     std::fill(replicatedWheelSpin_.begin(), replicatedWheelSpin_.end(), 0.f);
     writeImu(0.0);
@@ -577,6 +626,7 @@ std::vector<WheelSample> RobotSimulation::wheelSamples() const {
         w.slipRatio = states[i].slipRatio;
         w.slipAngleTan = states[i].slipAngleTan;
         w.airborne = states[i].airborne;
+        w.driveCoast = states[i].driveCoast;
         w.driveMotorCurrentA = states[i].driveMotorCurrentA;
         w.steerMotorCurrentA = states[i].steerMotorCurrentA;
         w.force = states[i].force;
@@ -614,6 +664,9 @@ void RobotSimulation::populateSnapshotFocus(SnapshotBuilder& builder, bool robot
     d.batteryCurrentA = battery_.currentA();
     d.drivetrainCurrentA = lastDrivetrainCurrentA_;
     d.mechanismCurrentA = lastMechanismCurrentA_;
+    d.pdhTotalCurrentA = lastPdhTotalCurrentA_;
+    d.breakerHeat = battery_.breakerHeat();
+    d.breakerTripped = battery_.breakerTripped();
     d.brownedOut = battery_.brownedOut();
     d.brownoutCount = battery_.brownoutCount();
     d.driverStation = ds_;

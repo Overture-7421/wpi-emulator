@@ -5,6 +5,7 @@
 // HAL functions are resolved dynamically from the module the robot process already loaded (wpiHal), so this
 // library has NO link-time dependency on WPILib and unit-test binaries run without it.
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -20,5 +21,9 @@ bool halBindingCompiledIn();
 // the required exports. `hal` overrides symbol lookup (tests); default: attach to the loaded wpiHal module.
 std::unique_ptr<sdk::ISimDeviceBackend> makeHalSimDeviceBackend(std::shared_ptr<const ISymbolResolver> hal = nullptr,
                                                                 std::string* error = nullptr);
+
+// Returns a predicate reading !HALSIM_GetDriverStationEnabled() from the loaded wpiHal module, or an empty
+// function when unavailable. Used to limit TalonFX neutral-mode config refreshes to disabled periods.
+std::function<bool()> makeHalDriverStationDisabledReader(std::shared_ptr<const ISymbolResolver> hal = nullptr);
 
 }  // namespace wpiemu::bridges::vendor

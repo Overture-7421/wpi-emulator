@@ -335,6 +335,22 @@ TEST_CASE("runner: real-time pacing releases one tick per step interval of wall 
         rig.ext->pump();
     }
     CHECK(rig.runner->ticksSent() <= t0 + 2);
+
+    // even a moderate 60 ms hiccup at 1x real time resyncs instead of blasting a catch-up burst
+    scale.timeScale = 1.0;
+    rig.runner->control(scale);
+    for (int i = 0; i < 10; ++i) {
+        rig.runner->poll(1ms);
+        rig.ext->pump();
+    }
+    REQUIRE(rig.run([&] { return rig.runner->ticksSent() == rig.ext->sensorFrames.size(); }));
+    const std::uint64_t beforeHiccup = rig.runner->ticksSent();
+    rig.clock.advance(60ms);
+    for (int i = 0; i < 60; ++i) {
+        rig.runner->poll(1ms);
+        rig.ext->pump();
+    }
+    CHECK(rig.runner->ticksSent() <= beforeHiccup + 2);
 }
 
 TEST_CASE("runner: discovery-only runs announce devices but never step") {

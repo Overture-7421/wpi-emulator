@@ -273,6 +273,126 @@ TEST_CASE("swerve: azimuth motors reach their targets and expose slot specs") {
     CHECK(std::fabs(rig.sim->drivetrain().wheelStates()[0].steerOmegaRadPerSec) < 0.1);
 }
 
+TEST_CASE("swerve: coast neutral mode rolls out significantly farther than brake at zero drive voltage") {
+    auto runStopDistance = [](bool coast) -> float {
+        Rig rig(swerveSpec());
+        REQUIRE(rig.sim);
+        rig.run(0.2f);
+        rig.setDrive(voltsForRim(rig.drivetrainSpec.wheels[0], 3.0));
+        rig.run(1.5f);
+        const float xStart = rig.world->pose(rig.sim->body()).position.x;
+        for (WheelCommand& c : rig.cmd) {
+            c.driveVoltageV = 0.0;
+            c.driveMotorVoltagesV.fill(0.0);
+            c.driveCoast = coast;
+        }
+        rig.run(2.0f);
+        CHECK(rig.sim->drivetrain().wheelStates()[0].driveCoast == coast);
+        return rig.world->pose(rig.sim->body()).position.x - xStart;
+    };
+    const float brakeDist = runStopDistance(false);
+    const float coastDist = runStopDistance(true);
+    CHECK(brakeDist > 0.05f);
+    CHECK(coastDist > brakeDist * 2.5f);
+}
+
+TEST_CASE("swerve: coaxial couplingGearRatio models drive back-EMF, ground shimmy, and steer reaction torque") {
+    constexpr float kCouple = 4.5f;
+    auto coupledSwerve = [](float couple) {
+        DrivetrainSpec d = swerveSpec();
+        for (WheelSpec& w : d.wheels) w.couplingGearRatio = couple;
+        return d;
+    };
+
+    SUBCASE("airborne wheel with shorted 0 V brake drive spins backward at -G_c/G_d * steerOmega") {
+        Rig rig(coupledSwerve(kCouple), testChassis(), {}, {}, /*floor=*/false);
+        REQUIRE(rig.sim);
+        for (WheelCommand& c : rig.cmd) {
+            c.driveVoltageV = 0.0;
+            c.driveCoast = false;
+            c.steerVoltageV = 4.0;
+        }
+        rig.run(0.5f);
+        const WheelSpec& spec = rig.drivetrainSpec.wheels[0];
+        const WheelState& st = rig.sim->drivetrain().wheelStates()[0];
+        REQUIRE(st.airborne);
+        CHECK(st.steerOmegaRadPerSec > 3.0);
+        const double expectedWheelOmega =
+            -st.steerOmegaRadPerSec * (static_cast<double>(kCouple) / static_cast<double>(spec.driveGearRatio));
+        CHECK(st.driveWheelOmegaRadPerSec == doctest::Approx(expectedWheelOmega).epsilon(0.05));
+    }
+
+    SUBCASE("grounded steer at 0 V drive brake induces shimmy and steer drag; back-EMF drive voltage cancels it") {
+        auto runGroundedSteer = [&](float couple, bool compensateBackEmf) {
+            Rig rig(coupledSwerve(couple));
+            REQUIRE(rig.sim);
+            rig.run(0.2f);
+            double peakLongForce = 0.0;
+            for (int i = 0; i < 60; ++i) {
+                const auto states = rig.sim->drivetrain().wheelStates();
+                for (std::size_t w = 0; w < 4; ++w) {
+                    rig.cmd[w].steerVoltageV = 4.0;
+                    rig.cmd[w].driveCoast = false;
+                    if (compensateBackEmf) {
+                        const double kv = rig.drivetrainSpec.wheels[w].driveMotor.kvRadPerSecPerVolt();
+                        rig.cmd[w].driveVoltageV = static_cast<double>(couple) * states[w].steerOmegaRadPerSec / kv;
+                    } else {
+                        rig.cmd[w].driveVoltageV = 0.0;
+                    }
+                }
+                rig.step();
+                const auto after = rig.sim->drivetrain().wheelStates();
+                peakLongForce = std::max(peakLongForce, static_cast<double>(length(after[0].force)));
+            }
+            const auto endStates = rig.sim->drivetrain().wheelStates();
+            struct SteerRun {
+                double peakForce;
+                double wheelRad;
+                double steerOmega;
+            };
+            return SteerRun{peakLongForce, std::fabs(endStates[0].driveWheelAngleRad),
+                            endStates[0].steerOmegaRadPerSec};
+        };
+
+        const auto [uncoupledForce, uncoupledWheelRad, uncoupledSteerOmega] = runGroundedSteer(0.0f, false);
+        const auto [brakedForce, brakedWheelRad, brakedSteerOmega] = runGroundedSteer(kCouple, false);
+        const auto [compForce, compWheelRad, compSteerOmega] = runGroundedSteer(kCouple, true);
+
+        CHECK(uncoupledForce < 1.0);
+        CHECK(brakedForce > 25.0);                // shorted drive motor pushes tire through bevel coupling
+        CHECK(brakedWheelRad > 0.05);             // coupled wheel creeps backward while steering
+        CHECK(brakedSteerOmega < uncoupledSteerOmega * 0.9);  // drive back-EMF drag slows steer slew
+        CHECK(compForce < brakedForce * 0.2);     // matching rotor back-EMF eliminates steady coupling push
+        CHECK(compWheelRad < brakedWheelRad * 0.2);
+        CHECK(compSteerOmega > brakedSteerOmega);
+    }
+
+    SUBCASE("drive torque exerts signed bevel reaction torque on a coasting steer axis") {
+        auto coastSteerAnglesAfterDrive = [&](float couple) {
+            Rig rig(coupledSwerve(couple));
+            REQUIRE(rig.sim);
+            rig.run(0.2f);
+            for (WheelCommand& c : rig.cmd) {
+                c.driveVoltageV = 6.0;
+                c.steerVoltageV = 0.0;
+                c.steerCoast = true;
+            }
+            rig.run(0.15f);
+            const auto st = rig.sim->drivetrain().wheelStates();
+            return std::array<double, 2>{st[0].steerAngleRad, st[1].steerAngleRad};  // fl, fr
+        };
+        const auto pos = coastSteerAnglesAfterDrive(+kCouple);
+        const auto neg = coastSteerAnglesAfterDrive(-kCouple);
+        const auto zero = coastSteerAnglesAfterDrive(0.0f);
+        CHECK(std::fabs(zero[0]) < 1e-6);
+        CHECK(pos[0] > 0.2);
+        CHECK(neg[0] < -0.2);
+        // Mirror symmetry across Y: fl under -couple mirrors fr under +couple (accounting for lateral load transfer).
+        CHECK(neg[0] == doctest::Approx(-pos[1]).epsilon(0.02));
+        CHECK(neg[1] == doctest::Approx(-pos[0]).epsilon(0.02));
+    }
+}
+
 TEST_CASE("tank: four wheels drive straight at the commanded rim speed") {
     Rig rig(tankSpec(2, WheelKind::Standard));
     REQUIRE(rig.sim);

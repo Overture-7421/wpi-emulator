@@ -15,7 +15,7 @@ namespace proto = sdk::proto;
 
 bool schedulerArmed() { return HALSIM_GetNextNotifierTimeout() != std::numeric_limits<std::uint64_t>::max(); }
 
-void stepTiming(std::uint64_t deltaUs) { HALSIM_StepTiming(deltaUs); }
+void stepTiming(std::uint64_t deltaUs, const std::atomic<std::uint64_t>*) { HALSIM_StepTiming(deltaUs); }
 
 void setRobotMode(proto::RobotMode mode) {
     HALSIM_SetDriverStationAutonomous(mode == proto::RobotMode::Autonomous);
