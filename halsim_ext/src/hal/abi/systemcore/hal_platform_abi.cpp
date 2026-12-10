@@ -3,10 +3,12 @@
 #include "hal_platform_abi.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
+#include <thread>
 
 #include "wpiemu/hal_abi/hal_includes.h"
 
@@ -16,10 +18,76 @@ namespace proto = sdk::proto;
 
 bool schedulerArmed() { return HALSIM_GetNextNotifierTimeout() != std::numeric_limits<std::int64_t>::max(); }
 
-void stepTiming(std::uint64_t deltaUs) {
+void stepTiming(std::uint64_t deltaUs, const std::atomic<std::uint64_t>* robotLoops) {
     constexpr auto limit = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max() / 1000);
     if (deltaUs > limit) throw std::overflow_error("HAL timing step exceeds nanosecond range");
-    HALSIM_StepTiming(static_cast<std::int64_t>(deltaUs) * 1000);
+    std::int64_t remaining = static_cast<std::int64_t>(deltaUs) * 1000;
+
+    // TODO(wpilib-2027): Once WPILib 2027 is upgraded past v2027.0.0-alpha-8 to a release
+    // containing wpilibsuite/allwpilib#9770 (commit 1e1d9cd8, merged 2026-11-29: notify_all on
+    // notifier acknowledge), re-benchmark plain HALSIM_StepTiming(deltaNs) in SessionMode::Armed
+    // and remove this HALSIM_StepTimingAsync + yield workaround if native wakeups match <=0.8 ms.
+    //
+    // WPILib 2027 alpha-7 / alpha-8 lack upstream PR #9770 (notify_all on notifier ack), so
+    // HALSIM_StepTiming(delta) sleeps out DoWaitNotifiers's 1 ms wait_for timeout (~1.8-2.0 ms on
+    // Windows) on every single notifier wakeup — and repeats it per staggered phase when timing
+    // was paused mid-run (SessionMode::Armed -> BeginLockstep). Advance via HALSIM_StepTimingAsync
+    // in sub-steps bounded by the shortest active periodic notifier interval, yield briefly so woken
+    // callbacks can acknowledge (waiting on SimPeriodicAfterCallback when a 50 Hz TimedRobot loop is
+    // due), and finish with HALSIM_StepTiming(0) as an exact lockstep barrier.
+    HALSIM_StepTiming(0);
+
+    HALSIM_NotifierInfo infos[32];
+    const int32_t infoCount = std::min<int32_t>(HALSIM_GetNotifierInfo(infos, 32), 32);
+    std::int64_t minInterval = remaining;
+    for (int32_t i = 0; i < infoCount; ++i) {
+        if (infos[i].intervalTime > 0 && infos[i].intervalTime < minInterval) {
+            minInterval = infos[i].intervalTime;
+        }
+    }
+
+    while (remaining > 0) {
+        const std::int64_t curTime = HAL_GetMonotonicTime();
+        const std::int64_t nextTimeout = HALSIM_GetNextNotifierTimeout();
+        if (nextTimeout > curTime + remaining) {
+            HALSIM_StepTimingAsync(remaining);
+            remaining = 0;
+            break;
+        }
+        const std::int64_t step = std::min(remaining, minInterval);
+        const std::int64_t targetTime = curTime + step;
+
+        bool slowLoopDue = false;
+        const int32_t liveCount = std::min<int32_t>(HALSIM_GetNotifierInfo(infos, 32), 32);
+        for (int32_t i = 0; i < liveCount; ++i) {
+            if (infos[i].alarmTime <= targetTime && infos[i].intervalTime >= 15'000'000) {
+                slowLoopDue = true;
+                break;
+            }
+        }
+        const std::uint64_t loopsBefore = robotLoops != nullptr ? robotLoops->load(std::memory_order_relaxed) : 0;
+
+        HALSIM_StepTimingAsync(step);
+        remaining -= step;
+
+        if (slowLoopDue && robotLoops != nullptr) {
+            const auto maxUntil = std::chrono::steady_clock::now() + std::chrono::microseconds(2000);
+            while (robotLoops->load(std::memory_order_relaxed) == loopsBefore &&
+                   std::chrono::steady_clock::now() < maxUntil) {
+                std::this_thread::yield();
+            }
+            const auto ackGrace = std::chrono::steady_clock::now() + std::chrono::microseconds(120);
+            while (std::chrono::steady_clock::now() < ackGrace) {
+                std::this_thread::yield();
+            }
+        } else {
+            const auto yieldUntil = std::chrono::steady_clock::now() + std::chrono::microseconds(300);
+            while (std::chrono::steady_clock::now() < yieldUntil) {
+                std::this_thread::yield();
+            }
+        }
+        HALSIM_StepTiming(0);
+    }
 }
 
 void setRobotMode(proto::RobotMode mode) {

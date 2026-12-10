@@ -4,6 +4,7 @@
 // differ between HAL generations. Implemented once per ABI in abi/<abi>/hal_platform_abi.cpp; hal_sim_platform.cpp holds
 // the shared logic and no ABI conditionals (docs/reference/seasons.md).
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -17,8 +18,8 @@ namespace wpiemu::halsim::abi {
 // True while the simulated scheduler has a notifier armed.
 bool schedulerArmed();
 // Advances HAL time by `deltaUs` microseconds, converting to the HAL's unit; throws std::overflow_error when the step
-// does not fit the HAL's range.
-void stepTiming(std::uint64_t deltaUs);
+// does not fit the HAL's range. `robotLoops`, when non-null, tracks SimPeriodicAfterCallback completions.
+void stepTiming(std::uint64_t deltaUs, const std::atomic<std::uint64_t>* robotLoops = nullptr);
 
 void setRobotMode(sdk::proto::RobotMode mode);
 void setAllianceStation(sdk::proto::AllianceStation station);

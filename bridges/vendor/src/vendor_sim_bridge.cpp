@@ -417,15 +417,13 @@ void VendorSimDeviceBridge::refreshOneNeutralMode(std::vector<sdk::SignalSample>
         return;
     }
 
-    // Bounded 4-stage check while disabled/neutral (1x, ~2.3x, 5x, 8x neutralModeRefreshTicks)
-    // catches immediate, debounced, and post-braking Brake<->Coast switches (~0.3 s to ~2.4 s at
-    // 200 Hz with base=60) with zero overhead during active driving.
+    // Bounded 2-stage check while disabled/neutral (1x and 6x neutralModeRefreshTicks: ~0.3 s and
+    // ~1.8 s at 200 Hz with base=60) catches both immediate and post-braking Brake<->Coast switches
+    // while keeping disabled CTRE config readbacks minimal and zero overhead during active driving.
     const int base = options_.neutralModeRefreshTicks;
-    const int thresholds[4] = {
+    const int thresholds[2] = {
         base,
-        std::max(base + 1, (base * 7) / 3),
-        std::max(base + 2, base * 5),
-        std::max(base + 3, base * 8),
+        std::max(base + 1, base * 6),
     };
 
     sdk::DeviceId dueId{};
@@ -433,7 +431,7 @@ void VendorSimDeviceBridge::refreshOneNeutralMode(std::vector<sdk::SignalSample>
     for (auto& [id, a] : announced_) {
         if (!a.configDone || !a.isNeutral || !a.neutralCoastSignal.has_value()) continue;
         if (a.descriptor.family != ctre::kFamilyPhoenix6 || a.descriptor.type != ctre::kTypeTalonFx) continue;
-        if (a.neutralRefreshStage >= 4) continue;
+        if (a.neutralRefreshStage >= 2) continue;
         ++a.neutralTicks;
         if (dueAnnounced == nullptr && a.neutralTicks >= thresholds[a.neutralRefreshStage]) {
             dueId = id;

@@ -137,9 +137,23 @@ void DeviceHub::setInput(std::size_t device, std::string_view name, double value
     const int idx = inputIndex(e, infos_[device], name);
     if (idx < 0) return;
     const auto i = static_cast<std::size_t>(idx);
-    if (!e.written[i] || e.value[i] != value) e.dirty[i] = 1;
+    double eps = 0.0;
+    if (name == signal::kRotorAcceleration) eps = 0.25;
+    else if (name == signal::kSupplyVoltage) eps = 0.005;
+    else if (name == signal::kPitch || name == signal::kRoll || name == signal::kAngularVelX ||
+             name == signal::kAngularVelY)
+        eps = 1e-4;
+    else if (name == signal::kRotorVelocity || name == signal::kVelocity) eps = 1e-4;
+    else if (name == signal::kRotorPosition || name == signal::kPosition) eps = 1e-5;
+
+    const bool zeroTransition = (value == 0.0) != (e.value[i] == 0.0);
+    const bool changed = !e.written[i] || zeroTransition ||
+                         (eps > 0.0 ? std::abs(value - e.value[i]) > eps : e.value[i] != value);
+    if (changed) {
+        e.dirty[i] = 1;
+        e.value[i] = value;
+    }
     e.written[i] = 1;
-    e.value[i] = value;
 }
 
 bool DeviceHub::setFirstInput(std::size_t device, std::initializer_list<std::string_view> names, double value) {
