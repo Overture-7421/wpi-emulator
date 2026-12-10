@@ -212,7 +212,7 @@ void SessionRunner::doTick(Clock::time_point now) {
         const auto interval = std::chrono::microseconds(
             static_cast<std::int64_t>(static_cast<double>(session_.clock().fixedStepUs()) / timeScale_));
         nextTickAt_ += interval;
-        if (now - nextTickAt_ > std::chrono::milliseconds(100))
+        if (now - nextTickAt_ > std::chrono::milliseconds(25))
             nextTickAt_ = now + interval;  // fell behind: resync, no catch-up burst
     }
 

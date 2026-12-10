@@ -165,6 +165,7 @@ private:
     std::vector<sdk::SignalSample> filtered_;
     std::shared_ptr<ICtreSimNative> native_;
     int nativeRetryIn_ = 0;
+    int neutralRefreshCooldown_ = 0;
     bool hooksInstalled_ = false;
 
     mutable std::mutex observationMutex_;

@@ -31,6 +31,9 @@ wpiemu_target_defaults(wpiemu_match_runner_lib)
 # Headless CLI match / driveability stress-test runner (Qt-free).
 add_executable(wpiemu_matchrunner match_runner.cpp)
 target_link_libraries(wpiemu_matchrunner PRIVATE wpiemu_match_runner_lib wpiemu_plugins_builtin wpiemu_seasons_builtin)
+if(WIN32)
+    target_link_libraries(wpiemu_matchrunner PRIVATE winmm)
+endif()
 wpiemu_target_defaults(wpiemu_matchrunner)
 target_compile_definitions(wpiemu_matchrunner PRIVATE
     "WPIEMU_VERSION=\"${PROJECT_VERSION}\""

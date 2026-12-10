@@ -8,6 +8,17 @@
 #include <thread>
 #include <utility>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <timeapi.h>
+#endif
+
 #include "host/match_runner_disturbances.h"
 #include "host/match_runner_driver.h"
 #include "host/match_runner_scenario.h"
@@ -112,9 +123,24 @@ DriverInput sampleDriver(const MatchScenario& sc, double t, double dt, const sdk
     return DriverInput{};
 }
 
+struct HighResTimerGuard {
+    HighResTimerGuard() {
+#if defined(_WIN32)
+        active = (timeBeginPeriod(1) == TIMERR_NOERROR);
+#endif
+    }
+    ~HighResTimerGuard() {
+#if defined(_WIN32)
+        if (active) timeEndPeriod(1);
+#endif
+    }
+    bool active = false;
+};
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    HighResTimerGuard timerGuard;
     fs::path scenarioPath;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);

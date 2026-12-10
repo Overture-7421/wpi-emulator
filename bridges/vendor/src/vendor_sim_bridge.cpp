@@ -408,6 +408,7 @@ void VendorSimDeviceBridge::refreshOneNeutralMode(std::vector<sdk::SignalSample>
     if (options_.neutralModeRefreshTicks <= 0 || host_ == nullptr || !options_.nativeProvider || announced_.empty())
         return;
     if (options_.isRobotDisabled && !options_.isRobotDisabled()) {
+        neutralRefreshCooldown_ = 0;
         for (auto& [id, a] : announced_) {
             (void)id;
             a.neutralTicks = 0;
@@ -439,10 +440,17 @@ void VendorSimDeviceBridge::refreshOneNeutralMode(std::vector<sdk::SignalSample>
             dueAnnounced = &a;
         }
     }
+    if (neutralRefreshCooldown_ > 0) {
+        --neutralRefreshCooldown_;
+        return;
+    }
     if (dueAnnounced == nullptr) return;
     if (!ensureNative() || !native_->hasConfigReadback()) return;
 
     ++dueAnnounced->neutralRefreshStage;
+    // Space consecutive CTRE get_configs calls (~60 ms each) across ticks in real runs so disabled
+    // rendering does not chain back-to-back stalls on every TalonFX.
+    if (base >= 20) neutralRefreshCooldown_ = 6;
     sdk::Result<std::string> text =
         native_->readConfigs(CtreDeviceType::P6_TalonFX, dueAnnounced->descriptor.id, options_.configBus);
     if (text) {
