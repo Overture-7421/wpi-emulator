@@ -48,8 +48,7 @@ struct SessionParts {
     FieldFactory fallbackField;                       // used when no game plugin is selected; empty => no field
     sdk::ILogger* logger = nullptr;                   // null => NullLogger
     sdk::ISoundCueSink* sounds = nullptr;             // where the game's sound cue requests go (thread-safe); null => discarded
-    ChassisBuilder chassisBuilder;                    // empty => buildReferenceChassis
-    std::unique_ptr<ICouplingDriver> coupling;        // empty => mechanisms see the SDK null coupling
+    physics::ChassisPlacement initialPlacement;       // initial chassis XY + yaw on the floor
     SessionOptions options;
 };
 

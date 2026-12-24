@@ -7,7 +7,7 @@
 #include "runtime_fixtures.h"
 #include "wpiemu/core/physics/box3d_world.h"
 #include "wpiemu/core/physics/chassis_simulator.h"
-#include "wpiemu/core/runtime/physics_wiring.h"
+#include "wpiemu/core/runtime/simulation_session.h"
 #include "wpiemu/sdk/mechanisms/motion_config.h"
 
 using namespace wpiemu::sdk;
@@ -38,8 +38,6 @@ std::unique_ptr<SimulationSession> buildSessionOnFloor(PhysicsRegistries& regist
     parts.mechanisms = &registries.reg.mechanisms;
     parts.drivetrains = &registries.drivetrains;
     parts.tireModels = &registries.tires;
-    parts.chassisBuilder = physicsChassisBuilder();
-    parts.coupling = std::make_unique<PhysicsCouplingDriver>();
     auto built = SessionBuilder::build(std::move(parts));
     REQUIRE_MESSAGE(built.ok(), (built.ok() ? "" : built.error().message));
     std::unique_ptr<SimulationSession> session = std::move(built).value();

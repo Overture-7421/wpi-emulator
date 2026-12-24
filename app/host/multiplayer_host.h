@@ -162,7 +162,6 @@ private:
         bool connected = true;
         std::array<std::uint8_t, 16> rejoinToken{};
         std::string robotConfigJson;
-        core::match::OwnerStateSource* ownerSource = nullptr;  // non-owning (owned by MatchWorld)
     };
 
     MultiplayerHost(HostMatchRegistries reg, HostMatchOptions opts);
@@ -219,7 +218,6 @@ private:
     std::vector<PeerSlot> disconnectedSlots_;
 
     sdk::SimTimeUs hostNetTimeUs_ = 1'000'000;  // strictly monotonic room network clock (never resets)
-    std::uint32_t poseEpoch_ = 1;
     std::uint32_t snapshotSeq_ = 0;
     std::string lastBroadcastGameMsg_;
     std::uint64_t ticksSinceBroadcast_ = 0;

@@ -11,7 +11,6 @@
 #include "wpiemu/core/mechanisms/mechanism_templates.h"
 #include "wpiemu/core/physics/box3d_world.h"
 #include "wpiemu/core/physics/chassis_simulator.h"
-#include "wpiemu/core/runtime/physics_wiring.h"
 #include "wpiemu/sdk/game/builtin_plugins.h"
 #include "wpiemu/sdk/game/default_field.h"
 
@@ -391,42 +390,63 @@ TEST_CASE("MatchWorld with 2026 plugin tracks per-robot fuel and reconciles enti
     CHECK(replicaEntities.size() == hostEntities.size());
 }
 
-TEST_CASE("OwnerStateSource rejects stale sequences and stale poseEpochs and zeroes on hold timeout") {
-    core::match::OwnerStateSource src(100'000);  // 100 ms timeout
-    sdk::RobotConfig cfg = makeSwerveRobot();
+TEST_CASE("MatchWorld proxy buffer rejects stale sequences and stale poseEpochs and damps on hold timeout") {
+    TestRegistries reg;
+    core::match::MatchWorldParts parts;
+    parts.world = core::physics::createBox3dWorld();
+    parts.mechanisms = &reg.mechanisms;
+    parts.drivetrains = &reg.drivetrains;
+    parts.tireModels = &reg.tireModels;
+    parts.fallbackField = [](sdk::IPhysicsWorld& w) { return sdk::createDefaultField(w); };
+    parts.proxyHoldTimeoutUs = 100'000;  // 100 ms timeout
+    auto mw = core::match::MatchWorld::build(std::move(parts)).value();
+
+    core::match::RobotSpawnSpec spec;
+    spec.displayName = "RemoteProxy";
+    spec.station = sdk::proto::AllianceStation::Blue1;
+    spec.config = makeSwerveRobot();
+    spec.startPose = sdk::RobotStartPose{2.0f, 3.0f, 0.0f};
+    spec.isProxy = true;
+    const auto pid = mw->addRobot(std::move(spec)).value();
+
     sdk::proto::DsState ds;
     ds.enabled = true;
+    ds.station = sdk::proto::AllianceStation::Blue1;
+    REQUIRE(mw->setRobotDriverStation(pid, ds));
 
-    core::match::OwnerStateSource::Frame f5;
+    core::match::RemoteOwnerStateFrame f5;
     f5.sequence = 5;
     f5.poseEpoch = 1;
     f5.clientNetTimeUs = 10'000;
     f5.pose = {{4.f, 3.f, 0.2f}, sdk::Quat::identity()};
     f5.linearVelocity = {2.f, 0.f, 0.f};
-    CHECK(src.pushFrame(f5, 10'000));
+    CHECK(mw->pushRemoteOwnerState(pid, f5, 10'000));
+    CHECK(mw->lastRemoteOwnerSequence(pid) == 5);
 
-    core::match::OwnerStateSource::Frame f4 = f5;
+    core::match::RemoteOwnerStateFrame f4 = f5;
     f4.sequence = 4;
-    CHECK_FALSE(src.pushFrame(f4, 15'000));  // stale sequence -> ignored
+    CHECK_FALSE(mw->pushRemoteOwnerState(pid, f4, 15'000));  // stale sequence -> ignored
 
-    core::match::RobotActuatorOutput out;
-    src.produce({cfg, ds, {}, nullptr, nullptr, 0.005, 50'000, 50'000, true}, out);
-    CHECK_FALSE(out.neutral);
-    REQUIRE(out.hasOwnerState);
-    CHECK(out.ownerPose.position.x == doctest::Approx(4.f));
+    mw->setCurrentNetTimeUs(50'000);
+    mw->tick();
+    REQUIRE(mw->robots().size() == 1);
+    CHECK(mw->robots()[0].hasOwnerKinematics);
+    CHECK(mw->robots()[0].ownerPose.position.x == doctest::Approx(4.f));
 
     // Advance poseEpoch -> older frames rejected until new epoch arrives
-    src.setPoseEpoch(2);
-    CHECK_FALSE(src.pushFrame(f5, 60'000));
-    src.produce({cfg, ds, {}, nullptr, nullptr, 0.005, 60'000, 60'000, true}, out);
-    CHECK(out.neutral);
+    CHECK(mw->advancePoseEpoch() == 2);
+    CHECK_FALSE(mw->pushRemoteOwnerState(pid, f5, 60'000));
+    mw->setCurrentNetTimeUs(60'000);
+    mw->tick();
+    CHECK_FALSE(mw->robots()[0].hasOwnerKinematics);
 
     // Push frame on epoch 2 -> accepted, then times out after 100 ms
     f5.poseEpoch = 2;
     f5.sequence = 1;
-    CHECK(src.pushFrame(f5, 70'000));
-    src.produce({cfg, ds, {}, nullptr, nullptr, 0.005, 250'000, 250'000, true}, out);
-    CHECK(out.neutral);
+    CHECK(mw->pushRemoteOwnerState(pid, f5, 70'000));
+    mw->setCurrentNetTimeUs(250'000);
+    mw->tick();
+    CHECK_FALSE(mw->robots()[0].hasOwnerKinematics);
 }
 
 TEST_CASE("MatchWorld proxy robots skip local drivetrain braking and enforce field safety bounds") {
@@ -574,7 +594,6 @@ TEST_CASE("RobotSimulation parity: SimulationSession and 1-robot MatchWorld prod
     soloParts.drivetrains = &reg.drivetrains;
     soloParts.tireModels = &reg.tireModels;
     soloParts.fallbackField = [](sdk::IPhysicsWorld& w) { return sdk::createDefaultField(w); };
-    soloParts.coupling = std::make_unique<core::runtime::PhysicsCouplingDriver>();
     auto solo = core::runtime::SessionBuilder::build(std::move(soloParts)).value();
     solo->setStartPlacement(start);
     solo->reset();
@@ -586,7 +605,6 @@ TEST_CASE("RobotSimulation parity: SimulationSession and 1-robot MatchWorld prod
     matchParts.drivetrains = &reg.drivetrains;
     matchParts.tireModels = &reg.tireModels;
     matchParts.fallbackField = [](sdk::IPhysicsWorld& w) { return sdk::createDefaultField(w); };
-    matchParts.couplingFactory = []() { return std::make_unique<core::runtime::PhysicsCouplingDriver>(); };
     matchParts.seed = cfg.sim.seed;
     auto mw = core::match::MatchWorld::build(std::move(matchParts)).value();
 

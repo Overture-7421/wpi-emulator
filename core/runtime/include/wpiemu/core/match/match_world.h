@@ -55,12 +55,30 @@ struct MatchWorldParts {
     runtime::FieldFactory fallbackField;                    // used when no plugin is selected
     sdk::ILogger* logger = nullptr;                         // null => NullLogger
     sdk::ISoundCueSink* sounds = nullptr;                   // null => discarded
-    runtime::ChassisBuilder chassisBuilder;                 // empty => buildReferenceChassis
-    std::function<std::unique_ptr<runtime::ICouplingDriver>()> couplingFactory;
     sdk::SimTimeUs stepUs = sdk::kDefaultStepUs;
+    sdk::SimTimeUs proxyHoldTimeoutUs = 300'000;            // remote owner state hold timeout before damping
     std::uint64_t seed = 1;
     double baselineCurrentA = 2.0;
     bool replicaMode = false;
+};
+
+struct ReplicatedMechanismAxis {
+    std::string id;
+    double position = 0.0;
+    double velocity = 0.0;
+    double voltageV = 0.0;
+};
+
+struct RemoteOwnerStateFrame {
+    std::uint32_t sequence = 0;
+    std::uint32_t poseEpoch = 1;
+    sdk::SimTimeUs clientNetTimeUs = 0;
+    sdk::Pose3 pose;
+    sdk::Vec3 linearVelocity;
+    sdk::Vec3 angularVelocity;
+    std::vector<float> wheelSteerRad;
+    std::vector<float> wheelSpinRad;
+    std::vector<ReplicatedMechanismAxis> mechanismStates;
 };
 
 struct RobotSpawnSpec {
@@ -129,6 +147,14 @@ public:
     void reset();
 
     // ---- replication & proxy control -----------------------------------------------------
+    // Thread-safe remote proxy state ingestion (host mode): rejects stale pose epochs & out-of-order sequences.
+    bool pushRemoteOwnerState(sdk::RobotId id, RemoteOwnerStateFrame frame, sdk::SimTimeUs receiveNetTimeUs);
+    std::uint32_t lastRemoteOwnerSequence(sdk::RobotId id) const;
+    // Monotonic pose epoch owned by MatchWorld: advancing it invalidates in-flight pre-teleport/pre-reset owner frames.
+    std::uint32_t poseEpoch() const { return poseEpoch_; }
+    std::uint32_t advancePoseEpoch();
+    void setPoseEpoch(std::uint32_t epoch);
+
     std::vector<sdk::ReplicatedEntityGroupDesc> replicatedEntityGroups() const;
     void exportEntities(std::vector<sdk::ReplicatedEntity>& out) const;
     void applyEntities(std::span<const sdk::ReplicatedEntity> entities, bool replaceAll);
@@ -189,9 +215,10 @@ private:
     const sdk::MechanismFactory* mechanismFactory_ = nullptr;
     const sdk::DrivetrainRegistry* drivetrains_ = nullptr;
     const sdk::TireModelRegistry* tireModels_ = nullptr;
-    runtime::ChassisBuilder chassisBuilder_;
-    std::function<std::unique_ptr<runtime::ICouplingDriver>()> couplingFactory_;
     double baselineCurrentA_ = 2.0;
+    sdk::SimTimeUs proxyHoldTimeoutUs_ = 300'000;
+    bool replicaMode_ = false;
+    std::uint32_t poseEpoch_ = 1;
 
     runtime::SimClock clock_;
     sdk::SimTimeUs currentNetTimeUs_ = 0;

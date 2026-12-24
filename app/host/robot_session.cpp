@@ -7,7 +7,6 @@
 #include "wpiemu/core/config/config_validator.h"
 #include "wpiemu/core/launcher/launch_diagnosis.h"
 #include "wpiemu/core/physics/box3d_world.h"
-#include "wpiemu/core/runtime/physics_wiring.h"
 #include "wpiemu/sdk/game/default_field.h"
 
 namespace wpiemu::app::host {
@@ -79,8 +78,7 @@ Result<std::unique_ptr<runtime::SimulationSession>> buildSession(const Registrie
     parts.plugins = reg.plugins;
     parts.logger = &logger;
     parts.sounds = &sounds;
-    parts.chassisBuilder = runtime::physicsChassisBuilder(placement);
-    parts.coupling = std::make_unique<runtime::PhysicsCouplingDriver>();
+    parts.initialPlacement = placement;
     return runtime::SessionBuilder::build(std::move(parts));
 }
 

@@ -64,8 +64,7 @@ Status SimulationSession::build(SessionParts& parts) {
     robotParts.tireModels = parts.tireModels;
     robotParts.logger = logger_;
     robotParts.sounds = parts.sounds;
-    robotParts.chassisBuilder = std::move(parts.chassisBuilder);
-    robotParts.coupling = std::move(parts.coupling);
+    robotParts.initialPlacement = parts.initialPlacement;
     robotParts.aprilTagLayout = module_ != nullptr ? module_->aprilTagLayout() : AprilTagLayout{};
     robotParts.baselineCurrentA = options_.baselineCurrentA;
     robotParts.isProxy = false;

@@ -19,7 +19,6 @@
 #include "wpiemu/core/config/json_codec.h"
 #include "wpiemu/core/config/robot_config_codec.h"
 #include "wpiemu/core/physics/box3d_world.h"
-#include "wpiemu/core/runtime/physics_wiring.h"
 #include "wpiemu/sdk/config/remote_spec_limits.h"
 #include "wpiemu/sdk/game/default_field.h"
 
@@ -317,7 +316,7 @@ void MultiplayerClient::buildReplicaWorldLocked() {
     if (opts_.role == ClientRole::Spectator) return;
     if (reg_.mechanisms == nullptr || reg_.drivetrains == nullptr || reg_.tireModels == nullptr) return;
 
-    // Exact solo physics parity for the player's own robot (buildChassisBody + PhysicsCouplingDriver + sim.physics).
+    // Exact solo physics parity for the player's own robot (MatchWorld owns chassis body + physics coupling).
     PhysicsConfig pcfg = opts_.robotConfig.sim.physics;
     pcfg.workerCount = std::max(1, opts_.physicsWorkers);
     core::match::MatchWorldParts wparts;
@@ -328,8 +327,6 @@ void MultiplayerClient::buildReplicaWorldLocked() {
     wparts.plugins = reg_.plugins;
     wparts.gamePluginId = gamePluginId_;
     wparts.fallbackField = [](IPhysicsWorld& w) { return createDefaultField(w); };
-    wparts.chassisBuilder = core::runtime::physicsChassisBuilder();
-    wparts.couplingFactory = []() { return std::make_unique<core::runtime::PhysicsCouplingDriver>(); };
     wparts.replicaMode = true;  // local zones & HUD only; zero duplicate client Box3D game-piece bodies!
     auto wres = core::match::MatchWorld::build(std::move(wparts));
     if (!wres) return;
