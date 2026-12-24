@@ -38,7 +38,7 @@ TEST_CASE("match_runner scenario: parses script driver, disturbances, durationS,
         "driver": {
             "type": "script",
             "segments": [
-                { "startS": 0.5, "endS": 2.0, "ly": -1.0, "btnA": true, "phaseLabel": "DASH" },
+                { "startS": 0.5, "endS": 2.0, "ly": -1.0, "btnA": true, "view": true, "phaseLabel": "DASH" },
                 { "startS": 2.0, "endS": 4.0, "rx": 0.5, "rb": true, "phaseLabel": "SPIN" }
             ]
         },
@@ -56,6 +56,8 @@ TEST_CASE("match_runner scenario: parses script driver, disturbances, durationS,
     CHECK(sc.tailDisabledS == doctest::Approx(3.5));
     REQUIRE(sc.driverScript.size() == 2);
     CHECK(sc.driverScript[0].btnA);
+    CHECK(sc.driverScript[0].view);
+    CHECK_FALSE(sc.driverScript[0].menu);
     CHECK(sc.driverScript[1].rb);
     REQUIRE(sc.disturbances.size() == 1);
     CHECK(sc.disturbances[0].forceN.y == doctest::Approx(400.f));
@@ -65,7 +67,8 @@ TEST_CASE("match_runner scenario: parses script driver, disturbances, durationS,
 
 TEST_CASE("match_runner driver: ScriptedDriver evaluates segments and maps buttons") {
     ScriptedDriver drv({
-        DriverScriptSegment{0.5, 2.0, 0.25, -0.75, 0.5, 0.4, 0.8, true, true, true, false, true, false, "PUSH"},
+        DriverScriptSegment{0.5, 2.0, 0.25, -0.75, 0.5, 0.4, 0.8, true, true, true, false, true, false,
+                            "PUSH", true, true},
     });
 
     const DriverInput before = drv.step(0.2);
@@ -86,6 +89,8 @@ TEST_CASE("match_runner driver: ScriptedDriver evaluates segments and maps butto
     CHECK((js.buttons & (1u << 2)) != 0);  // X
     CHECK((js.buttons & (1u << 4)) != 0);  // LB
     CHECK((js.buttons & (1u << 5)) != 0);  // RB
+    CHECK((js.buttons & (1u << 6)) != 0);  // View
+    CHECK((js.buttons & (1u << 7)) != 0);  // Menu
     CHECK((js.buttons & (1u << 1)) == 0);  // B
 }
 

@@ -28,7 +28,7 @@ public final class Main {
 
         @Override
         public void disabledStart() {
-            motor.stopMotor();
+            motor.setThrottle(0.0);
         }
     }
 }

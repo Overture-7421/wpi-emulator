@@ -31,6 +31,8 @@ struct DriverInput {
     bool btnX = false;
     bool btnY = false;
     std::string phaseLabel = "IDLE";
+    bool view = false;
+    bool menu = false;
 };
 
 // Encodes `in` into the emulator's canonical Xbox JoystickState (remapped automatically by 2027 ABI).

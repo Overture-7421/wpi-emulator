@@ -83,6 +83,8 @@ bool parseDriver(const sdk::Value& drv, MatchScenario& out, std::string& err) {
             s.btnB = readBool(item, "btnB", false);
             s.btnX = readBool(item, "btnX", false);
             s.btnY = readBool(item, "btnY", false);
+            s.view = readBool(item, "view", false);
+            s.menu = readBool(item, "menu", false);
             s.phaseLabel = readString(item, "phaseLabel", "SCRIPT");
             if (!std::isfinite(s.startS) || !std::isfinite(s.endS) || s.endS < s.startS) {
                 err = "Scenario driver.segments entry has invalid startS/endS";

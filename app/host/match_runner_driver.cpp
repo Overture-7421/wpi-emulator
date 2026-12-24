@@ -44,6 +44,8 @@ sdk::proto::JoystickState toXboxJoystick(const DriverInput& in) {
     if (in.btnY) js.buttons |= (1u << 3);
     if (in.lb) js.buttons |= (1u << 4);
     if (in.rb) js.buttons |= (1u << 5);
+    if (in.view) js.buttons |= (1u << 6);
+    if (in.menu) js.buttons |= (1u << 7);
     return js;
 }
 
@@ -276,6 +278,8 @@ DriverInput ScriptedDriver::step(double t) const {
             in.btnB = s.btnB;
             in.btnX = s.btnX;
             in.btnY = s.btnY;
+            in.view = s.view;
+            in.menu = s.menu;
             in.phaseLabel = s.phaseLabel;
             return in;
         }

@@ -40,6 +40,8 @@ struct DriverScriptSegment {
     bool btnX = false;
     bool btnY = false;
     std::string phaseLabel = "SCRIPT";
+    bool view = false;
+    bool menu = false;
 };
 
 // Timed external chassis wrench active for [startS, startS + durationS) of simRelS.
