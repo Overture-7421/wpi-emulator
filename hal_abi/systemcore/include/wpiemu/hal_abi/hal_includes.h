@@ -13,12 +13,12 @@
 #include <wpi/hal/simulation/DIOData.h>
 #include <wpi/hal/simulation/DriverStationData.h>
 #include <wpi/hal/simulation/DutyCycleData.h>
-#include <wpi/hal/simulation/EncoderData.h>
+#include <wpi/hal/simulation/QuadratureEncoderData.h>
 #include <wpi/hal/simulation/MockHooks.h>
 #include <wpi/hal/simulation/NotifierData.h>
 #include <wpi/hal/simulation/PowerDistributionData.h>
 #include <wpi/hal/simulation/REVPHData.h>
-#include <wpi/hal/simulation/RoboRioData.h>
+#include <wpi/hal/simulation/SystemcoreData.h>
 
 namespace wpiemu::hal_abi {
 

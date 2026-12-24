@@ -4,6 +4,7 @@
 #include <cmath>
 #include <utility>
 
+#include "wpiemu/core/physics/drivetrains.h"
 #include "wpiemu/core/runtime/motion_link_graph.h"
 #include "wpiemu/sdk/core/environment.h"
 #include "wpiemu/sdk/mechanisms/attachment.h"
@@ -55,76 +56,6 @@ private:
     const MechanismFactory& factory_;
     std::vector<std::unique_ptr<IMechanism>>& instances_;
 };
-
-// ---- reference chassis ----------------------------------------------------------------------------------------
-
-Result<ChassisInfo> buildReferenceChassis(IPhysicsWorld& world, const ChassisSpec& chassis,
-                                          const DrivetrainSpec& drivetrain) {
-    if (!(chassis.massKg > 0.f) || !(chassis.comHeightM > 0.f) || !(chassis.sizeM.x > 0.f) ||
-        !(chassis.sizeM.y > 0.f) || !(chassis.sizeM.z > 0.f))
-        return makeError(ErrorCode::InvalidArgument, "chassis needs positive mass, size and COM height");
-
-    BodyDesc body;
-    body.type = BodyType::Dynamic;
-    body.allowSleep = false;
-    body.pose = Pose3{Vec3{0.f, 0.f, chassis.comHeightM}, Quat{}};
-    const BodyId id = world.createBody(body);
-    if (!id.valid()) return makeError(ErrorCode::Internal, "physics world refused to create the chassis body");
-
-    constexpr std::uint64_t kHullMask = layer::Field | layer::Fuel | layer::Robot | layer::Projectile | layer::Sensor;
-    constexpr std::uint64_t kPadMask = layer::Field | layer::Fuel | layer::Robot | layer::Projectile;
-
-    ShapeDesc hull;
-    hull.geometry = BoxShape{chassis.sizeM * 0.5f};
-    hull.local.position =
-        Vec3{-chassis.comOffsetM.x, -chassis.comOffsetM.y, chassis.groundClearanceM + chassis.sizeM.z * 0.5f - chassis.comHeightM};
-    hull.material = chassis.material;
-    hull.category = layer::Robot;
-    hull.mask = kHullMask;
-    hull.contactEvents = true;
-    if (!world.addShape(id, hull).valid()) {
-        world.destroyBody(id);
-        return makeError(ErrorCode::Internal, "physics world refused the chassis hull");
-    }
-    for (const PrimitiveSpec& p : chassis.primitives) {
-        if (!p.collides) continue;
-        ShapeDesc s;
-        if (p.kind == PrimitiveKind::Box) s.geometry = BoxShape{p.sizeM * 0.5f};
-        else s.geometry = CylinderShape{p.radiusM, p.heightM * 0.5f};
-        s.local = p.local;
-        s.material = chassis.material;
-        s.category = layer::Robot;
-        s.mask = kHullMask;
-        (void)world.addShape(id, s);
-    }
-    for (const WheelSpec& w : drivetrain.wheels) {
-        ShapeDesc pad;
-        pad.geometry = SphereShape{w.radiusM};
-        const float hubZ = w.positionM.z > 0.f ? w.positionM.z : w.radiusM;
-        pad.local.position = Vec3{w.positionM.x, w.positionM.y, hubZ - chassis.comHeightM};
-        pad.material = Material{0.f, 0.f, 0.f};  // zero friction: traction comes from the tire model (docs/reference/physics.md)
-        pad.category = layer::Robot;
-        pad.mask = kPadMask;
-        (void)world.addShape(id, pad);
-    }
-
-    MassProperties mp;
-    mp.massKg = chassis.massKg;
-    mp.comLocal = Vec3{};
-    const float m = chassis.massKg;
-    const Vec3 s = chassis.sizeM;
-    mp.inertiaDiagLocal = Vec3{m / 12.f * (s.y * s.y + s.z * s.z), m / 12.f * (s.x * s.x + s.z * s.z),
-                               m / 12.f * (s.x * s.x + s.y * s.y)};
-    if (chassis.inertiaDiagKgM2.x > 0.f && chassis.inertiaDiagKgM2.y > 0.f && chassis.inertiaDiagKgM2.z > 0.f)
-        mp.inertiaDiagLocal = chassis.inertiaDiagKgM2;
-    world.setMassProperties(id, mp);
-
-    ChassisInfo info;
-    info.body = id;
-    info.baseMass = mp;
-    info.spawnPose = body.pose;
-    return info;
-}
 
 // ---- RobotSimulation ----------------------------------------------------------------------------------------
 
@@ -194,22 +125,23 @@ Result<std::unique_ptr<RobotSimulation>> RobotSimulation::build(RobotSimulationP
 }
 
 Status RobotSimulation::init(RobotSimulationParts& parts) {
-    // 1. Chassis rigid body
-    const ChassisBuilder builder = parts.chassisBuilder ? parts.chassisBuilder : ChassisBuilder(buildReferenceChassis);
-    Result<ChassisInfo> chassis = builder(*world_, config_->chassis, config_->drivetrain.spec);
-    if (!chassis) return makeError(chassis.error().code, "chassis: " + chassis.error().message);
-    chassis_ = chassis.value();
+    // 1. Chassis rigid body (single canonical physics::buildChassisBody path across solo & match)
+    Result<physics::ChassisBody> builtChassis =
+        physics::buildChassisBody(*world_, config_->chassis, config_->drivetrain.spec, parts.initialPlacement);
+    if (!builtChassis) return makeError(builtChassis.error().code, "chassis: " + builtChassis.error().message);
+    chassis_.body = builtChassis.value().body;
+    chassis_.baseMass = builtChassis.value().baseMass;
+    chassis_.spawnPose = physics::chassisSpawnPose(builtChassis.value(), parts.initialPlacement);
 
-    if (!isProxy_ && parts.coupling) {
-        coupling_ = std::move(parts.coupling);
-        coupling_->bind(*world_, chassis_.body, chassis_.baseMass);
+    if (!isProxy_) {
+        coupling_ = std::make_unique<physics::ChassisPhysicsCoupling>(*world_, chassis_.body, chassis_.baseMass);
     }
 
     ownsSingleRobotDir_ = (parts.robotDirectory == nullptr);
     sdk::IRobotDirectory* activeRobotDir = ownsSingleRobotDir_ ? &singleRobotDir_ : parts.robotDirectory;
     ctx_ = std::make_unique<SimContext>(SimContextServices{
         *world_, *clock_, hub_, *logger_, *config_, *rng_, ds_, chassis_.body, nullptr,
-        coupling_ ? &coupling_->service() : nullptr, parts.sounds, activeRobotDir});
+        coupling_.get(), parts.sounds, activeRobotDir});
     if (parts.gameState != nullptr) ctx_->bindGameState(parts.gameState);
 
     // 2. Drivetrain (owned local robots only; remote proxies never run local 0 V braking tires)
@@ -231,7 +163,7 @@ Status RobotSimulation::init(RobotSimulationParts& parts) {
         replicatedWheelSteer_.assign(nw, 0.f);
         replicatedWheelSpin_.assign(nw, 0.f);
     }
-    if (coupling_) coupling_->attachDrivetrain(drivetrain_.get());
+    if (coupling_) coupling_->setMassListener(dynamic_cast<physics::IChassisMassAware*>(drivetrain_.get()));
 
     // 3. Slots and persisted mappings
     if (drivetrain_) hub_.declareSlots(slot_owner::kDrivetrain, drivetrain_->slotSpecs());
@@ -407,7 +339,6 @@ void RobotSimulation::beforePhysicsStep(double dt, std::span<const WheelCommand>
     lastDrivetrainCurrentA_ = drivetrainCurrentA;
     lastMechanismCurrentA_ = mechanismCurrentA;
 
-    if (coupling_) coupling_->beforeStep(*world_, chassis_.body, chassis_.baseMass);
     if (dot(externalForceWorldN_, externalForceWorldN_) > 0.f)
         world_->applyForceToCenter(chassis_.body, externalForceWorldN_);
     if (dot(externalTorqueWorldNm_, externalTorqueWorldNm_) > 0.f)
@@ -415,7 +346,7 @@ void RobotSimulation::beforePhysicsStep(double dt, std::span<const WheelCommand>
 }
 
 void RobotSimulation::afterPhysicsStep() {
-    if (coupling_) coupling_->afterStep();
+    if (coupling_) coupling_->onStepCompleted();
 }
 
 void RobotSimulation::writeImu(double dt) {

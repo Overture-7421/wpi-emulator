@@ -17,6 +17,7 @@ std::unique_ptr<IPwmHal> makePwm();
 std::unique_ptr<IAddressableLedHal> makeAddressableLed();
 std::unique_ptr<IRoboRioHal> makeRoboRio();
 std::unique_ptr<ICanHal> makeCan();
+std::unique_ptr<IEncoderHal> makeEncoder();
 
 // Families only some HAL generations have; null when the ABI has no such device.
 std::unique_ptr<IAnalogOutHal> makeAnalogOut();
@@ -25,7 +26,6 @@ std::unique_ptr<IAccelerometerHal> makeAccelerometer();
 std::unique_ptr<IImuHal> makeImu();
 
 // Single calls whose HALSIM name or unit differs.
-void setEncoderPeriod(int encoder, double periodS);   // an ABI without a period setter derives its rate from the pulse size
 int dutyCycleDigitalChannel(int dutyCycle);           // -1 when the ABI does not expose the channel
 bool revPhClosedLoopEnabled(int module);
 

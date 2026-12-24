@@ -28,9 +28,13 @@ void setGameMessage(const std::string& message);
 std::size_t maxJoysticks();
 void setJoystick(int index, const sdk::proto::JoystickState& state);
 
+// The battery voltage channel (RoboRIO on 2026, Systemcore on 2027).
+void setBatteryVoltage(double volts);
 // The battery current channel; a no-op where the controller has none.
 void setBatteryCurrent(double amps);
 
+// The encoder channel count (HAL_GetNumEncoders on 2026, HAL_GetNumQuadratureEncoders on 2027).
+std::int32_t encoderChannelCount();
 // Port counts of the families this HAL generation has beyond the shared ones, in announcement order.
 std::vector<std::pair<std::string, std::int32_t>> extraPortCounts();
 

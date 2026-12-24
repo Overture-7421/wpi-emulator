@@ -86,7 +86,7 @@ private:
 class HalSimPlatform::Power final : public IRobotPowerSink {
 public:
     void setBattery(double volts, double amps) override {
-        HALSIM_SetRoboRioVInVoltage(volts);
+        abi::setBatteryVoltage(volts);
         abi::setBatteryCurrent(amps);
     }
 };
@@ -115,7 +115,7 @@ RobotInfo HalSimPlatform::describeRobot(const ExtensionConfig& config) {
     };
     for (auto& family : abi::extraPortCounts()) info.halPortCounts.push_back(std::move(family));
     const std::vector<std::pair<std::string, std::int32_t>> shared{
-        {"encoder", HAL_GetNumEncoders()},
+        {"encoder", abi::encoderChannelCount()},
         {"counter", HAL_GetNumCounters()},
         {"duty_cycle", HAL_GetNumDutyCycles()},
         {"ctre_pcm", HAL_GetNumCTREPCMModules()},

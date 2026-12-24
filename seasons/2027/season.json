@@ -3,17 +3,17 @@
   "channel": "preview",
   "default": false,
   "wpilib": {
-    "version": "2027.0.0-alpha-8",
-    "verified": ["2027.0.0-alpha-7", "2027.0.0-alpha-8"],
-    "installFolder": "2027_alpha8"
+    "version": "2027.1-1.0-beta",
+    "verified": ["2027.1-1.0-beta"],
+    "installFolder": "2027"
   },
   "platform": { "abi": "systemcore", "launch": "gradlerio-modern" },
   "toolchain": { "javaMajor": 25 },
   "vendors": {
     "photonvision": {
       "schema": "photon-ns",
-      "defaultVersion": "dev-v2027.0.0-alpha-2-90-g36248706",
-      "verified": ["dev-v2027.0.0-alpha-2-86-gda55d785", "dev-v2027.0.0-alpha-2-90-g36248706"]
+      "defaultVersion": "dev-v2027.0.0-alpha-2-112-g319fc015",
+      "verified": ["dev-v2027.0.0-alpha-2-86-gda55d785", "dev-v2027.0.0-alpha-2-90-g36248706", "dev-v2027.0.0-alpha-2-112-g319fc015"]
     }
   },
   "game": { "plugin": "game_2027" },

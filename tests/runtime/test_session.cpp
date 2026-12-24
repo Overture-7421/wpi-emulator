@@ -138,9 +138,9 @@ TEST_CASE("session: construction builds field, chassis, drivetrain, mechanisms a
     CHECK(s.mechanisms().all().size() == 1);
     CHECK(s.mechanisms().find("intake") != nullptr);
     CHECK(s.mechanisms().find("nope") == nullptr);
-    // reference chassis: hull + one pad per wheel, COM at its height
+    // reference chassis: hull + one pad per wheel, COM at its rest height + 2 mm settle margin
     CHECK(f.world->shapeCount() == 5);
-    CHECK(s.world().pose(s.chassisBody()).position.z == doctest::Approx(c.chassis.comHeightM));
+    CHECK(s.world().pose(s.chassisBody()).position.z == doctest::Approx(c.chassis.comHeightM + 0.002f));
     // slots + persisted mappings reached the hub: devices appear mapped as soon as they are announced
     for (const auto& a : sampleDevices()) s.hub().onAnnounce(a);
     for (const DiscoveredDevice& d : s.hub().discovered()) CHECK(d.mapped);
@@ -748,74 +748,91 @@ TEST_CASE("session: solo SimulationSession binds SingleRobotDirectory and syncs 
     CHECK(modPtr->statePtr->observedStation == proto::AllianceStation::Blue3);
 }
 
-TEST_CASE("session: coupling driver is called around the physics step and reset drops its state") {
-    struct Driver final : ICouplingDriver {
-        void bind(IPhysicsWorld&, BodyId, const MassProperties&) override { ++binds; }
-        void attachDrivetrain(IDrivetrain* d) override { attached = d; }
-        IMechanismPhysicsCoupling& service() override { return fake; }
-        void beforeStep(IPhysicsWorld& world, BodyId chassis, const MassProperties& base) override {
-            order.push_back("before@" + std::to_string(dynamic_cast<testing::FakePhysicsWorld&>(world).stepCount()));
-            fake.setChassisMass(base);
-            fake.flushTo(world, chassis);
+TEST_CASE("session: real physics coupling is active on every session and reset drops its state") {
+    struct CouplingProbeMech final : IMechanism {
+        std::string mechId;
+        IMechanismPhysicsCoupling* coupling = nullptr;
+        bool apply = false;
+        bool withPayload = true;
+        explicit CouplingProbeMech(std::string id, SimContext& ctx)
+            : mechId(std::move(id)), coupling(&ctx.coupling()) {}
+        const std::string& id() const override { return mechId; }
+        std::string_view type() const override { return "coupling_probe"; }
+        void tick(SimContext&, double) override {
+            if (apply && coupling != nullptr) {
+                coupling->applyWrench(Vec3{}, Wrench{Vec3{100.f, 0.f, 0.f}, Vec3{}});
+                if (withPayload) coupling->setPayload("probe", PayloadMass{10.f, Vec3{0.f, 0.f, 0.2f}, {}});
+            }
         }
-        void afterStep() override {
-            order.push_back("after");
-            fake.endStep();
+        void reset() override {
+            apply = false;
+            withPayload = true;
         }
-        void reset() override { order.push_back("reset"); fake.clearPayload("probe"); }
-        testing::FakeMechanismPhysicsCoupling fake;
-        std::vector<std::string> order;
-        int binds = 0;
-        IDrivetrain* attached = nullptr;
+        MechanismState state() const override {
+            MechanismState s;
+            s.id = mechId;
+            s.type = "coupling_probe";
+            return s;
+        }
     };
+
     Fixture f;
-    auto driver = std::make_unique<Driver>();
-    Driver* raw = driver.get();
-    raw->fake.setCapabilities({true, true, true});
-    SessionParts p = f.parts(sampleConfig());
-    p.coupling = std::move(driver);
+    CouplingProbeMech* probe = nullptr;
+    MechanismTemplateInfo info;
+    info.type = "coupling_probe";
+    REQUIRE(f.reg.mechanisms
+                .add("coupling_probe", info,
+                     [&](const MechanismBuildContext& mctx) -> std::unique_ptr<IMechanism> {
+                         auto m = std::make_unique<CouplingProbeMech>(mctx.config.id, mctx.sim);
+                         probe = m.get();
+                         return m;
+                     })
+                .ok());
+
+    RobotConfig cfg = sampleConfig();
+    MechanismConfig mc;
+    mc.id = "probe";
+    mc.type = "coupling_probe";
+    cfg.mechanisms.push_back(mc);
+
+    SessionParts p = f.parts(cfg);
     auto built = SessionBuilder::build(std::move(p));
     REQUIRE(built.ok());
     SimulationSession& s = *built.value();
-    CHECK(raw->binds == 1);
-    CHECK(raw->attached == s.drivetrain());
-    CHECK(s.drivetrain() != nullptr);
+    REQUIRE((probe != nullptr));
+    REQUIRE((probe->coupling != nullptr));
+    CHECK(probe->coupling->capabilities().wrench);
+    CHECK(probe->coupling->capabilities().payload);
 
-    raw->fake.applyWrench(Vec3{}, Wrench{Vec3{100.f, 0.f, 0.f}, Vec3{}});
+    const float dt = static_cast<float>(cfg.sim.stepUs) * 1e-6f;
+    probe->apply = true;
     proto::SensorFrame out;
     s.tick(out, false);
-    CHECK(raw->order == std::vector<std::string>{"before@0", "after"});
-    CHECK(s.world().linearVelocity(s.chassisBody()).x == doctest::Approx(100.0 / 50.0 * 0.005).epsilon(1e-3));
+    const float vWithPayload = s.world().linearVelocity(s.chassisBody()).x;
+    CHECK(vWithPayload == doctest::Approx((100.f / 60.f) * dt));
+
     s.reset();
-    CHECK(raw->order.back() == "reset");
+    probe->apply = true;
+    probe->withPayload = false;
+    s.tick(out, false);
+    const float vBase = s.world().linearVelocity(s.chassisBody()).x;
+    CHECK(vBase == doctest::Approx((100.f / 50.f) * dt));
 }
 
-TEST_CASE("session: an injected chassis builder replaces the reference one, its failure is reported") {
+TEST_CASE("session: initialPlacement places chassis at spawn and invalid chassis spec is rejected") {
     Fixture f;
-    bool called = false;
     SessionParts p = f.parts(sampleConfig());
-    p.chassisBuilder = [&](IPhysicsWorld& world, const ChassisSpec&, const DrivetrainSpec&) -> Result<ChassisInfo> {
-        called = true;
-        BodyDesc d;
-        d.type = BodyType::Dynamic;
-        d.pose.position = Vec3{1.f, 2.f, 0.3f};
-        ChassisInfo info;
-        info.body = world.createBody(d);
-        info.spawnPose = d.pose;
-        return info;
-    };
+    p.initialPlacement = wpiemu::core::physics::ChassisPlacement{1.f, 2.f, 0.5f};
     auto built = SessionBuilder::build(std::move(p));
     REQUIRE(built.ok());
-    CHECK(called);
-    CHECK(built.value()->world().pose(built.value()->chassisBody()).position.y == 2.f);
+    CHECK(built.value()->world().pose(built.value()->chassisBody()).position.x == doctest::Approx(1.f));
+    CHECK(built.value()->world().pose(built.value()->chassisBody()).position.y == doctest::Approx(2.f));
 
-    SessionParts bad = f.parts(sampleConfig());
-    bad.chassisBuilder = [](IPhysicsWorld&, const ChassisSpec&, const DrivetrainSpec&) -> Result<ChassisInfo> {
-        return makeError(ErrorCode::InvalidArgument, "no chassis for you");
-    };
-    const auto r = SessionBuilder::build(std::move(bad));
+    RobotConfig badCfg = sampleConfig();
+    badCfg.chassis.massKg = 0.f;
+    const auto r = f.build(badCfg);
     REQUIRE_FALSE(r.ok());
-    CHECK(r.error().message.find("no chassis for you") != std::string::npos);
+    CHECK(r.error().code == ErrorCode::InvalidArgument);
 }
 
 TEST_CASE("session: plugin failures abort the build cleanly") {
@@ -847,17 +864,19 @@ TEST_CASE("reference chassis: hull, wheel pads, mass properties, bad specs are r
     chassis.primitives.push_back({"visual", PrimitiveKind::Box, Pose3{}, Vec3{0.1f, 0.1f, 0.1f}, 0.f, 0.f, "#fff", false, 0.f});
     DrivetrainSpec dt;
     dt.wheels = {wpiemu::test_runtime::wheel("a", 0.2f, 0.2f), wpiemu::test_runtime::wheel("b", 0.2f, -0.2f)};
-    const auto r = buildReferenceChassis(world, chassis, dt);
+    const wpiemu::core::physics::ChassisPlacement placement{};
+    const auto r = wpiemu::core::physics::buildChassisBody(world, chassis, dt, placement);
     REQUIRE(r.ok());
     CHECK(world.shapeCount() == 1 + 1 + 2);  // hull + collidable primitive + two pads (visual-only primitive skipped)
     CHECK(r.value().baseMass.massKg == 40.f);
     CHECK(r.value().baseMass.inertiaDiagLocal.z == doctest::Approx(40.f / 12.f * (0.6f * 0.6f + 0.5f * 0.5f)));
-    CHECK(r.value().spawnPose.position.z == 0.25f);
+    CHECK(wpiemu::core::physics::chassisSpawnPose(r.value(), placement).position.z == doctest::Approx(0.252f));
     chassis.inertiaDiagKgM2 = Vec3{1.f, 2.f, 3.f};
-    const auto explicitInertia = buildReferenceChassis(world, chassis, dt);
+    const auto explicitInertia = wpiemu::core::physics::buildChassisBody(world, chassis, dt, placement);
     CHECK(explicitInertia.value().baseMass.inertiaDiagLocal == Vec3{1.f, 2.f, 3.f});
     chassis.massKg = 0.f;
-    CHECK(buildReferenceChassis(world, chassis, dt).error().code == ErrorCode::InvalidArgument);
+    CHECK(wpiemu::core::physics::buildChassisBody(world, chassis, dt, placement).error().code ==
+          ErrorCode::InvalidArgument);
 }
 
 TEST_CASE("session: sound cues requested by the game reach the injected sink and are dropped without one") {

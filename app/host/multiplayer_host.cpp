@@ -17,7 +17,6 @@
 #include "wpiemu/core/config/json_codec.h"
 #include "wpiemu/core/config/robot_config_codec.h"
 #include "wpiemu/core/physics/box3d_world.h"
-#include "wpiemu/core/runtime/physics_wiring.h"
 #include "wpiemu/sdk/config/remote_spec_limits.h"
 #include "wpiemu/sdk/game/default_field.h"
 
@@ -124,7 +123,7 @@ Status MultiplayerHost::init() {
         secret_ = s.value();
     }
 
-    // 1. Build shared MatchWorld with exact solo physics parity (buildChassisBody + PhysicsCouplingDriver).
+    // 1. Build shared MatchWorld with exact solo physics parity.
     PhysicsConfig pcfg = opts_.hostRobotConfig.sim.physics;
     pcfg.workerCount = std::max(1, opts_.physicsWorkers);
     core::match::MatchWorldParts wparts;
@@ -136,8 +135,6 @@ Status MultiplayerHost::init() {
     wparts.gamePluginId = opts_.gamePluginId;
     wparts.fallbackField = [](IPhysicsWorld& w) { return createDefaultField(w); };
     wparts.sounds = &simSoundQueue_;
-    wparts.chassisBuilder = core::runtime::physicsChassisBuilder();
-    wparts.couplingFactory = []() { return std::make_unique<core::runtime::PhysicsCouplingDriver>(); };
     wparts.seed = opts_.seed;
     auto wres = core::match::MatchWorld::build(std::move(wparts));
     if (!wres) return wres.error();
@@ -306,13 +303,13 @@ bool MultiplayerHost::assignStation(PeerId peerId, proto::AllianceStation statio
     std::lock_guard lock(mutex_);
     if (controller_->active()) return false;
     if (stationOccupied(station, peerId)) return false;
-    ++poseEpoch_;
+    const std::uint32_t epoch = world_->advancePoseEpoch();
     if (peerId == kHostPeerId) {
         opts_.hostStation = station;
         (void)world_->setRobotStation(hostRobotId_, station);
         link_->broadcastReliable(RobotSpecSyncMsg{hostRobotId_, opts_.hostStation, opts_.hostDisplayName,
                                                   hostConfigJson_, true, world_->startPoseOf(hostRobotId_)});
-        link_->broadcastReliable(RobotTeleportMsg{hostRobotId_, poseEpoch_, world_->poseOf(hostRobotId_)});
+        link_->broadcastReliable(RobotTeleportMsg{hostRobotId_, epoch, world_->poseOf(hostRobotId_)});
         broadcastRosterLocked();
         refreshUiStateLocked();
         return true;
@@ -321,11 +318,10 @@ bool MultiplayerHost::assignStation(PeerId peerId, proto::AllianceStation statio
     if (it == peers_.end() || it->second.role == ClientRole::Spectator) return false;
     it->second.station = station;
     (void)world_->setRobotStation(it->second.robotId, station);
-    if (it->second.ownerSource) it->second.ownerSource->setPoseEpoch(poseEpoch_);
     link_->broadcastReliable(RobotSpecSyncMsg{it->second.robotId, it->second.station, it->second.displayName,
                                               it->second.robotConfigJson, true,
                                               world_->startPoseOf(it->second.robotId)});
-    link_->broadcastReliable(RobotTeleportMsg{it->second.robotId, poseEpoch_, world_->poseOf(it->second.robotId)});
+    link_->broadcastReliable(RobotTeleportMsg{it->second.robotId, epoch, world_->poseOf(it->second.robotId)});
     broadcastRosterLocked();
     refreshUiStateLocked();
     return true;
@@ -341,12 +337,12 @@ Status MultiplayerHost::setHostAlliance(Alliance alliance) {
     if (!nextStation) {
         return makeError(ErrorCode::InvalidState, "Requested alliance is full (3/3)");
     }
-    ++poseEpoch_;
+    const std::uint32_t epoch = world_->advancePoseEpoch();
     opts_.hostStation = *nextStation;
     (void)world_->setRobotStation(hostRobotId_, opts_.hostStation);
     link_->broadcastReliable(RobotSpecSyncMsg{hostRobotId_, opts_.hostStation, opts_.hostDisplayName, hostConfigJson_,
                                               true, world_->startPoseOf(hostRobotId_)});
-    link_->broadcastReliable(RobotTeleportMsg{hostRobotId_, poseEpoch_, world_->poseOf(hostRobotId_)});
+    link_->broadcastReliable(RobotTeleportMsg{hostRobotId_, epoch, world_->poseOf(hostRobotId_)});
     broadcastRosterLocked();
     snapshotSlot_.publish(world_->buildSnapshot(false, controller_->snapshotInfo(), hostRobotId_));
     refreshUiStateLocked();
@@ -364,11 +360,11 @@ Status MultiplayerHost::setHostStartPose(const std::optional<sdk::RobotStartPose
                                                     cfg ? cfg->chassis : opts_.hostRobotConfig.chassis, hostRobotId_);
         if (!st) return st;
     }
-    ++poseEpoch_;
+    const std::uint32_t epoch = world_->advancePoseEpoch();
     (void)world_->setRobotStartPose(hostRobotId_, pose);
     link_->broadcastReliable(RobotSpecSyncMsg{hostRobotId_, opts_.hostStation, opts_.hostDisplayName, hostConfigJson_,
                                               true, world_->startPoseOf(hostRobotId_)});
-    link_->broadcastReliable(RobotTeleportMsg{hostRobotId_, poseEpoch_, world_->poseOf(hostRobotId_)});
+    link_->broadcastReliable(RobotTeleportMsg{hostRobotId_, epoch, world_->poseOf(hostRobotId_)});
     snapshotSlot_.publish(world_->buildSnapshot(false, controller_->snapshotInfo(), hostRobotId_));
     refreshUiStateLocked();
     return okStatus();
@@ -407,11 +403,8 @@ bool MultiplayerHost::kickPeer(PeerId peerId) {
 bool MultiplayerHost::allPlayersReady() const { return uiState()->allPlayersReady; }
 
 void MultiplayerHost::resetMatchWorldLocked() {
-    ++poseEpoch_;
+    (void)world_->advancePoseEpoch();
     lastBroadcastGameMsg_.clear();
-    for (auto& [pid, p] : peers_) {
-        if (p.ownerSource) p.ownerSource->setPoseEpoch(poseEpoch_);
-    }
     world_->reset();
     if (localRobotHook_) {
         auto ds = controller_->dsForRobot(opts_.hostStation, true, world_->gameSpecificMessage().value_or(std::string{}));
@@ -551,7 +544,6 @@ void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req
             restored.connected = true;
             if (!req.displayName.empty()) restored.displayName = req.displayName;
             (void)world_->setRobotConnected(restored.robotId, true);
-            if (restored.ownerSource) restored.ownerSource->setPoseEpoch(poseEpoch_);
 
             JoinAcceptMsg acc;
             acc.assignedPeerId = peerId;
@@ -564,7 +556,7 @@ void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req
             acc.broadcastKey = link_->broadcastKey();
             acc.hostSignPublicKey = link_->hostSignPublicKey();
             acc.hostNetTimeUs = hostNetTimeUs_;
-            acc.poseEpoch = poseEpoch_;
+            acc.poseEpoch = world_->poseEpoch();
             acc.entityGroups = world_->replicatedEntityGroups();
             (void)link_->sendToPeer(peerId, acc);
 
@@ -572,7 +564,8 @@ void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req
             peers_.emplace(peerId, std::move(restored));
             syncAllRobotSpecsToPeerLocked(peerId);
             syncFullEntitiesToPeerLocked(peerId);
-            (void)link_->sendToPeer(peerId, RobotTeleportMsg{restoredId, poseEpoch_, world_->poseOf(restoredId)});
+            (void)link_->sendToPeer(peerId,
+                                    RobotTeleportMsg{restoredId, world_->poseEpoch(), world_->poseOf(restoredId)});
             broadcastRosterLocked();
             broadcastMatchControlLocked(false);
             refreshUiStateLocked();
@@ -609,7 +602,7 @@ void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req
         acc.broadcastKey = link_->broadcastKey();
         acc.hostSignPublicKey = link_->hostSignPublicKey();
         acc.hostNetTimeUs = hostNetTimeUs_;
-        acc.poseEpoch = poseEpoch_;
+        acc.poseEpoch = world_->poseEpoch();
         acc.entityGroups = world_->replicatedEntityGroups();
         (void)link_->sendToPeer(peerId, acc);
 
@@ -658,11 +651,7 @@ void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req
     }
 
     // 6. All remote players (both EmulatorPlayer and SimplifiedPlayer) simulate their own robot
-    // locally and stream OwnerRobotStateMsg -> host tracks a drivetrain-free proxy via OwnerStateSource!
-    auto ownerSrc = std::make_unique<core::match::OwnerStateSource>();
-    ownerSrc->setPoseEpoch(poseEpoch_);
-    core::match::OwnerStateSource* ownerPtr = ownerSrc.get();
-
+    // locally and stream OwnerRobotStateMsg -> host tracks a drivetrain-free proxy buffered by MatchWorld!
     core::match::RobotSpawnSpec spawn;
     spawn.displayName = req.displayName.empty() ? ("Player " + std::to_string(peerId)) : req.displayName;
     spawn.station = *freeStation;
@@ -670,7 +659,6 @@ void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req
     spawn.isLocal = false;
     spawn.isProxy = true;
     spawn.connected = true;
-    spawn.actuatorSource = std::move(ownerSrc);
 
     std::string startPoseNotice;
     if (req.hasStartPose) {
@@ -697,7 +685,6 @@ void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req
     slot.ready = false;
     slot.connected = true;
     slot.robotConfigJson = encodeConfigJson(clientCfg);
-    slot.ownerSource = ownerPtr;
     (void)wnet::fillRandomBytes(slot.rejoinToken);
 
     JoinAcceptMsg acc;
@@ -711,7 +698,7 @@ void MultiplayerHost::handleJoinRequest(PeerId peerId, const JoinRequestMsg& req
     acc.broadcastKey = link_->broadcastKey();
     acc.hostSignPublicKey = link_->hostSignPublicKey();
     acc.hostNetTimeUs = hostNetTimeUs_;
-    acc.poseEpoch = poseEpoch_;
+    acc.poseEpoch = world_->poseEpoch();
     acc.entityGroups = world_->replicatedEntityGroups();
     (void)link_->sendToPeer(peerId, acc);
 
@@ -772,7 +759,7 @@ void MultiplayerHost::handleClientLobbySetup(PeerId peerId, const ClientLobbySet
         }
     }
 
-    ++poseEpoch_;
+    const std::uint32_t epoch = world_->advancePoseEpoch();
     if (targetStation != slot.station) {
         slot.station = targetStation;
         (void)world_->setRobotStation(slot.robotId, slot.station);
@@ -782,12 +769,11 @@ void MultiplayerHost::handleClientLobbySetup(PeerId peerId, const ClientLobbySet
     } else if (!msg.changeAlliance) {
         (void)world_->setRobotStartPose(slot.robotId, std::nullopt);
     }
-    if (slot.ownerSource) slot.ownerSource->setPoseEpoch(poseEpoch_);
 
     const sdk::RobotStartPose finalStart = world_->startPoseOf(slot.robotId);
     link_->broadcastReliable(RobotSpecSyncMsg{slot.robotId, slot.station, slot.displayName, slot.robotConfigJson, true,
                                               finalStart});
-    link_->broadcastReliable(RobotTeleportMsg{slot.robotId, poseEpoch_, world_->poseOf(slot.robotId)});
+    link_->broadcastReliable(RobotTeleportMsg{slot.robotId, epoch, world_->poseOf(slot.robotId)});
     broadcastRosterLocked();
     sendResult(true, slot.station, finalStart, {});
     refreshUiStateLocked();
@@ -848,8 +834,8 @@ void MultiplayerHost::handleNetEvent(const wnet::HostInboundEvent& ev) {
                 ClockPongMsg pong{ping->seq, ping->clientWallUs, hostWallUs, hostNetTimeUs_};
                 (void)link_->sendToPeer(ev.peerId, pong);
             } else if (const auto* owner = std::get_if<OwnerRobotStateMsg>(&ev.message)) {
-                if (auto it = peers_.find(ev.peerId); it != peers_.end() && it->second.ownerSource != nullptr) {
-                    core::match::OwnerStateSource::Frame f;
+                if (auto it = peers_.find(ev.peerId); it != peers_.end()) {
+                    core::match::RemoteOwnerStateFrame f;
                     f.sequence = owner->sequence;
                     f.poseEpoch = owner->poseEpoch;
                     f.clientNetTimeUs = owner->clientNetTimeUs;
@@ -862,7 +848,7 @@ void MultiplayerHost::handleNetEvent(const wnet::HostInboundEvent& ev) {
                     for (const auto& ms : owner->mechanisms) {
                         f.mechanismStates.push_back({ms.mechanismId, ms.position, ms.velocity, ms.voltageV});
                     }
-                    (void)it->second.ownerSource->pushFrame(std::move(f), hostNetTimeUs_);
+                    (void)world_->pushRemoteOwnerState(it->second.robotId, std::move(f), hostNetTimeUs_);
                 }
             }
             break;
@@ -909,7 +895,7 @@ void MultiplayerHost::broadcastMatchControlLocked(bool resetWorld) {
     msg.matchPhase = phase;
     msg.hostNetTimeUs = hostNetTimeUs_;
     msg.matchSimTimeUs = world_->clock().simTimeUs();
-    msg.poseEpoch = poseEpoch_;
+    msg.poseEpoch = world_->poseEpoch();
     msg.resetWorld = resetWorld;
     // Schedule upcoming timed enable transitions on the shared monotonic clock so every peer
     // enables at the exact same instant (eliminating host head-start on Auto & Teleop!).
@@ -950,7 +936,7 @@ void MultiplayerHost::publishWorldBroadcastLocked(bool sendHud) {
     coreMsg.matchSimTimeUs = world_->clock().simTimeUs();
     coreMsg.matchPhase = controller_->phase();
     coreMsg.phaseRemainingMs = static_cast<std::uint32_t>(std::max(0.0, controller_->phaseRemainingS() * 1000.0));
-    coreMsg.poseEpoch = poseEpoch_;
+    coreMsg.poseEpoch = world_->poseEpoch();
     coreMsg.gameSpecificMessage = world_->gameSpecificMessage().value_or(std::string{});
     coreMsg.redScore = red;
     coreMsg.blueScore = blue;
@@ -1075,12 +1061,9 @@ void MultiplayerHost::stepOnce(bool advanceSim) {
     // If any robot triggered out-of-bounds / NaN safety recovery, issue a reliable RobotTeleportMsg.
     const auto recovered = world_->takeSafetyRecoveredRobots();
     if (!recovered.empty()) {
-        ++poseEpoch_;
+        const std::uint32_t epoch = world_->advancePoseEpoch();
         for (RobotId rid : recovered) {
-            for (auto& [pid, p] : peers_) {
-                if (p.robotId == rid && p.ownerSource) p.ownerSource->setPoseEpoch(poseEpoch_);
-            }
-            link_->broadcastReliable(RobotTeleportMsg{rid, poseEpoch_, world_->poseOf(rid)});
+            link_->broadcastReliable(RobotTeleportMsg{rid, epoch, world_->poseOf(rid)});
         }
     }
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <utility>
 
 #include "wpiemu/sdk/core/units.h"
@@ -29,6 +30,52 @@ RobotStartPose defaultStationStartPose(proto::AllianceStation station, const Fie
     return RobotStartPose{x, y, heading};
 }
 
+struct ProxyBuffer {
+    mutable std::mutex mutex;
+    std::uint32_t activePoseEpoch = 1;
+    bool hasAccepted = false;
+    std::uint32_t lastSequence = 0;
+    sdk::SimTimeUs lastReceiveNetUs = 0;
+    RemoteOwnerStateFrame latest;
+
+    void setPoseEpoch(std::uint32_t epoch) {
+        std::lock_guard lock(mutex);
+        if (epoch > activePoseEpoch) {
+            activePoseEpoch = epoch;
+            hasAccepted = false;
+            lastSequence = 0;
+            latest = RemoteOwnerStateFrame{};
+        }
+    }
+
+    bool push(RemoteOwnerStateFrame frame, sdk::SimTimeUs receiveNetTimeUs) {
+        std::lock_guard lock(mutex);
+        if (frame.poseEpoch < activePoseEpoch) return false;
+        if (hasAccepted && frame.poseEpoch == latest.poseEpoch &&
+            static_cast<std::int32_t>(frame.sequence - lastSequence) <= 0) {
+            return false;
+        }
+        hasAccepted = true;
+        lastSequence = frame.sequence;
+        lastReceiveNetUs = receiveNetTimeUs;
+        latest = std::move(frame);
+        return true;
+    }
+
+    std::uint32_t lastSeq() const {
+        std::lock_guard lock(mutex);
+        return hasAccepted ? lastSequence : 0;
+    }
+
+    void reset() {
+        std::lock_guard lock(mutex);
+        hasAccepted = false;
+        lastSequence = 0;
+        lastReceiveNetUs = 0;
+        latest = RemoteOwnerStateFrame{};
+    }
+};
+
 struct MatchWorld::RobotSlot {
     RobotId id;
     std::string displayName;
@@ -41,6 +88,7 @@ struct MatchWorld::RobotSlot {
 
     std::unique_ptr<runtime::RobotSimulation> sim;
     std::unique_ptr<IActuatorSource> actuatorSource;
+    ProxyBuffer proxyBuffer;
 
     RobotActuatorOutput actuatorOut;
     bool hasOwnerKinematics = false;
@@ -55,15 +103,13 @@ MatchWorld::MatchWorld(MatchWorldParts& parts)
       mechanismFactory_(parts.mechanisms),
       drivetrains_(parts.drivetrains),
       tireModels_(parts.tireModels),
-      chassisBuilder_(std::move(parts.chassisBuilder)),
-      couplingFactory_(std::move(parts.couplingFactory)),
       baselineCurrentA_(parts.baselineCurrentA),
+      proxyHoldTimeoutUs_(parts.proxyHoldTimeoutUs),
+      replicaMode_(parts.replicaMode),
       clock_(parts.stepUs),
       rng_(parts.seed),
       seed_(parts.seed),
-      fallbackHub_(logger_) {
-    if (!chassisBuilder_) chassisBuilder_ = runtime::buildReferenceChassis;
-}
+      fallbackHub_(logger_) {}
 
 MatchWorld::~MatchWorld() {
     // Destroy game state and robots before field & world (box3d requires bodies destroyed before world).
@@ -239,11 +285,11 @@ Result<RobotId> MatchWorld::addRobot(RobotSpawnSpec spec) {
     simParts.sounds = sounds_;
     simParts.robotDirectory = this;
     simParts.gameState = gameState_.get();
-    simParts.chassisBuilder = chassisBuilder_;
-    if (!slot->isProxy && couplingFactory_) simParts.coupling = couplingFactory_();
     simParts.aprilTagLayout = module_ != nullptr ? module_->aprilTagLayout() : AprilTagLayout{};
     simParts.baselineCurrentA = baselineCurrentA_;
     simParts.isProxy = slot->isProxy;
+
+    slot->proxyBuffer.setPoseEpoch(poseEpoch_);
 
     auto builtSim = runtime::RobotSimulation::build(std::move(simParts));
     if (!builtSim) return builtSim.error();
@@ -450,36 +496,34 @@ void MatchWorld::stepRobotPrePhysics(RobotSlot& r, double dt) {
     // 1. Proxy robot path (drivetrain-free dynamic body tracked smoothly from remote owner state)
     if (r.isProxy) {
         r.hasOwnerKinematics = false;
-        if (r.actuatorSource) {
-            const RobotActuationContext actCtx{r.sim->config(),      r.sim->driverStation(),
-                                               world_->pose(r.sim->chassisBody()),
-                                               nullptr,              &r.sim->mechanisms(),
-                                               dt,                   clock_.simTimeUs(),
-                                               currentNetTimeUs_,    r.connected};
-            r.actuatorOut.wheelCommands.clear();
-            r.actuatorOut.slotVoltages.clear();
-            r.actuatorOut.hasOwnerState = false;
-            r.actuatorOut.wheelSteerRad.clear();
-            r.actuatorOut.wheelSpinRad.clear();
-            r.actuatorOut.mechanismStates.clear();
-            r.actuatorOut.neutral = false;
-            r.actuatorSource->produce(actCtx, r.actuatorOut);
-
+        if (!replicaMode_) {
             const auto& ds = r.sim->driverStation();
-            if (!r.actuatorOut.neutral && r.actuatorOut.hasOwnerState && r.connected && ds.enabled && !ds.eStop) {
-                Pose3 clampedPose = r.actuatorOut.ownerPose;
-                Vec3 clampedLinVel = r.actuatorOut.ownerLinearVelocity;
-                Vec3 clampedAngVel = r.actuatorOut.ownerAngularVelocity;
+            bool hasFreshFrame = false;
+            RemoteOwnerStateFrame frame;
+            SimTimeUs receiveNetUs = 0;
+            if (r.connected && ds.enabled && !ds.eStop) {
+                std::lock_guard lock(r.proxyBuffer.mutex);
+                if (r.proxyBuffer.hasAccepted &&
+                    (currentNetTimeUs_ - r.proxyBuffer.lastReceiveNetUs) <= proxyHoldTimeoutUs_) {
+                    hasFreshFrame = true;
+                    frame = r.proxyBuffer.latest;
+                    receiveNetUs = r.proxyBuffer.lastReceiveNetUs;
+                }
+            }
+            if (hasFreshFrame) {
+                Pose3 clampedPose = frame.pose;
+                Vec3 clampedLinVel = frame.linearVelocity;
+                Vec3 clampedAngVel = frame.angularVelocity;
                 clampOwnerKinematics(clampedPose, clampedLinVel, clampedAngVel);
 
                 r.hasOwnerKinematics = true;
                 r.ownerPose = clampedPose;
                 r.ownerLinearVelocity = clampedLinVel;
-                r.ownerActionNetTimeUs = r.actuatorOut.ownerActionNetTimeUs;
-                if (!r.actuatorOut.wheelSteerRad.empty() || !r.actuatorOut.wheelSpinRad.empty()) {
-                    r.sim->applyReplicatedWheelAngles(r.actuatorOut.wheelSteerRad, r.actuatorOut.wheelSpinRad);
+                r.ownerActionNetTimeUs = frame.clientNetTimeUs > 0 ? frame.clientNetTimeUs : receiveNetUs;
+                if (!frame.wheelSteerRad.empty() || !frame.wheelSpinRad.empty()) {
+                    r.sim->applyReplicatedWheelAngles(frame.wheelSteerRad, frame.wheelSpinRad);
                 }
-                for (const ReplicatedMechanismAxis& rm : r.actuatorOut.mechanismStates) {
+                for (const ReplicatedMechanismAxis& rm : frame.mechanismStates) {
                     (void)r.sim->applyReplicatedMechanismAxis(rm.id, rm.position, rm.velocity, rm.voltageV);
                 }
                 driveProxyTowardTarget(r.id, clampedPose, clampedLinVel, clampedAngVel, /*allowFarSnap=*/false);
@@ -504,10 +548,6 @@ void MatchWorld::stepRobotPrePhysics(RobotSlot& r, double dt) {
                                            currentNetTimeUs_,    r.connected};
         r.actuatorOut.wheelCommands.clear();
         r.actuatorOut.slotVoltages.clear();
-        r.actuatorOut.hasOwnerState = false;
-        r.actuatorOut.wheelSteerRad.clear();
-        r.actuatorOut.wheelSpinRad.clear();
-        r.actuatorOut.mechanismStates.clear();
         r.actuatorOut.neutral = false;
         r.actuatorSource->produce(actCtx, r.actuatorOut);
         r.sim->hub().clearDirectSlotVoltages();
@@ -638,9 +678,32 @@ void MatchWorld::reset() {
         r->sim->reset(spawnPoseFor(*r));
         r->hasOwnerKinematics = false;
         if (r->actuatorSource) r->actuatorSource->reset();
+        r->proxyBuffer.reset();
     }
     syncViewsKinematics();
     if (gameState_) gameState_->reset(*worldCtx_);
+}
+
+bool MatchWorld::pushRemoteOwnerState(RobotId id, RemoteOwnerStateFrame frame, SimTimeUs receiveNetTimeUs) {
+    RobotSlot* r = findSlot(id);
+    if (!r || !r->isProxy) return false;
+    return r->proxyBuffer.push(std::move(frame), receiveNetTimeUs);
+}
+
+std::uint32_t MatchWorld::lastRemoteOwnerSequence(RobotId id) const {
+    const RobotSlot* r = findSlot(id);
+    return r ? r->proxyBuffer.lastSeq() : 0;
+}
+
+std::uint32_t MatchWorld::advancePoseEpoch() {
+    setPoseEpoch(poseEpoch_ + 1u);
+    return poseEpoch_;
+}
+
+void MatchWorld::setPoseEpoch(std::uint32_t epoch) {
+    if (epoch <= poseEpoch_) return;
+    poseEpoch_ = epoch;
+    for (auto& r : slots_) r->proxyBuffer.setPoseEpoch(poseEpoch_);
 }
 
 std::vector<ReplicatedEntityGroupDesc> MatchWorld::replicatedEntityGroups() const {

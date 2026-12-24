@@ -49,7 +49,7 @@ SimDeviceRule base(std::string name, const char* family, const char* type, Capab
 SimDeviceRule talonFxLike(const char* ruleName, const char* type, const char* model) {
     const CapabilitySet caps = Capability::MotorOutput | Capability::RotorFeedback | Capability::PositionSensor |
                                Capability::VelocitySensor | Capability::LimitInputs | Capability::SupplyVoltage;
-    const std::string deviceModel = std::string(model) + R"( \(v6\)\[(\d+)\])";
+    const std::string deviceModel = std::string(model) + R"( \(v6\)\[(?:[^\]]+\]\[)?(\d+)\])";
     // Phoenix C++ inserts a space after CANMotor:, unlike Java and the sensor children.
     SimDeviceRule r = base(ruleName, kFamilyPhoenix6, type, caps,
                            "(?:CANMotor: ?|CANEncoder:|CANDIO:)" + deviceModel +
@@ -79,7 +79,7 @@ SimDeviceRule talonFxLike(const char* ruleName, const char* type, const char* mo
 SimDeviceRule canCoderRule() {
     const CapabilitySet caps = Capability::PositionSensor | Capability::VelocitySensor | Capability::SupplyVoltage;
     SimDeviceRule r = base("ctre.cancoder", kFamilyPhoenix6, kTypeCanCoder, caps,
-                           R"(CANEncoder:CANcoder \(v6\)\[(\d+)\])", 0);
+                           R"(CANEncoder:CANcoder \(v6\)\[(?:[^\]]+\]\[)?(\d+)\])", 0);
     namespace sg = sdk::signal;
     r.bindings = {
         binding("", "supplyVoltage", sg::kSupplyVoltage, "V"),
@@ -93,7 +93,7 @@ SimDeviceRule canCoderRule() {
 SimDeviceRule pigeon2Rule() {
     const CapabilitySet caps = Capability::Imu | Capability::SupplyVoltage;
     SimDeviceRule r = base("ctre.pigeon2", kFamilyPhoenix6, kTypePigeon2, caps,
-                           R"(CANGyro:Pigeon 2 \(v6\)\[(\d+)\](?:/(Accel))?)", 2);
+                           R"(CANGyro:Pigeon 2 \(v6\)\[(?:[^\]]+\]\[)?(\d+)\](?:/(Accel))?)", 2);
     namespace sg = sdk::signal;
     r.bindings = {
         binding("", "supplyVoltage", sg::kSupplyVoltage, "V"),
@@ -113,7 +113,7 @@ SimDeviceRule pigeon2Rule() {
 
 SimDeviceRule canDleRule() {
     SimDeviceRule r = base("ctre.candle", kFamilyPhoenix6, kTypeCanDle, Capability::Led | Capability::SupplyVoltage,
-                           R"(CAN:CANdle \(v6\)\[(\d+)\])", 0);
+                           R"(CAN:CANdle \(v6\)\[(?:[^\]]+\]\[)?(\d+)\])", 0);
     namespace sg = sdk::signal;
     r.bindings = {
         binding("", "supplyVoltage", sg::kSupplyVoltage, "V"),
@@ -127,7 +127,7 @@ SimDeviceRule canDleRule() {
 
 SimDeviceRule canRangeRule() {
     SimDeviceRule r = base("ctre.canrange", kFamilyPhoenix6, kTypeCanRange, Capability::Distance | Capability::SupplyVoltage,
-                           R"(CAN:CANrange \(v6\)\[(\d+)\])", 0);
+                           R"(CAN:CANrange \(v6\)\[(?:[^\]]+\]\[)?(\d+)\])", 0);
     namespace sg = sdk::signal;
     r.bindings = {
         binding("", "supplyVoltage", sg::kSupplyVoltage, "V"),
@@ -142,7 +142,7 @@ SimDeviceRule canDiRule() {
     const CapabilitySet caps =
         Capability::DigitalInput | Capability::PositionSensor | Capability::VelocitySensor | Capability::SupplyVoltage;
     SimDeviceRule r = base("ctre.candi", kFamilyPhoenix6, kTypeCanDi, caps,
-                           R"((?:CAN|CANDutyCycle|CANEncoder|CANDIO):CANdi \(v6\)\[(\d+)\](?:/(PWM1|PWM2|Quadrature|S1|S2))?)", 2);
+                           R"((?:CAN|CANDutyCycle|CANEncoder|CANDIO):CANdi \(v6\)\[(?:[^\]]+\]\[)?(\d+)\](?:/(PWM1|PWM2|Quadrature|S1|S2))?)", 2);
     namespace sg = sdk::signal;
     r.bindings = {
         binding("", "supplyVoltage", sg::kSupplyVoltage, "V"),

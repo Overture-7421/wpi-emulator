@@ -7,9 +7,9 @@
 
 class Robot final : public wpi::TimedRobot {
 public:
-    void TeleopInit() override { std::cout << "SEASON_SAMPLE teleop" << std::endl; }
+    void TeleopStart() override { std::cout << "SEASON_SAMPLE teleop" << std::endl; }
     void TeleopPeriodic() override { motor_.SetThrottle(limit_.Get() ? 0.25 : 0.5); }
-    void DisabledInit() override { motor_.StopMotor(); }
+    void DisabledStart() override { motor_.StopMotor(); }
 
 private:
     wpi::PWMSparkMax motor_{0};

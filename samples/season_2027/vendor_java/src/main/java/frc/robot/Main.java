@@ -56,7 +56,7 @@ public final class Main {
         }
 
         @Override
-        public void teleopInit() {
+        public void teleopStart() {
             System.out.println("CTRE27_TELEOP");
         }
 
@@ -82,7 +82,7 @@ public final class Main {
         }
 
         @Override
-        public void disabledInit() {
+        public void disabledStart() {
             motor.stopMotor();
             System.out.println("CTRE27_DISABLED");
         }

@@ -8,7 +8,7 @@
 #include "wpi/hal/PWM.h"
 #include "wpi/hal/SimDevice.h"
 #include "wpi/hal/simulation/AddressableLEDData.h"
-#include "wpi/hal/simulation/EncoderData.h"
+#include "wpi/hal/simulation/QuadratureEncoderData.h"
 #include "wpiemu/bridges/hal/hal_sim_binding.h"
 
 using namespace wpiemu;
@@ -51,11 +51,11 @@ TEST_CASE("2027 HAL: capabilities, PWM throttle, encoder rate and IMU preserve u
     HAL_FreePWMPort(pwm);
     HAL_FreeSimDevice(device);
 
-    HALSIM_SetEncoderDistancePerPulse(0, 0.02);
+    HALSIM_SetQuadratureEncoderDistancePerPulse(0, 0.02);
     api->encoder().setPeriod(0, -0.01);
-    CHECK(HALSIM_GetEncoderRate(0) == doctest::Approx(-2.0));
+    CHECK(HALSIM_GetQuadratureEncoderRate(0) == doctest::Approx(-2.0));
     api->encoder().setPeriod(0, std::numeric_limits<double>::infinity());
-    CHECK(HALSIM_GetEncoderRate(0) == 0.0);
+    CHECK(HALSIM_GetQuadratureEncoderRate(0) == 0.0);
     REQUIRE(api->imu() != nullptr);
     api->imu()->setAcceleration(1.0, 2.0, 9.81);
     api->imu()->setAngles(0.1, 0.2, 0.3);
@@ -79,9 +79,11 @@ TEST_CASE("2027 HAL: CAN-FD callback preserves the observed bus and final payloa
     REQUIRE(subscription);
     HAL_CANMessage message{};
     message.dataSize = 64;
+    message.flags = HAL_CAN_FD_DATALENGTH;
     for (int i = 0; i < 64; ++i) message.data[i] = static_cast<std::uint8_t>(i);
     std::int32_t status = 0;
     HAL_CAN_SendMessage(2, 0x0205000c, &message, 20, &status);
+    CHECK(status == 0);
     REQUIRE(listener.frames.size() == 1);
     CHECK(listener.frames[0].busId == 2);
     CHECK(listener.frames[0].arbitrationId == 0x0205000c);

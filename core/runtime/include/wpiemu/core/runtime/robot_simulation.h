@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include "wpiemu/core/physics/chassis_builder.h"
+#include "wpiemu/core/physics/chassis_coupling.h"
 #include "wpiemu/core/runtime/device_hub.h"
 #include "wpiemu/core/runtime/sensor_system.h"
 #include "wpiemu/core/runtime/sim_clock.h"
@@ -29,41 +31,11 @@
 
 namespace wpiemu::core::runtime {
 
-// The runtime-side half of IMechanismPhysicsCoupling (ARCHITECTURE 4.2): `service()` is what mechanisms see via
-// SimContext::coupling(); the runtime calls beforeStep/afterStep around IPhysicsWorld::step. The physics
-// module owns the real implementation; tests adapt sdk::testing::FakeMechanismPhysicsCoupling.
-class ICouplingDriver {
-    WPIEMU_INTERFACE(ICouplingDriver)
-public:
-    // Called once right after the chassis body exists (before any mechanism is built).
-    virtual void bind(sdk::IPhysicsWorld& world, sdk::BodyId chassis, const sdk::MassProperties& baseMass) = 0;
-    // Called once after the drivetrain was created (null when the config has no wheels): lets an implementation keep it
-    // informed about the composed chassis mass.
-    virtual void attachDrivetrain(sdk::IDrivetrain* /*drivetrain*/) {}
-    // What mechanisms see through SimContext::coupling(); valid from bind() on, for the lifetime of the driver.
-    virtual sdk::IMechanismPhysicsCoupling& service() = 0;
-    // Compose payloads into the chassis mass (base = chassis alone), apply submitted wrenches, (re)create constraints.
-    virtual void beforeStep(sdk::IPhysicsWorld& world, sdk::BodyId chassis, const sdk::MassProperties& baseMass) = 0;
-    // The step completed: constraint loads become readable, one-step wrenches are dropped.
-    virtual void afterStep() = 0;
-    // Session reset: drop every constraint and payload.
-    virtual void reset() = 0;
-};
-
 struct ChassisInfo {
     sdk::BodyId body;
     sdk::MassProperties baseMass;   // chassis alone, before payload composition
     sdk::Pose3 spawnPose;           // where reset() puts the chassis
 };
-
-using ChassisBuilder =
-    std::function<sdk::Result<ChassisInfo>(sdk::IPhysicsWorld&, const sdk::ChassisSpec&, const sdk::DrivetrainSpec&)>;
-
-// Reference builder used when none is injected (docs/reference/physics.md chassis model): one dynamic body whose origin is the COM, a
-// hull box, collidable primitives, one frictionless pad sphere per wheel, explicit mass properties.
-// WheelSpec::positionM.z is the hub height above the floor (<= 0 means one radius).
-sdk::Result<ChassisInfo> buildReferenceChassis(sdk::IPhysicsWorld& world, const sdk::ChassisSpec& chassis,
-                                               const sdk::DrivetrainSpec& drivetrain);
 
 struct RobotSimulationParts {
     std::shared_ptr<sdk::RobotConfig> config;           // required; mechanism property defaults are applied in-place
@@ -77,8 +49,7 @@ struct RobotSimulationParts {
     sdk::ISoundCueSink* sounds = nullptr;
     sdk::IRobotDirectory* robotDirectory = nullptr;     // non-null inside MatchWorld
     sdk::IGameState* gameState = nullptr;               // optional; may also be bound later via bindGameState()
-    ChassisBuilder chassisBuilder;                      // empty => buildReferenceChassis
-    std::unique_ptr<ICouplingDriver> coupling;          // ignored when isProxy == true
+    physics::ChassisPlacement initialPlacement;         // spawn XY + yaw on the floor
     sdk::AprilTagLayout aprilTagLayout;
     double baselineCurrentA = 2.0;
     bool isProxy = false;                               // true => remote robot proxy (no drivetrain/plant/sensor stepping)
@@ -181,7 +152,7 @@ private:
 
     // construction order == reverse destruction order
     ChassisInfo chassis_;
-    std::unique_ptr<ICouplingDriver> coupling_;
+    std::unique_ptr<physics::ChassisPhysicsCoupling> coupling_;
     std::unique_ptr<sdk::ITireModel> tire_;
     std::unique_ptr<sdk::IDrivetrain> drivetrain_;
     std::vector<std::unique_ptr<sdk::IMechanism>> mechanismInstances_;
