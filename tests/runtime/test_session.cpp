@@ -761,7 +761,7 @@ TEST_CASE("session: real physics coupling is active on every session and reset d
         void tick(SimContext&, double) override {
             if (apply && coupling != nullptr) {
                 coupling->applyWrench(Vec3{}, Wrench{Vec3{100.f, 0.f, 0.f}, Vec3{}});
-                if (withPayload) coupling->setPayload("probe", PayloadMass{10.f, Vec3{0.f, 0.f, 0.2f}});
+                if (withPayload) coupling->setPayload("probe", PayloadMass{10.f, Vec3{0.f, 0.f, 0.2f}, {}});
             }
         }
         void reset() override {
