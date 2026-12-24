@@ -118,16 +118,35 @@ private:
 
 }  // namespace
 
+class SimEncoder final : public IEncoderHal {
+public:
+    int channelCount() const override { return HAL_GetNumEncoders(); }
+    bool initialized(int i) const override { return inRange(i, channelCount()) && HALSIM_GetEncoderInitialized(i); }
+    int digitalChannelA(int i) const override { return inRange(i, channelCount()) ? HALSIM_GetEncoderDigitalChannelA(i) : -1; }
+    int digitalChannelB(int i) const override { return inRange(i, channelCount()) ? HALSIM_GetEncoderDigitalChannelB(i) : -1; }
+    double distancePerPulse(int i) const override { return inRange(i, channelCount()) ? HALSIM_GetEncoderDistancePerPulse(i) : 0.0; }
+    bool reverseDirection(int i) const override { return inRange(i, channelCount()) && HALSIM_GetEncoderReverseDirection(i); }
+    int count(int i) const override { return inRange(i, channelCount()) ? HALSIM_GetEncoderCount(i) : 0; }
+    void setCount(int i, int c) override {
+        if (inRange(i, channelCount())) HALSIM_SetEncoderCount(i, c);
+    }
+    void setPeriod(int i, double p) override {
+        if (inRange(i, channelCount())) HALSIM_SetEncoderPeriod(i, p);
+    }
+    void setDirection(int i, bool positive) override {
+        if (inRange(i, channelCount())) HALSIM_SetEncoderDirection(i, positive);
+    }
+};
+
 std::unique_ptr<IPwmHal> makePwm() { return std::make_unique<SimPwm>(); }
 std::unique_ptr<IAddressableLedHal> makeAddressableLed() { return std::make_unique<SimAddressableLed>(); }
 std::unique_ptr<IRoboRioHal> makeRoboRio() { return std::make_unique<SimRoboRio>(); }
 std::unique_ptr<ICanHal> makeCan() { return std::make_unique<SimCan>(); }
+std::unique_ptr<IEncoderHal> makeEncoder() { return std::make_unique<SimEncoder>(); }
 std::unique_ptr<IAnalogOutHal> makeAnalogOut() { return std::make_unique<SimAnalogOut>(); }
 std::unique_ptr<IRelayHal> makeRelay() { return std::make_unique<SimRelay>(); }
 std::unique_ptr<IAccelerometerHal> makeAccelerometer() { return std::make_unique<SimAccelerometer>(); }
 std::unique_ptr<IImuHal> makeImu() { return nullptr; }
-
-void setEncoderPeriod(int encoder, double periodS) { HALSIM_SetEncoderPeriod(encoder, periodS); }
 int dutyCycleDigitalChannel(int dutyCycle) { return HALSIM_GetDutyCycleDigitalChannel(dutyCycle); }
 bool revPhClosedLoopEnabled(int module) {
     return HALSIM_GetREVPHCompressorConfigType(module) != HAL_REVPHCompressorConfigType_kDisabled;

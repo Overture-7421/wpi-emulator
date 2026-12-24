@@ -35,27 +35,6 @@ public:
     }
 };
 
-class SimEncoder final : public IEncoderHal {
-public:
-    int channelCount() const override { return HAL_GetNumEncoders(); }
-    bool initialized(int i) const override { return in(i, channelCount()) && HALSIM_GetEncoderInitialized(i); }
-    int digitalChannelA(int i) const override { return in(i, channelCount()) ? HALSIM_GetEncoderDigitalChannelA(i) : -1; }
-    int digitalChannelB(int i) const override { return in(i, channelCount()) ? HALSIM_GetEncoderDigitalChannelB(i) : -1; }
-    double distancePerPulse(int i) const override { return in(i, channelCount()) ? HALSIM_GetEncoderDistancePerPulse(i) : 0.0; }
-    bool reverseDirection(int i) const override { return in(i, channelCount()) && HALSIM_GetEncoderReverseDirection(i); }
-    int count(int i) const override { return in(i, channelCount()) ? HALSIM_GetEncoderCount(i) : 0; }
-    void setCount(int i, int c) override {
-        if (in(i, channelCount())) HALSIM_SetEncoderCount(i, c);
-    }
-    void setPeriod(int i, double p) override {
-        if (!in(i, channelCount())) return;
-        abi::setEncoderPeriod(i, p);
-    }
-    void setDirection(int i, bool positive) override {
-        if (in(i, channelCount())) HALSIM_SetEncoderDirection(i, positive);
-    }
-};
-
 class SimDutyCycle final : public IDutyCycleHal {
 public:
     int channelCount() const override { return HAL_GetNumDutyCycles(); }
@@ -143,7 +122,7 @@ public:
     IDioHal& dio() override { return dio_; }
     IAnalogInHal& analogIn() override { return analogIn_; }
     IAnalogOutHal* analogOut() override { return analogOut_.get(); }
-    IEncoderHal& encoder() override { return encoder_; }
+    IEncoderHal& encoder() override { return *encoder_; }
     IDutyCycleHal& dutyCycle() override { return dutyCycle_; }
     IRelayHal* relay() override { return relay_.get(); }
     IPneumaticsHal& ctrePcm() override { return pcm_; }
@@ -164,7 +143,7 @@ private:
     std::unique_ptr<IRelayHal> relay_ = abi::makeRelay();
     std::unique_ptr<IAccelerometerHal> accelerometer_ = abi::makeAccelerometer();
     std::unique_ptr<IImuHal> imu_ = abi::makeImu();
-    SimEncoder encoder_;
+    std::unique_ptr<IEncoderHal> encoder_ = abi::makeEncoder();
     SimDutyCycle dutyCycle_;
     SimCtrePcm pcm_;
     SimRevPh ph_;

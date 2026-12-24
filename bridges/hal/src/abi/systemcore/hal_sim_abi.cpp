@@ -73,11 +73,11 @@ private:
 class SimRoboRio final : public IRoboRioHal {
 public:
     bool hasInputCurrent() const override { return false; }
-    double vInVoltage() const override { return HALSIM_GetRoboRioVInVoltage(); }
-    void setVInVoltage(double v) override { HALSIM_SetRoboRioVInVoltage(v); }
+    double vInVoltage() const override { return HALSIM_GetSystemcoreVInVoltage(); }
+    void setVInVoltage(double v) override { HALSIM_SetSystemcoreVInVoltage(v); }
     double vInCurrent() const override { throw std::logic_error("this WPILib generation has no controller input current"); }
     void setVInCurrent(double) override { throw std::logic_error("this WPILib generation has no controller input current"); }
-    double brownoutVoltage() const override { return HALSIM_GetRoboRioBrownoutVoltage(); }
+    double brownoutVoltage() const override { return HALSIM_GetSystemcoreBrownoutVoltage(); }
 };
 
 class SimImu final : public IImuHal {
@@ -136,18 +136,49 @@ private:
 
 }  // namespace
 
+class SimEncoder final : public IEncoderHal {
+public:
+    int channelCount() const override { return HAL_GetNumQuadratureEncoders(); }
+    bool initialized(int i) const override {
+        return inRange(i, channelCount()) && HALSIM_GetQuadratureEncoderInitialized(i);
+    }
+    int digitalChannelA(int i) const override {
+        return inRange(i, channelCount()) ? HALSIM_GetQuadratureEncoderDigitalChannelA(i) : -1;
+    }
+    int digitalChannelB(int i) const override {
+        return inRange(i, channelCount()) ? HALSIM_GetQuadratureEncoderDigitalChannelB(i) : -1;
+    }
+    double distancePerPulse(int i) const override {
+        return inRange(i, channelCount()) ? HALSIM_GetQuadratureEncoderDistancePerPulse(i) : 0.0;
+    }
+    bool reverseDirection(int i) const override {
+        return inRange(i, channelCount()) && HALSIM_GetQuadratureEncoderReverseDirection(i);
+    }
+    int count(int i) const override {
+        return inRange(i, channelCount()) ? HALSIM_GetQuadratureEncoderCount(i) : 0;
+    }
+    void setCount(int i, int c) override {
+        if (inRange(i, channelCount())) HALSIM_SetQuadratureEncoderCount(i, c);
+    }
+    void setPeriod(int i, double p) override {
+        if (!inRange(i, channelCount())) return;
+        HALSIM_SetQuadratureEncoderRate(
+            i, std::isfinite(p) && p != 0.0 ? HALSIM_GetQuadratureEncoderDistancePerPulse(i) / p : 0.0);
+    }
+    void setDirection(int i, bool positive) override {
+        if (inRange(i, channelCount())) HALSIM_SetQuadratureEncoderDirection(i, positive);
+    }
+};
+
 std::unique_ptr<IPwmHal> makePwm() { return std::make_unique<SimPwm>(); }
 std::unique_ptr<IAddressableLedHal> makeAddressableLed() { return std::make_unique<SimAddressableLed>(); }
 std::unique_ptr<IRoboRioHal> makeRoboRio() { return std::make_unique<SimRoboRio>(); }
 std::unique_ptr<ICanHal> makeCan() { return std::make_unique<SimCan>(); }
+std::unique_ptr<IEncoderHal> makeEncoder() { return std::make_unique<SimEncoder>(); }
 std::unique_ptr<IAnalogOutHal> makeAnalogOut() { return nullptr; }
 std::unique_ptr<IRelayHal> makeRelay() { return nullptr; }
 std::unique_ptr<IAccelerometerHal> makeAccelerometer() { return nullptr; }
 std::unique_ptr<IImuHal> makeImu() { return std::make_unique<SimImu>(); }
-
-void setEncoderPeriod(int encoder, double periodS) {
-    HALSIM_SetEncoderRate(encoder, std::isfinite(periodS) && periodS != 0.0 ? HALSIM_GetEncoderDistancePerPulse(encoder) / periodS : 0.0);
-}
 int dutyCycleDigitalChannel(int dutyCycle) { return dutyCycle; }
 bool revPhClosedLoopEnabled(int module) {
     return HALSIM_GetREVPHCompressorConfigType(module) != HAL_REVPH_COMPRESSOR_CONFIG_DISABLED;

@@ -17,7 +17,7 @@ public final class Main {
         private final DigitalInput limit = new DigitalInput(1);
 
         @Override
-        public void teleopInit() {
+        public void teleopStart() {
             System.out.println("SEASON_SAMPLE teleop");
         }
 
@@ -27,7 +27,7 @@ public final class Main {
         }
 
         @Override
-        public void disabledInit() {
+        public void disabledStart() {
             motor.stopMotor();
         }
     }

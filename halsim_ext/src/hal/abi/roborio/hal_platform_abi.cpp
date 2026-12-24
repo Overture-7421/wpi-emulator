@@ -71,8 +71,10 @@ void setJoystick(int index, const proto::JoystickState& j) {
     HALSIM_SetJoystickButtons(index, &buttons);
 }
 
+void setBatteryVoltage(double volts) { HALSIM_SetRoboRioVInVoltage(volts); }
 void setBatteryCurrent(double amps) { HALSIM_SetRoboRioVInCurrent(amps); }
 
+std::int32_t encoderChannelCount() { return HAL_GetNumEncoders(); }
 std::vector<std::pair<std::string, std::int32_t>> extraPortCounts() {
     return {{"analog_out", HAL_GetNumAnalogOutputs()}, {"relay", HAL_GetNumRelayHeaders()}};
 }

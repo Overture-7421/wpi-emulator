@@ -203,8 +203,10 @@ void setJoystick(int index, const proto::JoystickState& j) {
     HALSIM_SetJoystickButtons(index, &buttons);
 }
 
+void setBatteryVoltage(double volts) { HALSIM_SetSystemcoreVInVoltage(volts); }
 void setBatteryCurrent(double) {}   // the controller has no HAL input-current channel
 
+std::int32_t encoderChannelCount() { return HAL_GetNumQuadratureEncoders(); }
 std::vector<std::pair<std::string, std::int32_t>> extraPortCounts() {
     return {{"can_bus", HAL_GetNumCanBuses()}, {"smart_io", HAL_GetNumSmartIo()}};
 }
