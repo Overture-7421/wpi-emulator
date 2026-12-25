@@ -236,6 +236,9 @@ std::vector<SimDeviceRule> phoenix5Rules(const Phoenix5Options& options) {
 
 GuardOptions phoenix6GuardOptions() {
     GuardOptions g;
+    // Phoenix 6 SimPeriodicBefore mirrors velocity through fixed-point CAN resolution (1/1024 rps on TalonFX,
+    // 1/512 rps on CANcoder), so allow that read-back rounding without loosening write-coalescing absTolerance.
+    g.readbackAbsTolerance = 2.5e-3;
     const std::string anyV6 = R"(CAN\w*:[^/]+ \(v6\)\[(?:[^\]]+\]\[)?\d+\](?:/.+)?)";
     g.guarded.push_back({anyV6, "rawYawInput", true});
     g.guarded.push_back({anyV6, "rawPositionInput", false});

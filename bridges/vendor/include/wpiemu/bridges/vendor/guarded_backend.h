@@ -37,9 +37,10 @@ struct GuardedValueSpec {
 
 struct GuardOptions {
     std::vector<GuardedValueSpec> guarded;
-    double absTolerance = 1e-4;        // read-back equality: |a-b| <= abs + rel*|a|
+    double absTolerance = 1e-4;          // write-coalescing equality: |a-b| <= abs + rel*|a|
+    double readbackAbsTolerance = 0.0;   // wider read-back floor for fixed-point vendor mirrors (0 => absTolerance)
     double relTolerance = 1e-6;
-    int foreignWriteThreshold = 5;     // consecutive mismatching read-backs before a foreign writer is reported
+    int foreignWriteThreshold = 5;       // consecutive mismatching read-backs before a foreign writer is reported
 };
 
 struct InputDisturbance {

@@ -293,3 +293,65 @@ TEST_CASE("vendor guard: matches Phoenix 27 CANivore SimDevice names and unwraps
     CHECK(guarded.reassertAfterMirror() == 1);
     CHECK(inner.getValue(rawPos) == doctest::Approx(1.0));
 }
+
+TEST_CASE("vendor guard: Phoenix 6 fixed-point velocity mirror rounding does not warn") {
+    FakeSimBackend inner;
+    wpiemu::sdk::testing::CapturingLogger log;
+    GuardedSimDeviceBackend guarded(inner, wpiemu::bridges::vendor::ctre::phoenix6GuardOptions());
+    guarded.setLogger(&log);
+    const SimDeviceHandle rotor = inner.addDevice(
+        "CANEncoder:Talon FX (v6)[rio][23]/Rotor Sensor",
+        {{"position", kOut}, {"rawPositionInput", kIn}, {"velocity", kIn}, {"acceleration", kIn}});
+    const SimDeviceHandle cancoder = inner.addDevice(
+        "CANEncoder:CANcoder (v6)[OverCANivore][12]",
+        {{"supplyVoltage", kIn, SignalType::Double, 12.0},
+         {"position", kOut},
+         {"rawPositionInput", kIn},
+         {"velocity", kIn}});
+
+    std::vector<SimDeviceInfo> devices;
+    guarded.listDevices(devices);
+    for (const auto& d : devices) {
+        std::vector<SimValueInfo> values;
+        guarded.listValues(d.handle, values);
+    }
+    const SimValueHandle rotorVel = inner.handle(rotor, "velocity");
+    const SimValueHandle ccVel = inner.handle(cancoder, "velocity");
+    const SimValueHandle ccRawPos = inner.handle(cancoder, "rawPositionInput");
+
+    // 1/1024 rps TalonFX rounding (12155/1024 = 11.8701171875) and CANcoder near-zero quantization.
+    for (int tick = 0; tick < 20; ++tick) {
+        guarded.beginWrites();
+        guarded.setValue(rotorVel, 11.869716);
+        guarded.setValue(ccVel, 0.000607);
+        guarded.endWrites();
+        inner.poke(rotor, "velocity", 11.870117);
+        inner.poke(cancoder, "velocity", 0.0);
+    }
+    CHECK(guarded.disturbances().empty());
+    CHECK(log.count(wpiemu::sdk::LogLevel::Warn) == 0);
+
+    // Sub-millirotation changes on rawPositionInput (> 1e-4, < 2.5e-3) must still be written.
+    guarded.beginWrites();
+    guarded.setValue(ccRawPos, 1.0000);
+    guarded.endWrites();
+    CHECK(inner.writesTo(cancoder, "rawPositionInput") == 1);
+    guarded.beginWrites();
+    guarded.setValue(ccRawPos, 1.0005);
+    guarded.endWrites();
+    CHECK(inner.writesTo(cancoder, "rawPositionInput") == 2);
+    CHECK(inner.getValue(ccRawPos) == doctest::Approx(1.0005));
+
+    // A genuine competing writer on velocity must still trigger foreignWriter + Warn.
+    for (int tick = 0; tick < 8; ++tick) {
+        guarded.beginWrites();
+        guarded.setValue(rotorVel, 11.869716);
+        guarded.endWrites();
+        inner.poke(rotor, "velocity", 0.0);
+    }
+    const auto d = guarded.disturbances();
+    REQUIRE(d.size() == 1);
+    CHECK(d[0].value == "velocity");
+    CHECK(d[0].foreignWriter);
+    CHECK(log.count(wpiemu::sdk::LogLevel::Warn) == 1);
+}

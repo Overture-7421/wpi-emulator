@@ -66,7 +66,9 @@ bool GuardedSimDeviceBackend::readbackMatches(const Meta& meta, double readback,
         // Phoenix may mirror an equivalent wrapped yaw, including +180 for a written -180.
         readback -= 360.0 * std::round((readback - written) / 360.0);
     }
-    return close(readback, written);
+    const double absTol = std::max(options_.absTolerance, options_.readbackAbsTolerance);
+    return std::abs(readback - written) <=
+           absTol + options_.relTolerance * std::max(std::abs(readback), std::abs(written));
 }
 
 double GuardedSimDeviceBackend::unwrapped(State& s, const Guard& g, double incoming) const {
