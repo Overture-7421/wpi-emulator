@@ -248,3 +248,48 @@ TEST_CASE("vendor guard: robot setYaw is respected, wraps never leak into the in
         CHECK(visible == doctest::Approx(truth - zeroOffset).epsilon(1e-9));
     }
 }
+
+TEST_CASE("vendor guard: matches Phoenix 27 CANivore SimDevice names and unwraps yaw") {
+    FakeSimBackend inner;
+    GuardedSimDeviceBackend guarded(inner, wpiemu::bridges::vendor::ctre::phoenix6GuardOptions());
+    const SimDeviceHandle pigeon = inner.addDevice(
+        "CANGyro:Pigeon 2 (v6)[OverCANivore][13]",
+        {{"supplyVoltage", kIn, SignalType::Double, 12.0},
+         {"yaw", kOut},
+         {"rawYawInput", kIn},
+         {"pitch", kIn},
+         {"roll", kIn},
+         {"angularVelXProj", kIn},
+         {"angularVelYProj", kIn},
+         {"angularVelZProj", kIn}});
+    const SimDeviceHandle cancoder = inner.addDevice(
+        "CANEncoder:CANcoder (v6)[OverCANivore][12]",
+        {{"supplyVoltage", kIn, SignalType::Double, 12.0},
+         {"position", kOut},
+         {"rawPositionInput", kIn},
+         {"velocity", kIn}});
+
+    std::vector<SimDeviceInfo> devices;
+    guarded.listDevices(devices);
+    for (const auto& d : devices) {
+        std::vector<SimValueInfo> values;
+        guarded.listValues(d.handle, values);
+    }
+    const SimValueHandle rawYaw = inner.handle(pigeon, "rawYawInput");
+    const SimValueHandle rawPos = inner.handle(cancoder, "rawPositionInput");
+
+    guarded.beginWrites();
+    guarded.setValue(rawYaw, 170.0);
+    guarded.setValue(rawPos, 1.0);
+    guarded.endWrites();
+    CHECK(inner.getValue(rawYaw) == doctest::Approx(170.0));
+
+    guarded.beginWrites();
+    guarded.setValue(rawYaw, -170.0);
+    guarded.endWrites();
+    CHECK(inner.getValue(rawYaw) == doctest::Approx(190.0));
+
+    inner.poke(cancoder, "rawPositionInput", 361.0);
+    CHECK(guarded.reassertAfterMirror() == 1);
+    CHECK(inner.getValue(rawPos) == doctest::Approx(1.0));
+}

@@ -469,3 +469,34 @@ TEST_CASE("vendor rules: same id on different device types are different physica
     CHECK(rig.host.announced.size() == 3);
     CHECK(rig.host.idOf("talonfx", 5) != rig.host.idOf("cancoder", 5));
 }
+
+TEST_CASE("vendor rules: Phoenix 27 CANivore Pigeon 2 binds angularVel*Proj inputs") {
+    Rig rig(ctre::phoenix6Rules());
+    const SimDeviceHandle pig = rig.backend.addDevice(
+        "CANGyro:Pigeon 2 (v6)[OverCANivore][13]",
+        {{"supplyVoltage", kIn, SignalType::Double, 12.0},
+         {"yaw", kOut},
+         {"rawYawInput", kIn},
+         {"pitch", kIn},
+         {"roll", kIn},
+         {"angularVelXProj", kIn},
+         {"angularVelYProj", kIn},
+         {"angularVelZProj", kIn}});
+    rig.start();
+    rig.bridge->poll();
+    const DeviceId id = rig.host.idOf("pigeon2", 13);
+    REQUIRE(id.valid());
+    REQUIRE(rig.host.signalSpec(id, sg::kAngularVelX) != nullptr);
+    REQUIRE(rig.host.signalSpec(id, sg::kAngularVelY) != nullptr);
+    REQUIRE(rig.host.signalSpec(id, sg::kAngularVelZ) != nullptr);
+
+    std::vector<SignalSample> in{
+        {id, rig.host.signalIndex(id, sg::kAngularVelX), 0.5},
+        {id, rig.host.signalIndex(id, sg::kAngularVelY), -1.0},
+        {id, rig.host.signalIndex(id, sg::kAngularVelZ), 2.0},
+    };
+    rig.bridge->applyInputs(in);
+    CHECK(rig.backend.get(pig, "angularVelXProj") == doctest::Approx(0.5 * wpiemu::sdk::kRadToDeg));
+    CHECK(rig.backend.get(pig, "angularVelYProj") == doctest::Approx(-1.0 * wpiemu::sdk::kRadToDeg));
+    CHECK(rig.backend.get(pig, "angularVelZProj") == doctest::Approx(2.0 * wpiemu::sdk::kRadToDeg));
+}

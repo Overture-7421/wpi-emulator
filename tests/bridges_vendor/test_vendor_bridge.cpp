@@ -28,8 +28,11 @@ public:
         if (failWith) return Error{*failWith, "forced failure"};
         return text;
     }
-    int getPhysicsValue(vendor::CtreDeviceType, int, const char*, double*) const override { return -1; }
-    int setPhysicsInput(vendor::CtreDeviceType, int id, const char* key, double value) override {
+    int getPhysicsValue(vendor::CtreDeviceType, int, const char*, double*, std::string_view = "rio") const override {
+        return -1;
+    }
+    int setPhysicsInput(vendor::CtreDeviceType, int id, const char* key, double value,
+                        std::string_view = "rio") override {
         physicsWrites.push_back({id, key, value});
         return physicsStatus;
     }

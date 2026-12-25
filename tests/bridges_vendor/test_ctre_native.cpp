@@ -203,3 +203,91 @@ TEST_CASE("vendor module resolver: attach-only never loads, names are per platfo
     CHECK(kernel->resolve("no_such_export_wpiemu") == nullptr);
 #endif
 }
+
+namespace {
+
+int g_freeCalls = 0;
+std::string g_lastPhysicsBus;
+double g_p27PhysicsVal = 0.0;
+
+int fakeGetConfigsV27(int /*context*/, const char* /*network*/, int deviceHash, double /*timeout*/, char** outStr,
+                      bool /*useDid*/) {
+    ++g_configCalls;
+    if (deviceHash == 0x80 + 99) {
+        *outStr = nullptr;
+        return -1;
+    }
+    const char* text = "1941,s_0\n1946,s_1\n1962,s_1070945649\n1007,s_1056964608\n832,s_1\n";
+    const std::size_t n = std::strlen(text) + 1;
+    char* buf = new char[n];
+    std::memcpy(buf, text, n);
+    *outStr = buf;
+    return 0;
+}
+
+void fakeFreeMemoryV27(char* ptr) {
+    ++g_freeCalls;
+    delete[] ptr;
+}
+
+std::int32_t fakeGetPhysicsV27(int type, const char* canbus, int id, const char* key, double* value) {
+    g_lastPhysicsBus = canbus != nullptr ? canbus : "";
+    if (id == 63) return 1200;
+    if (std::string(key) != "RotorVelocity") return 1201;
+    *value = g_p27PhysicsVal + type;
+    return 0;
+}
+
+std::int32_t fakeSetPhysicsV27(int /*type*/, const char* canbus, int /*id*/, const char* key, double value) {
+    g_lastPhysicsBus = canbus != nullptr ? canbus : "";
+    if (std::string(key) != "RotorVelocity") return 1201;
+    g_p27PhysicsVal = value;
+    return 0;
+}
+
+}  // namespace
+
+TEST_CASE("vendor native: Phoenix 27 ABI uses get_configs + free_memory and 5-arg physics calls") {
+    g_configCalls = 0;
+    g_freeCalls = 0;
+    g_lastPhysicsBus.clear();
+    g_p27PhysicsVal = 0.0;
+
+    auto r = std::make_shared<FakeResolver>();
+    r->symbols["c_ctre_phoenix6_encode_device"] = reinterpret_cast<void*>(&fakeEncodeDevice);
+    r->symbols["c_ctre_phoenix6_get_configs"] = reinterpret_cast<void*>(&fakeGetConfigsV27);
+    r->symbols["c_ctre_phoenix6_free_memory"] = reinterpret_cast<void*>(&fakeFreeMemoryV27);
+    r->symbols["c_ctre_phoenix6_platform_sim_get_physics_value"] = reinterpret_cast<void*>(&fakeGetPhysicsV27);
+    r->symbols["c_ctre_phoenix6_platform_sim_set_physics_input"] = reinterpret_cast<void*>(&fakeSetPhysicsV27);
+
+    CtreSimNative native(r);
+    REQUIRE(native.hasConfigReadback());
+    REQUIRE(native.hasPhysicsApi());
+
+    const auto text = native.readConfigs(CtreDeviceType::P6_TalonFX, 4, "OverCANivore");
+    REQUIRE(text.ok());
+    CHECK(g_lastBus == "OverCANivore");
+    CHECK(g_freeCalls == 1);
+    CHECK(native.phoenixMajorVersion() == 27);
+    const auto snap = CtreConfigSnapshot::parse(text.value(), native.phoenixMajorVersion());
+    CHECK(snap.phoenixMajor() == 27);
+    CHECK(snap.clockwisePositive().value() == false);  // Inverted=0 takes precedence over CANcoder direction=1
+    CHECK(snap.neutralMode().value() == 1);
+    CHECK(snap.sensorToMechanismRatio().value() == doctest::Approx(1.66667).epsilon(1e-5));
+    CHECK(snap.magnetOffsetRot().value() == doctest::Approx(0.5));
+    CHECK(CtreConfigSnapshot::parse("832,s_1\n", 27).clockwisePositive().value() == true);
+
+    const auto failed = native.readConfigs(CtreDeviceType::P6_TalonFX, 99, "OverCANivore");
+    CHECK_FALSE(failed.ok());
+
+    CHECK(native.setPhysicsInput(CtreDeviceType::P6_TalonFX, 4, "RotorVelocity", 9.5, "OverCANivore") == 0);
+    CHECK(g_lastPhysicsBus == "OverCANivore");
+    double v = 0.0;
+    CHECK(native.getPhysicsValue(CtreDeviceType::P6_CANcoder, 4, "RotorVelocity", &v, "OverCANivore") == 0);
+    CHECK(g_lastPhysicsBus == "OverCANivore");
+    CHECK(v == doctest::Approx(9.5 + 5));
+
+    CHECK(extractPhoenix6SimDeviceBus("CANMotor:Talon FX (v6)[OverCANivore][4]") == "OverCANivore");
+    CHECK(extractPhoenix6SimDeviceBus("CANGyro:Pigeon 2 (v6)[OverCANivore][13]/Accel") == "OverCANivore");
+    CHECK_FALSE(extractPhoenix6SimDeviceBus("CANMotor:Talon FX (v6)[4]").has_value());
+}

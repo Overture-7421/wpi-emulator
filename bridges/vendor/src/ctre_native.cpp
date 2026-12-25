@@ -40,13 +40,18 @@ std::optional<CtreDeviceType> ctreDeviceTypeFromDescriptorType(std::string_view 
 
 namespace {
 
-const std::set<int>& floatSpns() {
-    static const std::set<int> kFloat{spn::kCancoderMagnetOffset,    spn::kStatorCurrentLimit,
-                                      spn::kSupplyCurrentLimit,      spn::kPeakForwardDutyCycle,
-                                      spn::kPeakReverseDutyCycle,    spn::kPeakForwardVoltage,
-                                      spn::kPeakReverseVoltage,      spn::kSensorToMechanismRatio,
-                                      spn::kRotorToSensorRatio};
-    return kFloat;
+const std::set<int>& floatSpns(int phoenixMajor) {
+    static const std::set<int> kFloat26{spn::kCancoderMagnetOffset,    spn::kStatorCurrentLimit,
+                                        spn::kSupplyCurrentLimit,      spn::kPeakForwardDutyCycle,
+                                        spn::kPeakReverseDutyCycle,    spn::kPeakForwardVoltage,
+                                        spn::kPeakReverseVoltage,      spn::kSensorToMechanismRatio,
+                                        spn::kRotorToSensorRatio};
+    static const std::set<int> kFloat27{spn27::kCancoderMagnetOffset,    spn27::kStatorCurrentLimit,
+                                        spn27::kSupplyCurrentLimit,      spn27::kPeakForwardDutyCycle,
+                                        spn27::kPeakReverseDutyCycle,    spn27::kPeakForwardVoltage,
+                                        spn27::kPeakReverseVoltage,      spn27::kSensorToMechanismRatio,
+                                        spn27::kRotorToSensorRatio};
+    return phoenixMajor >= 27 ? kFloat27 : kFloat26;
 }
 
 }  // namespace
@@ -59,8 +64,9 @@ std::optional<int> ctreSimMotorTypeFor(sdk::MotorFamily family) {
     }
 }
 
-CtreConfigSnapshot CtreConfigSnapshot::parse(std::string_view text) {
+CtreConfigSnapshot CtreConfigSnapshot::parse(std::string_view text, int phoenixMajor) {
     CtreConfigSnapshot snap;
+    snap.phoenixMajor_ = phoenixMajor;
     while (!text.empty()) {
         const auto nl = text.find('\n');
         std::string_view line = sdk::asciiTrim(text.substr(0, nl));
@@ -87,7 +93,7 @@ std::optional<double> CtreConfigSnapshot::number(int spnId) const {
         return std::nullopt;
     }
     if (token.starts_with("s_")) token.remove_prefix(2);
-    if (floatSpns().count(spnId) != 0) {
+    if (floatSpns(phoenixMajor_).count(spnId) != 0) {
         std::uint32_t bits = 0;
         if (token.starts_with('-')) {
             const std::optional<std::int32_t> signedBits = sdk::parseInteger<std::int32_t>(token);
@@ -111,9 +117,10 @@ std::optional<int> CtreConfigSnapshot::integer(int spnId) const {
 }
 
 std::optional<bool> CtreConfigSnapshot::clockwisePositive() const {
-    const auto inverted = integer(spn::kInverted);
+    const auto inverted = integer(phoenixMajor_ >= 27 ? spn27::kInverted : spn::kInverted);
     if (inverted) return *inverted == 1;
-    const auto direction = integer(spn::kCancoderSensorDirection);
+    const auto direction =
+        integer(phoenixMajor_ >= 27 ? spn27::kCancoderSensorDirection : spn::kCancoderSensorDirection);
     if (direction) return *direction == 1;
     return std::nullopt;
 }
@@ -143,12 +150,25 @@ std::string CtreConfigSnapshot::summary() const {
     return out;
 }
 
+std::optional<std::string> extractPhoenix6SimDeviceBus(std::string_view nativeName) {
+    constexpr std::string_view kMarker = " (v6)[";
+    const auto pos = nativeName.find(kMarker);
+    if (pos == std::string_view::npos) return std::nullopt;
+    const auto busStart = pos + kMarker.size();
+    const auto busEnd = nativeName.find("][", busStart);
+    if (busEnd == std::string_view::npos || busEnd == busStart) return std::nullopt;
+    return std::string(nativeName.substr(busStart, busEnd - busStart));
+}
+
 CtreSimNative::CtreSimNative(std::shared_ptr<const ISymbolResolver> resolver) : resolver_(std::move(resolver)) {
     if (!resolver_) return;
     encodeDevice_ = reinterpret_cast<EncodeDeviceFn>(resolver_->resolve("c_ctre_phoenix6_encode_device"));
-    getConfigs_ = reinterpret_cast<GetConfigsNoMallocFn>(resolver_->resolve("c_ctre_phoenix6_get_configs_no_malloc"));
-    getPhysics_ = reinterpret_cast<GetPhysicsFn>(resolver_->resolve("c_ctre_phoenix6_platform_sim_get_physics_value"));
-    setPhysics_ = reinterpret_cast<SetPhysicsFn>(resolver_->resolve("c_ctre_phoenix6_platform_sim_set_physics_input"));
+    getConfigsNoMalloc_ = reinterpret_cast<GetConfigsNoMallocFn>(resolver_->resolve("c_ctre_phoenix6_get_configs_no_malloc"));
+    getConfigs_ = reinterpret_cast<GetConfigsFn>(resolver_->resolve("c_ctre_phoenix6_get_configs"));
+    freeMemory_ = reinterpret_cast<FreeMemoryFn>(resolver_->resolve("c_ctre_phoenix6_free_memory"));
+    getPhysicsRaw_ = resolver_->resolve("c_ctre_phoenix6_platform_sim_get_physics_value");
+    setPhysicsRaw_ = resolver_->resolve("c_ctre_phoenix6_platform_sim_set_physics_input");
+    useV27Abi_ = (getConfigsNoMalloc_ == nullptr && getConfigs_ != nullptr);
 }
 
 sdk::Result<std::string> CtreSimNative::readConfigs(CtreDeviceType type, int id, std::string_view bus) const {
@@ -162,23 +182,49 @@ sdk::Result<std::string> CtreSimNative::readConfigs(CtreDeviceType type, int id,
     const int encoded = encodeDevice_(id, modelStr.c_str(), busStr.c_str(), &hash);
     if (encoded < 0) return sdk::makeError(sdk::ErrorCode::InvalidArgument, "encode_device failed: " + std::to_string(encoded));
 
-    std::string buffer(64 * 1024, '\0');
-    const int status = getConfigs_(0, busStr.c_str(), static_cast<int>(hash), configTimeoutSeconds, buffer.data(),
-                                   static_cast<std::uint32_t>(buffer.size()), false);
+    if (getConfigsNoMalloc_ != nullptr) {
+        std::string buffer(64 * 1024, '\0');
+        const int status = getConfigsNoMalloc_(0, busStr.c_str(), static_cast<int>(hash), configTimeoutSeconds,
+                                               buffer.data(), static_cast<std::uint32_t>(buffer.size()), false);
+        if (status < 0) return sdk::makeError(sdk::ErrorCode::IoError, "get_configs failed: " + std::to_string(status));
+        buffer.resize(std::strlen(buffer.c_str()));
+        if (buffer.empty()) return sdk::makeError(sdk::ErrorCode::NotFound, "device returned no configuration");
+        return buffer;
+    }
+
+    char* raw = nullptr;
+    const int status =
+        getConfigs_(0, busStr.c_str(), static_cast<int>(hash), configTimeoutSeconds, &raw, false);
+    std::string out;
+    if (raw != nullptr) {
+        out = raw;
+        freeMemory_(raw);
+    }
     if (status < 0) return sdk::makeError(sdk::ErrorCode::IoError, "get_configs failed: " + std::to_string(status));
-    buffer.resize(std::strlen(buffer.c_str()));
-    if (buffer.empty()) return sdk::makeError(sdk::ErrorCode::NotFound, "device returned no configuration");
-    return buffer;
+    if (out.empty()) return sdk::makeError(sdk::ErrorCode::NotFound, "device returned no configuration");
+    return out;
 }
 
-int CtreSimNative::getPhysicsValue(CtreDeviceType type, int id, const char* key, double* value) const {
-    if (getPhysics_ == nullptr) return kCtreNativeUnavailable;
-    return getPhysics_(static_cast<int>(type), id, key, value);
+int CtreSimNative::getPhysicsValue(CtreDeviceType type, int id, const char* key, double* value,
+                                   std::string_view bus) const {
+    if (getPhysicsRaw_ == nullptr) return kCtreNativeUnavailable;
+    if (useV27Abi_) {
+        const std::string busStr(bus.empty() ? std::string_view("rio") : bus);
+        return reinterpret_cast<GetPhysicsV27Fn>(getPhysicsRaw_)(
+            static_cast<int>(type), busStr.c_str(), id, key, value);
+    }
+    return reinterpret_cast<GetPhysicsV26Fn>(getPhysicsRaw_)(static_cast<int>(type), id, key, value);
 }
 
-int CtreSimNative::setPhysicsInput(CtreDeviceType type, int id, const char* key, double value) {
-    if (setPhysics_ == nullptr) return kCtreNativeUnavailable;
-    return setPhysics_(static_cast<int>(type), id, key, value);
+int CtreSimNative::setPhysicsInput(CtreDeviceType type, int id, const char* key, double value,
+                                   std::string_view bus) {
+    if (setPhysicsRaw_ == nullptr) return kCtreNativeUnavailable;
+    if (useV27Abi_) {
+        const std::string busStr(bus.empty() ? std::string_view("rio") : bus);
+        return reinterpret_cast<SetPhysicsV27Fn>(setPhysicsRaw_)(
+            static_cast<int>(type), busStr.c_str(), id, key, value);
+    }
+    return reinterpret_cast<SetPhysicsV26Fn>(setPhysicsRaw_)(static_cast<int>(type), id, key, value);
 }
 
 std::shared_ptr<ICtreSimNative> makeCtreSimNative(std::shared_ptr<const ISymbolResolver> resolver) {

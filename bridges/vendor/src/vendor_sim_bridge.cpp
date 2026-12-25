@@ -191,8 +191,12 @@ void VendorSimDeviceBridge::applyMotorTypes() {
                                                  "firmware keeps its default motor");
             continue;
         }
+        const std::string nativeBus = extractPhoenix6SimDeviceBus(a.descriptor.nativeName)
+                                          .value_or(!a.descriptor.bus.empty() && a.descriptor.bus != sdk::kBusUnknown
+                                                        ? a.descriptor.bus
+                                                        : options_.configBus);
         const int status = native_->setPhysicsInput(CtreDeviceType::P6_TalonFX, a.descriptor.id, kPhysicsMotorType,
-                                                    static_cast<double>(*a.wantedMotorType));
+                                                    static_cast<double>(*a.wantedMotorType), nativeBus);
         if (status == 0) {
             a.appliedMotorType = a.wantedMotorType;
             host_->logger().info(kCategory, a.descriptor.key().toString() + ": simulated motor set to " +
@@ -365,7 +369,11 @@ bool VendorSimDeviceBridge::readOneConfig(std::vector<sdk::SignalSample>* out) {
         return false;
     }
     ++a.configAttempts;
-    sdk::Result<std::string> text = native_->readConfigs(*type, a.descriptor.id, options_.configBus);
+    const std::string configBus = extractPhoenix6SimDeviceBus(a.descriptor.nativeName)
+                                      .value_or(!a.descriptor.bus.empty() && a.descriptor.bus != sdk::kBusUnknown
+                                                    ? a.descriptor.bus
+                                                    : options_.configBus);
+    sdk::Result<std::string> text = native_->readConfigs(*type, a.descriptor.id, configBus);
     if (!text) {
         if (text.error().code == sdk::ErrorCode::Unsupported || a.configAttempts >= options_.configReadAttempts) {
             a.configDone = true;
@@ -378,7 +386,7 @@ bool VendorSimDeviceBridge::readOneConfig(std::vector<sdk::SignalSample>* out) {
         }
         return false;
     }
-    CtreConfigSnapshot snapshot = CtreConfigSnapshot::parse(text.value());
+    CtreConfigSnapshot snapshot = CtreConfigSnapshot::parse(text.value(), native_->phoenixMajorVersion());
     if (a.descriptor.type == ctre::kTypeCanCoder &&
         (!snapshot.magnetOffsetRot() || !std::isfinite(*snapshot.magnetOffsetRot()) ||
          !snapshot.clockwisePositive()))
@@ -452,10 +460,15 @@ void VendorSimDeviceBridge::refreshOneNeutralMode(std::vector<sdk::SignalSample>
 
     ++dueAnnounced->neutralRefreshStage;
     if (realRun) neutralRefreshCooldown_ = 20;  // ~100 ms between ~62 ms reads while disabled after a run
+    const std::string configBus = extractPhoenix6SimDeviceBus(dueAnnounced->descriptor.nativeName)
+                                      .value_or(!dueAnnounced->descriptor.bus.empty() &&
+                                                        dueAnnounced->descriptor.bus != sdk::kBusUnknown
+                                                    ? dueAnnounced->descriptor.bus
+                                                    : options_.configBus);
     sdk::Result<std::string> text =
-        native_->readConfigs(CtreDeviceType::P6_TalonFX, dueAnnounced->descriptor.id, options_.configBus);
+        native_->readConfigs(CtreDeviceType::P6_TalonFX, dueAnnounced->descriptor.id, configBus);
     if (text) {
-        CtreConfigSnapshot snapshot = CtreConfigSnapshot::parse(text.value());
+        CtreConfigSnapshot snapshot = CtreConfigSnapshot::parse(text.value(), native_->phoenixMajorVersion());
         const CtreConfigSnapshot& stored = configs_[dueId] = std::move(snapshot);
         emitNeutralCoast(dueId, *dueAnnounced, stored, &out);
     }

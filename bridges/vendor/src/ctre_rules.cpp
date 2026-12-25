@@ -103,6 +103,9 @@ SimDeviceRule pigeon2Rule() {
         binding("", "angularVelX", sg::kAngularVelX, "rad/s", sdk::kDegToRad),
         binding("", "angularVelY", sg::kAngularVelY, "rad/s", sdk::kDegToRad),
         binding("", "angularVelZ", sg::kAngularVelZ, "rad/s", sdk::kDegToRad),
+        binding("", "angularVelXProj", sg::kAngularVelX, "rad/s", sdk::kDegToRad),
+        binding("", "angularVelYProj", sg::kAngularVelY, "rad/s", sdk::kDegToRad),
+        binding("", "angularVelZProj", sg::kAngularVelZ, "rad/s", sdk::kDegToRad),
         binding("", "yaw", vsignal::kYawReported, "rad", sdk::kDegToRad),
         binding("Accel", "accelX", sg::kAccelX, "m/s^2"),
         binding("Accel", "accelY", sg::kAccelY, "m/s^2"),
@@ -233,7 +236,7 @@ std::vector<SimDeviceRule> phoenix5Rules(const Phoenix5Options& options) {
 
 GuardOptions phoenix6GuardOptions() {
     GuardOptions g;
-    const std::string anyV6 = R"(CAN\w*:[^/]+ \(v6\)\[\d+\](?:/.+)?)";
+    const std::string anyV6 = R"(CAN\w*:[^/]+ \(v6\)\[(?:[^\]]+\]\[)?\d+\](?:/.+)?)";
     g.guarded.push_back({anyV6, "rawYawInput", true});
     g.guarded.push_back({anyV6, "rawPositionInput", false});
     return g;

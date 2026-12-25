@@ -84,12 +84,35 @@ inline constexpr int kForwardLimitType = 1928;
 inline constexpr int kReverseLimitType = 1934;
 }  // namespace spn
 
+// SPN ids used by the config read-back (ctre/phoenix6/spns/SpnValue.hpp, verified against 27.0.0-beta-1).
+namespace spn27 {
+inline constexpr int kCancoderSensorDirection = 832;
+inline constexpr int kCancoderMagnetOffset = 1007;
+inline constexpr int kInverted = 1941;
+inline constexpr int kNeutralMode = 1946;
+inline constexpr int kStatorCurrentLimit = 1948;
+inline constexpr int kStatorCurrentLimitEnable = 1949;
+inline constexpr int kSupplyCurrentLimit = 1950;
+inline constexpr int kSupplyCurrentLimitEnable = 1951;
+inline constexpr int kPeakForwardDutyCycle = 1954;
+inline constexpr int kPeakReverseDutyCycle = 1955;
+inline constexpr int kPeakForwardVoltage = 1956;
+inline constexpr int kPeakReverseVoltage = 1957;
+inline constexpr int kSensorToMechanismRatio = 1962;
+inline constexpr int kRotorToSensorRatio = 1963;
+inline constexpr int kFeedbackSensorSource = 1964;
+inline constexpr int kFeedbackRemoteSensorId = 1965;
+inline constexpr int kForwardLimitType = 1973;
+inline constexpr int kReverseLimitType = 1979;
+}  // namespace spn27
+
 // Parsed `<spn>,<token>\n` lines of c_ctre_phoenix6_get_configs. Tokens: `s_<n>` (serialized: IEEE-754 float bits
 // for float SPNs, integer otherwise) or `f_<decimal>`. Unknown SPNs stay available as raw text.
 class CtreConfigSnapshot {
 public:
-    static CtreConfigSnapshot parse(std::string_view text);
+    static CtreConfigSnapshot parse(std::string_view text, int phoenixMajor = 26);
 
+    int phoenixMajor() const { return phoenixMajor_; }
     bool empty() const { return raw_.empty(); }
     std::size_t size() const { return raw_.size(); }
     const std::map<int, std::string>& raw() const { return raw_; }
@@ -100,32 +123,56 @@ public:
     // Typed views. Enumerations stay raw ints (see the CTRE docs): InvertedValue 0 = CCW+, 1 = CW+;
     // SensorDirectionValue 0 = CCW+, 1 = CW+; FeedbackSensorSourceValue 0 = RotorSensor, 1 = RemoteCANcoder, ...
     std::optional<bool> clockwisePositive() const;
-    std::optional<double> sensorToMechanismRatio() const { return number(spn::kSensorToMechanismRatio); }
-    std::optional<double> rotorToSensorRatio() const { return number(spn::kRotorToSensorRatio); }
-    std::optional<int> feedbackSensorSource() const { return integer(spn::kFeedbackSensorSource); }
-    std::optional<int> remoteSensorId() const { return integer(spn::kFeedbackRemoteSensorId); }
-    std::optional<double> magnetOffsetRot() const { return number(spn::kCancoderMagnetOffset); }
-    std::optional<int> forwardLimitType() const { return integer(spn::kForwardLimitType); }  // 0 = NormallyOpen
-    std::optional<int> reverseLimitType() const { return integer(spn::kReverseLimitType); }
-    std::optional<int> neutralMode() const { return integer(spn::kNeutralMode); }  // 0 = Coast, 1 = Brake
+    std::optional<double> sensorToMechanismRatio() const {
+        return number(phoenixMajor_ >= 27 ? spn27::kSensorToMechanismRatio : spn::kSensorToMechanismRatio);
+    }
+    std::optional<double> rotorToSensorRatio() const {
+        return number(phoenixMajor_ >= 27 ? spn27::kRotorToSensorRatio : spn::kRotorToSensorRatio);
+    }
+    std::optional<int> feedbackSensorSource() const {
+        return integer(phoenixMajor_ >= 27 ? spn27::kFeedbackSensorSource : spn::kFeedbackSensorSource);
+    }
+    std::optional<int> remoteSensorId() const {
+        return integer(phoenixMajor_ >= 27 ? spn27::kFeedbackRemoteSensorId : spn::kFeedbackRemoteSensorId);
+    }
+    std::optional<double> magnetOffsetRot() const {
+        return number(phoenixMajor_ >= 27 ? spn27::kCancoderMagnetOffset : spn::kCancoderMagnetOffset);
+    }
+    std::optional<int> forwardLimitType() const {  // 0 = NormallyOpen
+        return integer(phoenixMajor_ >= 27 ? spn27::kForwardLimitType : spn::kForwardLimitType);
+    }
+    std::optional<int> reverseLimitType() const {
+        return integer(phoenixMajor_ >= 27 ? spn27::kReverseLimitType : spn::kReverseLimitType);
+    }
+    std::optional<int> neutralMode() const {  // 0 = Coast, 1 = Brake
+        return integer(phoenixMajor_ >= 27 ? spn27::kNeutralMode : spn::kNeutralMode);
+    }
 
     // One human-readable line for logs ("inverted=CW+ s2m=1.6667 r2s=1 ...").
     std::string summary() const;
 
 private:
+    int phoenixMajor_ = 26;
     std::map<int, std::string> raw_;
 };
+
+// Extracts the CAN bus name from a Phoenix 6 27.x SimDevice name like
+// "CANMotor:Talon FX (v6)[OverCANivore][4]" (returns nullopt for 26.x names without [<bus>]).
+std::optional<std::string> extractPhoenix6SimDeviceBus(std::string_view nativeName);
 
 class ICtreSimNative {
     WPIEMU_INTERFACE(ICtreSimNative)
 public:
     virtual bool hasConfigReadback() const = 0;
     virtual bool hasPhysicsApi() const = 0;
+    virtual int phoenixMajorVersion() const { return 26; }
     // Read-only. Error when the API is absent, the device model is unknown or CTRE reports a failure.
     virtual sdk::Result<std::string> readConfigs(CtreDeviceType type, int id, std::string_view bus) const = 0;
     // CTRE return code (0 = OK, 1200 device missing, 1201 key unsupported) or kCtreNativeUnavailable.
-    virtual int getPhysicsValue(CtreDeviceType type, int id, const char* key, double* value) const = 0;
-    virtual int setPhysicsInput(CtreDeviceType type, int id, const char* key, double value) = 0;
+    virtual int getPhysicsValue(CtreDeviceType type, int id, const char* key, double* value,
+                                std::string_view bus = "rio") const = 0;
+    virtual int setPhysicsInput(CtreDeviceType type, int id, const char* key, double value,
+                                std::string_view bus = "rio") = 0;
 };
 
 // Binds the exports lazily through an ISymbolResolver. Safe to construct with a null/absent resolver.
@@ -133,25 +180,38 @@ class CtreSimNative final : public ICtreSimNative {
 public:
     explicit CtreSimNative(std::shared_ptr<const ISymbolResolver> resolver);
 
-    bool hasConfigReadback() const override { return encodeDevice_ != nullptr && getConfigs_ != nullptr; }
-    bool hasPhysicsApi() const override { return getPhysics_ != nullptr && setPhysics_ != nullptr; }
+    bool hasConfigReadback() const override {
+        return encodeDevice_ != nullptr &&
+               (getConfigsNoMalloc_ != nullptr || (getConfigs_ != nullptr && freeMemory_ != nullptr));
+    }
+    bool hasPhysicsApi() const override { return getPhysicsRaw_ != nullptr && setPhysicsRaw_ != nullptr; }
+    int phoenixMajorVersion() const override { return useV27Abi_ ? 27 : 26; }
     sdk::Result<std::string> readConfigs(CtreDeviceType type, int id, std::string_view bus) const override;
-    int getPhysicsValue(CtreDeviceType type, int id, const char* key, double* value) const override;
-    int setPhysicsInput(CtreDeviceType type, int id, const char* key, double value) override;
+    int getPhysicsValue(CtreDeviceType type, int id, const char* key, double* value,
+                        std::string_view bus = "rio") const override;
+    int setPhysicsInput(CtreDeviceType type, int id, const char* key, double value,
+                        std::string_view bus = "rio") override;
 
     double configTimeoutSeconds = 0.25;
 
 private:
     using EncodeDeviceFn = int (*)(int, const char*, const char*, std::uint32_t*);
     using GetConfigsNoMallocFn = int (*)(int, const char*, int, double, char*, std::uint32_t, bool);
-    using GetPhysicsFn = std::int32_t (*)(int, int, const char*, double*);
-    using SetPhysicsFn = std::int32_t (*)(int, int, const char*, double);
+    using GetConfigsFn = int (*)(int, const char*, int, double, char**, bool);
+    using FreeMemoryFn = void (*)(char*);
+    using GetPhysicsV26Fn = std::int32_t (*)(int, int, const char*, double*);
+    using SetPhysicsV26Fn = std::int32_t (*)(int, int, const char*, double);
+    using GetPhysicsV27Fn = std::int32_t (*)(int, const char*, int, const char*, double*);
+    using SetPhysicsV27Fn = std::int32_t (*)(int, const char*, int, const char*, double);
 
     std::shared_ptr<const ISymbolResolver> resolver_;
     EncodeDeviceFn encodeDevice_ = nullptr;
-    GetConfigsNoMallocFn getConfigs_ = nullptr;
-    GetPhysicsFn getPhysics_ = nullptr;
-    SetPhysicsFn setPhysics_ = nullptr;
+    GetConfigsNoMallocFn getConfigsNoMalloc_ = nullptr;
+    GetConfigsFn getConfigs_ = nullptr;
+    FreeMemoryFn freeMemory_ = nullptr;
+    void* getPhysicsRaw_ = nullptr;
+    void* setPhysicsRaw_ = nullptr;
+    bool useV27Abi_ = false;
 };
 
 // Attach-only native supplement for the already-loaded CTRE module; absent module => nullptr.

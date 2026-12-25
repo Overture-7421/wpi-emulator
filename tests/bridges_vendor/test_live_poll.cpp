@@ -45,8 +45,12 @@ public:
         if (robotBusy.load()) ++readsWhileBusy;
         return std::string("1901,s_0\n");
     }
-    int getPhysicsValue(vendor::CtreDeviceType, int, const char*, double*) const override { return -1; }
-    int setPhysicsInput(vendor::CtreDeviceType, int, const char*, double) override { return -1; }
+    int getPhysicsValue(vendor::CtreDeviceType, int, const char*, double*, std::string_view = "rio") const override {
+        return -1;
+    }
+    int setPhysicsInput(vendor::CtreDeviceType, int, const char*, double, std::string_view = "rio") override {
+        return -1;
+    }
     mutable std::atomic<int> reads{0};
     mutable std::atomic<int> readsWhileBusy{0};
     std::atomic<bool> robotBusy{false};
